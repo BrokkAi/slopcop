@@ -1394,15 +1394,10 @@ const allFilesExcludedCode = "all_files_excluded"
 // .slopcop/config.toml and .bifrostignore files are never excluded, so a
 // change to them is always checked.
 func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedCheck, mode, fallback, format string, reportOptions report.Options) error {
-	paths := make([]string, len(prepared.omittedFiles))
-	for i, file := range prepared.omittedFiles {
-		paths[i] = file.Path
-	}
-	byConfig, err := reposize.ConfigExcludedPaths(cmd.Context(), prepared.repoRoot, prepared.snapshot.PatchTree, paths)
+	paths, source, err := excludedOnlySource(cmd.Context(), prepared)
 	if err != nil {
 		return err
 	}
-	source := exclusionSource(paths, byConfig)
 	summary := excludedOnlySummary(len(paths), source)
 	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+"; nothing to check.")
 	if prepared.base.warning != "" {
@@ -1473,6 +1468,20 @@ func exclusionSource(paths []string, byConfig map[string]bool) string {
 	default:
 		return ".bifrostignore"
 	}
+}
+
+// excludedOnlySource is the changed paths of an excluded-only check and
+// which of .bifrostignore and .slopcop/config.toml keeps them out.
+func excludedOnlySource(ctx context.Context, prepared preparedCheck) ([]string, string, error) {
+	paths := make([]string, len(prepared.omittedFiles))
+	for i, file := range prepared.omittedFiles {
+		paths[i] = file.Path
+	}
+	byConfig, err := reposize.ConfigExcludedPaths(ctx, prepared.repoRoot, prepared.snapshot.PatchTree, paths)
+	if err != nil {
+		return nil, "", err
+	}
+	return paths, exclusionSource(paths, byConfig), nil
 }
 
 // excludedOnlySummary says that all n changed files are excluded by source.

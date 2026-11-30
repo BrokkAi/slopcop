@@ -285,6 +285,43 @@ func TestHookUpdatesOmittedScopeWithoutResendingAnalysis(t *testing.T) {
 	}
 }
 
+func TestHookSkipsExcludedOnlyChangeWithoutARequest(t *testing.T) {
+	for _, mixed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "only-excluded", true: "excluded-and-source"}[mixed], func(t *testing.T) {
+			isolateHook(t)
+			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"**/*.md\"]\n")
+			runGit(t, repo, "add", "-A")
+			runGit(t, repo, "commit", "-qm", "config")
+			runGit(t, repo, "update-ref", "refs/remotes/origin/main", strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD")))
+			writeFile(t, repo, "notes.md", "# notes\n")
+			edits := []string{"notes.md"}
+			if mixed {
+				writeFile(t, repo, "main.go", "package main\n")
+				edits = append(edits, "main.go")
+			}
+			writeSessionEdits(t, repo, edits...)
+			fake := &fakeService{active: []string{"BrokkAi/slopcop"}}
+			server := fake.start(t, repo)
+			first := runTestHook(t, server.URL, stopPayload(repo, false))
+			if mixed {
+				if fake.checks != 1 {
+					t.Fatalf("mixed change not sent: checks=%d output=%+v", fake.checks, first)
+				}
+				return
+			}
+			want := "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check."
+			if fake.checks != 0 || first.SystemMessage != want || first.Decision != "" {
+				t.Fatalf("excluded-only change: checks=%d output=%+v", fake.checks, first)
+			}
+			second := runTestHook(t, server.URL, stopPayload(repo, false))
+			if fake.checks != 0 || second.SystemMessage != "" || second.Decision != "" {
+				t.Fatalf("unchanged excluded scope repeated: checks=%d output=%+v", fake.checks, second)
+			}
+		})
+	}
+}
+
 func TestHookOmissionNoticeIsBoundedAndDisclosesRemainder(t *testing.T) {
 	files := make([]report.OmittedFile, 1000)
 	for i := range files {
