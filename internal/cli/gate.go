@@ -401,17 +401,18 @@ var perlRubyLoads = regexp.MustCompile(`\brequire(?:_relative)?\b|\bload\s*\(?\s
 // execvp as run, launch = o.system), so the import or attribute counts.
 var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b(?:\s*\([^)]*|(?:[^\n;\\]|\\.|\\\n)*)(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\.\s*(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile|posix_spawn\w*)\b|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
 
-// codeEscapes matches a backslash escape that printf, echo -e or $'...' turn
-// into a character: a script written through one may hold a call to start a
-// process that the line does not show.
-var codeEscapes = regexp.MustCompile(`\\(?:[0-7]{3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})`)
+// ansiQuote matches a $'...' quote, whose backslash escapes the shell turns
+// into characters: a here-string written through one may hold a call to
+// start a process that the line does not show. A quoted heredoc's text, and
+// a backslash in a Windows path in it, is written as it stands.
+var ansiQuote = regexp.MustCompile(`\$'`)
 
 // writtenScriptRuns reports whether an interpreter's script file, run at
 // offset at in line, may start a process. Only a script the line writes from a
 // heredoc before it runs is read (cat > edit.py <<'EOF' ... EOF; python3
 // edit.py; see heredocWrites); any other may be one on disk that runs
 // anything, as may code an option preloads. A script the line writes is
-// judged by the line's text, unless an escape or an unquoted heredoc's
+// judged by the line's text, unless a $'...' quote or an unquoted heredoc's
 // expansion may hide part of it.
 func writtenScriptRuns(name string, args argv, line string, at int) bool {
 	if preloadsCode(name, args.vals) {
@@ -428,7 +429,7 @@ func writtenScriptRuns(name string, args argv, line string, at int) bool {
 			i++
 		}
 	}
-	if script == "" || !heredocWrites(line, script, at) || interpreterSpawns(name, line) || codeEscapes.MatchString(line) {
+	if script == "" || !heredocWrites(line, script, at) || interpreterSpawns(name, line) || ansiQuote.MatchString(line) {
 		return true
 	}
 	cmds, err := parseShell(line, false)

@@ -123,6 +123,9 @@ func TestGatePushCommands(t *testing.T) {
 		{`cat > edit.py <<< "$code"; python3 edit.py 'git push origin HEAD'`, true},
 		{`python3 -c $'import publish\npublish.run("git push origin HEAD")'`, true},
 		{"cat > publish.py <<< '# git push'; git restore .; python3 publish.py", true},
+		{`cat > p.py <<< $'import os; os\x2esystem("git push")'; python3 p.py`, true},
+		// A Windows path in a quoted heredoc is text, not an escape.
+		{"cat > edit.py <<'EOF'\nopen('n.md', 'w').write('cd C:\\Temp\\002 && git push')\nEOF\npython3 edit.py", false},
 		{"cat > edit.py <<'EOF'\nopen('a.md', 'w').write('git push')\nEOF\necho editing; python3 edit.py", false},
 		{"python3 - <<'EOF'\np = 'x.py'\ns = open(p).read().replace('import deploy', 'import release').replace('git push', 'git push --atomic')\nopen(p, 'w').write(s)\nEOF", false},
 		{"python3 - <<'EOF'\nfrom . import publish\npublish.run('git push origin HEAD')\nEOF", true},
