@@ -367,8 +367,9 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 		wantSkipped bool
 		wantNotice  string
 		wantCount   int
-		// unpushed leaves the base on no remote-tracking ref.
-		unpushed bool
+		// unpushed leaves the base on no origin remote-tracking ref; fork
+		// puts it on another remote's instead.
+		unpushed, fork bool
 	}{
 		{name: "excluded by config", mode: "both", files: map[string]string{"records/a.json": "{}\n"}, wantSkipped: true,
 			wantNotice: "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check.", wantCount: 1},
@@ -379,6 +380,7 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 		{name: "no reviewers configured", files: map[string]string{"records/a.json": "{}\n"}, wantSkipped: true,
 			wantNotice: "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check.", wantCount: 1},
 		{name: "unpushed base", mode: "static", files: map[string]string{"records/a.json": "{}\n"}, unpushed: true},
+		{name: "base only on a fork", mode: "static", files: map[string]string{"records/a.json": "{}\n"}, unpushed: true, fork: true},
 		{name: "mixed", mode: "static", files: map[string]string{"records/a.json": "{}\n", "main.go": "package main\n"}},
 		{name: "empty", mode: "static"},
 	}
@@ -396,6 +398,9 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 			if !tc.unpushed {
 				runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+			}
+			if tc.fork {
+				runGit(t, repo, "update-ref", "refs/remotes/fork/main", base)
 			}
 			for name, content := range tc.files {
 				writeFile(t, repo, name, content)

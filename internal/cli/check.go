@@ -1344,7 +1344,7 @@ func (p preparedCheck) onlyExcluded() bool {
 }
 
 // nothingInScope says the check has nothing to send or review: every changed
-// file of the patch is excluded, its base is on a remote, and, in a mode with
+// file of the patch is excluded, its base is on origin, and, in a mode with
 // a review, the review's
 // own diff is empty too, with no file the size filter left unread. The review can read from another baseline than the
 // patch (see localReviewBase), and changes it would read keep the check from
@@ -1353,11 +1353,12 @@ func (p preparedCheck) nothingInScope(mode string) (bool, error) {
 	if !p.onlyExcluded() {
 		return false, nil
 	}
-	// The skip approves the whole tree, so its base must already be on a
-	// remote, as the service would require of it: an unpushed base, as
-	// --base-exact can name, would carry unchecked commits into the
-	// approval. Such a check is sent, and the service judges the base.
-	pushed, err := gitx.Run(p.repoRoot, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", p.request.BaseCommit, "refs/remotes/")
+	// The skip approves the whole tree, so its base must already be on
+	// origin, the repository the service checks: a base that is unpushed, or
+	// only on another remote such as a fork, as --base-exact can name, would
+	// carry unchecked commits into the approval. Such a check is sent, and
+	// the service judges the base.
+	pushed, err := gitx.Run(p.repoRoot, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", p.request.BaseCommit, "refs/remotes/origin/")
 	if err != nil || pushed == "" {
 		return false, err
 	}
