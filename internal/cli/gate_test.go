@@ -98,6 +98,11 @@ func TestGatePushCommands(t *testing.T) {
 		{"python3 publish.py; cat > publish.py <<'EOF'\n# git push\nEOF", true},
 		{"cat > p.py <<'EOF'\nprint(1)\nEOF\ncp tools/publish.py p.py; python3 p.py 'git push'", true},
 		{"tee p.py <<'EOF'\nprint('git push')\nEOF\npython3 p.py", true},
+		{"false && cat > publish.py <<< '# git push'; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push'; cd tools; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push' < source.py; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push' && python3 publish.py", false},
+		{`python3 -c 'import os as o; launch = o.system; launch("git push origin HEAD")'`, true},
 		{`python3 -c "$code" 'git push'`, true},
 		{`python3 -c 'from os import execvp as run; run("git", ["git", "push"])'`, true},
 		// An append keeps what the script held; a module may be local code.
@@ -187,6 +192,22 @@ func TestGatePushCommands(t *testing.T) {
 		if got := pushCommand(tc.cmd); got != tc.want {
 			t.Errorf("%q: got %v", tc.cmd, got)
 		}
+	}
+}
+
+// TestGatePushInheritedPreload covers an interpreter's startup variable the
+// hook inherits: node runs NODE_OPTIONS' --require module before -e code.
+func TestGatePushInheritedPreload(t *testing.T) {
+	command := `node -e "console.log('git push origin HEAD')"`
+	if pushCommand(command) {
+		t.Fatalf("%q blocked without NODE_OPTIONS", command)
+	}
+	t.Setenv("NODE_OPTIONS", "--require=./publish.js")
+	if !pushCommand(command) {
+		t.Errorf("%q allowed with NODE_OPTIONS set", command)
+	}
+	if pushCommand(`python3 -c "print('git push origin HEAD')"`) {
+		t.Error("python3 blocked for node's NODE_OPTIONS")
 	}
 }
 

@@ -112,11 +112,17 @@ func pushIn(command string, depth int) bool {
 	return !quiet && pipedPush.MatchString(command)
 }
 
+// interpreterStartupVar names the variable whose options an interpreter reads,
+// which may preload code (NODE_OPTIONS=--require ./x.js).
+var interpreterStartupVar = map[string]string{"node": "NODE_OPTIONS", "perl": "PERL5OPT", "ruby": "RUBYOPT"}
+
 // plainInterpreter reports whether a command is an interpreter whose code the
-// line shows whole: no option or startup variable loads other code, and no
-// word or heredoc holds an expansion ("$code", "$1").
+// line shows whole: no option or startup variable, set on the command or
+// inherited, loads other code, and no word or heredoc holds an expansion
+// ("$code", "$1").
 func plainInterpreter(cmd *shellCmd) bool {
 	return interpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
+		os.Getenv(interpreterStartupVar[cmd.name()]) == "" &&
 		!slices.Contains(cmd.dyn, true) && !cmd.heredocExpands && !cmd.unsure &&
 		!slices.ContainsFunc(cmd.assigns, func(a string) bool {
 			name, _, _ := strings.Cut(a, "=")
@@ -355,9 +361,9 @@ var perlRubyLoads = regexp.MustCompile(`\brequire(?:_relative)?\b|\bload\s*\(?\s
 // scriptSpawns matches Python or JavaScript code that starts another program:
 // a call to a process API, or code built where this cannot read it (eval,
 // getattr, an import by a variable's name). A process function imported by
-// name may be called under an alias (from os import execvp as run), so the
-// import itself counts.
-var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b[^\n;]*(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\bos\s*\.\s*(?:system|exec|spawn|fork|startfile)|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
+// name or read as an attribute may be called under an alias (from os import
+// execvp as run, launch = o.system), so the import or attribute counts.
+var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b[^\n;]*(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\.\s*(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile|posix_spawn\w*)\b|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
 
 // codeEscapes matches a backslash escape that printf, echo -e or $'...' turn
 // into a character: a script written through one may hold a call to start a
@@ -393,11 +399,14 @@ func writtenScriptRuns(name string, args argv, line string, at int) bool {
 	return err != nil || slices.ContainsFunc(cmds, func(c *shellCmd) bool { return c.heredocExpands || c.unsure })
 }
 
-// heredocWrites reports whether, before offset before, a line writes the file
-// script whole from a heredoc or here-string with cat > script,
-// and nothing else before then names it or writes a file the shell names only
-// as it runs. Text from a file (cat other.py > script), an append (>>), a
-// copy or a write after the run may hold code the line does not show.
+// heredocWrites reports whether, before offset before, a line surely writes
+// the file script whole from a heredoc or here-string with cat > script, and
+// nothing else before then names it, writes a file the shell names only as it
+// runs, or changes directory. The write must run whatever came before it: a
+// statement of the line's top-level list, or the first command of one joined
+// by && or ||. Text from a file (cat other.py > script, cat <<< x < other.py),
+// an append (>>), a copy, a write that may not run (false && cat > script) or
+// one after the run may leave code the line does not show.
 func heredocWrites(line, script string, before int) bool {
 	file, err := shellParser().Parse(strings.NewReader(line), "")
 	if err != nil {
@@ -406,6 +415,18 @@ func heredocWrites(line, script string, before int) bool {
 	c := &cmdCollector{src: line}
 	want := path.Clean(filepath.ToSlash(script))
 	base := path.Base(want)
+	// sure are the statements that run whatever came before them.
+	sure := map[*syntax.Stmt]bool{}
+	for _, s := range file.Stmts {
+		for !s.Negated && !s.Background {
+			b, ok := s.Cmd.(*syntax.BinaryCmd)
+			if !ok || b.Op != syntax.AndStmt && b.Op != syntax.OrStmt {
+				sure[s] = true
+				break
+			}
+			s = b.X
+		}
+	}
 	written, other := false, false
 	syntax.Walk(file, func(n syntax.Node) bool {
 		s, ok := n.(*syntax.Stmt)
@@ -422,13 +443,21 @@ func heredocWrites(line, script string, before int) bool {
 			text, _ := c.word(w)
 			words = append(words, text)
 		}
-		fed, names := false, false
+		if len(words) > 0 && (words[0] == "cd" || words[0] == "pushd" || words[0] == "popd") && !path.IsAbs(want) {
+			// The run may read the script from another directory.
+			other = true
+		}
+		fed, names, stdin := false, false, false
 		for _, r := range s.Redirs {
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc || r.Op == syntax.WordHdoc {
 				fed = true
 				continue
 			}
 			text, dyn := c.word(r.Word)
+			if (r.N == nil || r.N.Value == "0") && (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut || r.Op == syntax.DplIn) {
+				// < file after the heredoc is what cat reads.
+				stdin = true
+			}
 			switch {
 			case dyn && r.Op != syntax.RdrIn:
 				// > "$f" may write the script.
@@ -445,7 +474,7 @@ func heredocWrites(line, script string, before int) bool {
 		if !names {
 			return true
 		}
-		if fed && len(x.Assigns) == 0 && slices.Equal(words, []string{"cat"}) && slices.Equal(outs, []string{want}) {
+		if sure[s] && fed && !stdin && len(x.Assigns) == 0 && slices.Equal(words, []string{"cat"}) && slices.Equal(outs, []string{want}) {
 			written = true
 		} else {
 			other = true
