@@ -170,12 +170,14 @@ func (s *Store) recordFindings(r Record) []Finding {
 	return findings
 }
 
-// recordRound adds a review's findings to the named branch's rounds as a
-// round of its own. A review without findings adds nothing, and neither does
-// one that is already a round, as when it is reused: the newest, or for a
-// review reused from another branch, the older round it was placed as. A round's
-// findings are never replaced: its override reason is about those findings.
+// recordRound adds the findings of a review that ran to the named branch's
+// rounds as a round of its own. A review without findings adds nothing, and
+// neither does a reused one: it is already the round it was when it ran, on
+// the branch it ran on.
 func (s *Store) recordRound(branch string, r Record) error {
+	if r.Reused {
+		return nil
+	}
 	findings := s.recordFindings(r)
 	if len(findings) == 0 {
 		return nil
@@ -184,37 +186,7 @@ func (s *Store) recordRound(branch string, r Record) error {
 	if err != nil {
 		return err
 	}
-	if hasRound(rounds, branch, r, findings) {
-		return nil
-	}
 	return s.writeRounds(branch, appendRound(rounds, r, findings))
-}
-
-// hasRound reports whether the named branch's rounds hold the one review r
-// made. A review that knows its round may be any of them; a record from
-// before Convergence is only ever the newest.
-func hasRound(rounds []Round, branch string, r Record, findings []Finding) bool {
-	if r.Convergence != nil {
-		return slices.ContainsFunc(rounds, func(round Round) bool { return isRoundOf(round, branch, r, findings) })
-	}
-	n := len(rounds)
-	return n > 0 && isRoundOf(rounds[n-1], branch, r, findings)
-}
-
-// isRoundOf reports whether round, of the named branch, is the one review r
-// made. A review knows its round once it has run, so a fresh review of the
-// same tree with the same findings, as after the intent changed, is a round
-// of its own; a review that ran on another branch is none of this branch's
-// rounds, whatever its number. A record from before Convergence is its round
-// when the tree and findings are the same.
-func isRoundOf(round Round, branch string, r Record, findings []Finding) bool {
-	if !sameTree(round.Capture, r.Capture) {
-		return false
-	}
-	if r.Convergence != nil {
-		return r.Capture.Branch == branch && round.Number == r.Convergence.Round
-	}
-	return reflect.DeepEqual(round.Findings, findings)
 }
 
 // sameTree reports whether two captures reviewed the same content.
@@ -255,22 +227,17 @@ func (s *Store) overrideRound(r Record, reason string) error {
 		return err
 	}
 	findings := s.recordFindings(r)
-	i := len(rounds) - 1
-	if r.Convergence != nil {
-		i = slices.IndexFunc(rounds, func(round Round) bool { return isRoundOf(round, branch, r, findings) })
-	} else if i >= 0 && !isRoundOf(rounds[i], branch, r, findings) {
-		i = -1
-	}
-	if i < 0 {
+	n := len(rounds)
+	if n == 0 || !sameTree(rounds[n-1].Capture, r.Capture) || !reflect.DeepEqual(rounds[n-1].Findings, findings) {
 		rounds = appendRound(rounds, r, findings)
-		i = len(rounds) - 1
+		n = len(rounds)
 	}
-	round := &rounds[i]
+	last := &rounds[n-1]
 	switch {
-	case round.Override == "":
-		round.Override = reason
-	case !strings.Contains(round.Override, reason):
-		round.Override += "\n" + reason
+	case last.Override == "":
+		last.Override = reason
+	case !strings.Contains(last.Override, reason):
+		last.Override += "\n" + reason
 	}
 	return s.writeRounds(branch, rounds)
 }

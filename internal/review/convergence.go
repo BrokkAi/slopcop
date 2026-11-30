@@ -1,7 +1,5 @@
 package review
 
-import "reflect"
-
 // A fix-and-check loop on one change converges when each round raises fewer
 // new points, and churns when reviewers keep finding new objections to the
 // same lines or raise again what the author already fixed. Convergence says
@@ -10,11 +8,12 @@ import "reflect"
 // Convergence places a review in the rounds of its branch since the last
 // clean review, and sorts its findings by what they repeat.
 type Convergence struct {
-	// Round is this review's round on its branch: the round after the
-	// newest one on record, as the reviewers' prompt numbers them. A clean
-	// review closes the loop at its round and clears the rounds, so the next
-	// review is round 1 again, unless a round whose override still holds was
-	// kept; then the numbering goes on from it.
+	// Round is this review's round on the branch it ran on: the round after
+	// the newest one on record when it ran, as the reviewers' prompt numbers
+	// them. A reused review keeps its round and adds none. A clean review
+	// closes the loop and clears the rounds, so the next review is round 1
+	// again, unless a round whose override still holds was kept; then the
+	// numbering goes on from it.
 	Round int `json:"round"`
 	// New counts the findings that repeat no earlier round's finding.
 	New int `json:"new"`
@@ -45,29 +44,19 @@ type RepeatedFinding struct {
 	Fixed bool `json:"fixed,omitempty"`
 }
 
-// converge sets v.Convergence from the branch's rounds. A review that runs
-// is set to nextRound before it, and keeps that round when it is reused or
-// read back: the earlier rounds are those numbered before it,
-// even once a clean review has cleared them or it was recorded as a round of
-// its own. A record from before Convergence counts a round of its own tree
-// as itself. A finding repeats an earlier one when it is in the same file,
-// within nearLines of where the earlier one's lines are now, and makes the
-// same point as samePoint judges; the newest such round counts. A finding
-// without lines repeats one only with the same text.
+// converge sorts v's findings by what they repeat, at the round
+// v.Convergence already names: the round a review was given when it ran,
+// which a reuse or read back keeps, comparing it with the rounds numbered
+// before it. A review saved before Convergence has none, and gets none. A
+// finding repeats an earlier one when it is in the same file, within
+// nearLines of where the earlier one's lines are now, and makes the same
+// point as samePoint judges; the newest such round counts. A finding without
+// lines repeats one only with the same text.
 func (v *Verdict) converge(root string, rounds []Round) {
-	c := &Convergence{Overridden: len(v.Overridden)}
-	if v.Convergence != nil {
-		c.Round = v.Convergence.Round
-	} else {
-		for _, r := range rounds {
-			if sameTree(r.Capture, v.Capture) {
-				c.Round = r.Number
-			}
-		}
+	if v.Convergence == nil {
+		return
 	}
-	if c.Round == 0 {
-		c.Round = nextRound(rounds)
-	}
+	c := &Convergence{Round: v.Convergence.Round, Overridden: len(v.Overridden)}
 	var earlier []Round
 	for _, r := range rounds {
 		if r.Number < c.Round {
@@ -94,25 +83,6 @@ func (v *Verdict) converge(root string, rounds []Round) {
 		}
 	}
 	v.Convergence = c
-}
-
-// placeOn makes a reused review v, which ran on branch from, a review of
-// branch, whose rounds are rounds. The reuse key leaves the branch out, and a
-// round is its branch's: on another branch, v is that branch's round of the
-// same tree and findings when it has one, and otherwise its next round, so
-// no round of that branch, or its override reason, is taken for v's.
-func (s *Store) placeOn(v *Verdict, from, branch string, rounds []Round) {
-	if from == branch {
-		return
-	}
-	v.Capture.Branch = branch
-	v.Convergence = &Convergence{Round: nextRound(rounds)}
-	findings := s.recordFindings(Record{Verdict: *v})
-	for _, r := range rounds {
-		if len(findings) > 0 && sameTree(r.Capture, v.Capture) && reflect.DeepEqual(r.Findings, findings) {
-			v.Convergence.Round = r.Number
-		}
-	}
 }
 
 // nextRound is the number of a review that runs after rounds.
