@@ -979,6 +979,9 @@ type inconclusiveCheck struct {
 	Reason   string `json:"reason"`
 	// Detail is the service's detail for the check, when it sent one.
 	Detail string `json:"detail,omitempty"`
+	// Reasons are the analyzer's reason codes, read from Detail, when it
+	// names any.
+	Reasons []string `json:"reasons,omitempty"`
 	// Files are the repository paths the verdict concerns, when the service
 	// named them all.
 	Files []string `json:"files,omitempty"`
@@ -1008,6 +1011,7 @@ func inconclusiveChecks(response service.Response) []inconclusiveCheck {
 				PolicyID:  policy.PolicyID,
 				Reason:    policy.Reason,
 				Detail:    policy.Detail,
+				Reasons:   reasonCodes(policy.Detail),
 				Files:     policy.Files,
 				Elsewhere: elsewhere[policy.PolicyID],
 			})
@@ -1048,16 +1052,18 @@ func inconclusiveLine(response service.Response, options Options) string {
 	}
 	line += "; they never fail the check."
 	if len(checks) > 0 {
-		line += " --verbose names them."
+		line += " --verbose names them and says why."
 	}
 	return line
 }
 
-// writeInconclusive names each inconclusive check, one per line, and counts
-// the ones past the listed bound.
+// writeInconclusive names each inconclusive check, one per line, counts the
+// ones past the listed bound, explains their reason codes, and says what a
+// clean result is worth.
 func writeInconclusive(out *strings.Builder, response service.Response, options Options) {
 	checks := inconclusiveChecks(response)
-	if total, _ := inconclusiveCounts(response, checks); total == 0 {
+	total, elsewhere := inconclusiveCounts(response, checks)
+	if total == 0 {
 		return
 	}
 	out.WriteString("Inconclusive (never fail the check)\n")
@@ -1078,8 +1084,12 @@ func writeInconclusive(out *strings.Builder, response service.Response, options 
 	if unnamed := inconclusiveUnlisted(response, checks); unnamed > 0 {
 		fmt.Fprintf(out, "  and %d more\n", unnamed)
 	}
-	if changeCovered(response, options) {
+	writeInconclusiveReasons(out, checks)
+	switch {
+	case changeCovered(response, options):
 		out.WriteString("Every check finished on the files the change writes.\n")
+	case total > elsewhere:
+		out.WriteString(inconclusiveAdvice + "\n")
 	}
 }
 
@@ -1200,6 +1210,11 @@ type jsonReport struct {
 	// counts but inconclusive does not name. It is set only when the list was
 	// cut.
 	InconclusiveUnlisted int `json:"inconclusiveUnlisted,omitempty"`
+	// InconclusiveReasons groups the named inconclusive checks by the
+	// analyzer's reason code, most common first, each with what it means in
+	// plain words when the CLI knows the code. It is set only when a named
+	// check gave a code.
+	InconclusiveReasons []inconclusiveReason `json:"inconclusiveReasons,omitempty"`
 	// ChangeCovered is set only when some checks were inconclusive, every
 	// one concerns only files the change does not write, every other check
 	// completed in full, and no part of the change was omitted or excluded:
@@ -1286,6 +1301,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		RunFailures:          response.RunFailures,
 		Inconclusive:         inconclusive,
 		InconclusiveUnlisted: inconclusiveUnlisted(response, inconclusive),
+		InconclusiveReasons:  inconclusiveReasons(inconclusive),
 		ChangeCovered:        changeCovered(response, options),
 		Failure:              response.Failure,
 		RepositoryAdded:      response.RepositoryAdded,
@@ -1888,6 +1904,9 @@ func writeSARIF(w io.Writer, response service.Response, options Options) error {
 		}
 		if check.Detail != "" {
 			checkProperties["slopcop.detail"] = check.Detail
+		}
+		if len(check.Reasons) > 0 {
+			checkProperties["slopcop.reasons"] = check.Reasons
 		}
 		var locations []sarifLocation
 		for _, file := range check.Files {

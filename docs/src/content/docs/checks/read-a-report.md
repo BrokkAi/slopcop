@@ -138,8 +138,13 @@ gap, and it never changes the status or the exit code.
 Each report still says where they are, so a reviewer can judge what a `clean`
 result is worth. `human` prints one `Inconclusive:` line with the count and how
 many concern only files the change does not write; `--verbose` names each rule
-and the files it concerns. `json` lists them in `inconclusive`, each with
-`policyId`, `reason`, `detail` when the service sent one, `files` (the
+and the files it concerns, and explains each of the analyzer's reason codes
+once in plain words: `partial_discovery` means the analysis could not find all
+the code the rule needs to follow, `capability_incomplete` that the rule needs
+analysis the analyzer does not yet support for that language or construct, and
+a `_budget` or `_limit` code that the rule stopped at a size limit. `json`
+lists them in `inconclusive`, each with `policyId`, `reason`, `detail` when the
+service sent one, `reasons` (the reason codes read from `detail`), `files` (the
 repository paths the rule could not finish proving, when the analyzer named
 them all), and `elsewhere` (`true` when it concerns only files the change does
 not write), beside the `summary.inconclusive` count. When every inconclusive
@@ -151,7 +156,9 @@ finished on the files the change writes, and `json` sets `changeCovered: true`.
 concern the change. `sarif` adds a `note`
 notification per rule, with one location per file. The service names at most fifty; the
 counts cover the rest, and `json`'s `inconclusiveUnlisted` says how many it
-left out when it cut the list.
+left out when it cut the list. `json`'s `inconclusiveReasons` groups the named
+rules by reason code, most common first, each with `reason`, `meaning` (when
+the CLI knows the code) and `checks`.
 
 Do nothing about them: do not rerun, rewrite code, or ignore or disable a
 policy because of them. Name them only when someone asks how much a `clean`

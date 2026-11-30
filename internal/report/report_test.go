@@ -933,7 +933,7 @@ func unproven() service.Response {
 func TestHumanCountsInconclusiveChecksAndVerboseNamesThem(t *testing.T) {
 	want := "No new findings | Analysis complete\n" +
 		"Inconclusive: 6 check(s), 2 only about files the change does not write; " +
-		"they never fail the check. --verbose names them.\n"
+		"they never fail the check. --verbose names them and says why.\n"
 	if got := render(t, unproven(), FormatHuman); got != want {
 		t.Errorf("human = %q, want %q", got, want)
 	}
@@ -943,7 +943,8 @@ func TestHumanCountsInconclusiveChecksAndVerboseNamesThem(t *testing.T) {
 		"  acme.a (files not named, so it may concern the change)\n" +
 		"  acme.b (only files the change does not write)\n" +
 		"  acme.c (files not named, so it may concern the change)\n" +
-		"  and 3 more\n"
+		"  and 3 more\n" +
+		inconclusiveAdvice + "\n"
 	if got := renderWith(t, unproven(), FormatHuman, Options{Verbose: true}); got != want {
 		t.Errorf("verbose human = %q, want %q", got, want)
 	}
@@ -2509,7 +2510,7 @@ func TestReportsSayTheChangeWasCoveredWhenEveryInconclusiveCheckIsElsewhere(t *t
 
 	want := "No new findings | Analysis complete\n" +
 		"Inconclusive: 2 check(s), all only about files the change does not write, " +
-		"so every check finished on the files the change writes; they never fail the check. --verbose names them.\n"
+		"so every check finished on the files the change writes; they never fail the check. --verbose names them and says why.\n"
 	if got := render(t, covered, FormatHuman); got != want {
 		t.Errorf("human = %q, want %q", got, want)
 	}
@@ -2580,5 +2581,83 @@ func TestReportsSayTheChangeWasCoveredWhenEveryInconclusiveCheckIsElsewhere(t *t
 	}
 	if _, ok := document2["changeCovered"]; ok {
 		t.Errorf("omitted: changeCovered = %v", document2["changeCovered"])
+	}
+}
+
+// BrokkAi/slopcop#141: the reports read the analyzer's reason codes from an
+// inconclusive check's detail, explain each in plain words once, and say what
+// a clean result is worth when a check may concern the change.
+func TestReportsExplainInconclusiveReasonCodes(t *testing.T) {
+	r := response(service.StatusClean, "finding", []service.Finding{})
+	r.Summary.Inconclusive = 3
+	r.Inconclusive = []service.IncompletePolicy{
+		{PolicyID: "acme.a", Reason: "inconclusive", Detail: "type=inconclusive reasons=partial_discovery"},
+		{PolicyID: "acme.b", Reason: "inconclusive", Detail: "type=inconclusive reasons=partial_discovery,capability_incomplete,partial_discovery"},
+		{PolicyID: "acme.c", Reason: "inconclusive", Detail: "type=inconclusive reasons=fact_node_budget,brand_new_code"},
+	}
+
+	if got := render(t, r, FormatHuman); !strings.Contains(got, "; they never fail the check. --verbose names them and says why.\n") {
+		t.Errorf("human = %q", got)
+	}
+	got := renderWith(t, r, FormatHuman, Options{Verbose: true})
+	want := "Why they are inconclusive\n" +
+		"  partial_discovery (2 of the named checks): " + reasonMeanings["partial_discovery"] + "\n" +
+		"  brand_new_code (1 of the named checks)\n" +
+		"  capability_incomplete (1 of the named checks): " + reasonMeanings["capability_incomplete"] + "\n" +
+		"  fact_node_budget (1 of the named checks): the check reached an analysis size limit and stopped early\n" +
+		inconclusiveAdvice + "\n"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("verbose human = %q, want suffix %q", got, want)
+	}
+
+	var document map[string]any
+	if err := json.Unmarshal([]byte(render(t, r, FormatJSON)), &document); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	checks := document["inconclusive"].([]any)
+	if reasons := checks[1].(map[string]any)["reasons"]; !reflect.DeepEqual(reasons, []any{"partial_discovery", "capability_incomplete"}) {
+		t.Errorf("json reasons = %v", reasons)
+	}
+	grouped := document["inconclusiveReasons"].([]any)
+	if len(grouped) != 4 {
+		t.Fatalf("inconclusiveReasons = %v", grouped)
+	}
+	if first := grouped[0].(map[string]any); first["reason"] != "partial_discovery" || first["checks"] != float64(2) || first["meaning"] != reasonMeanings["partial_discovery"] {
+		t.Errorf("first reason = %v", first)
+	}
+	if unknown := grouped[1].(map[string]any); unknown["reason"] != "brand_new_code" || unknown["meaning"] != nil {
+		t.Errorf("unknown reason = %v", unknown)
+	}
+
+	var log map[string]any
+	if err := json.Unmarshal([]byte(render(t, r, FormatSARIF)), &log); err != nil {
+		t.Fatalf("sarif: %v", err)
+	}
+	run := log["runs"].([]any)[0].(map[string]any)
+	note := run["invocations"].([]any)[0].(map[string]any)["toolExecutionNotifications"].([]any)[0].(map[string]any)
+	if reasons := note["properties"].(map[string]any)["slopcop.reasons"]; !reflect.DeepEqual(reasons, []any{"partial_discovery"}) {
+		t.Errorf("sarif reasons = %v", reasons)
+	}
+
+	// A detail without codes adds no reasons, and checks that all concern
+	// files the change does not write get no advice.
+	if _, ok := document["inconclusiveUnlisted"]; ok {
+		t.Errorf("inconclusiveUnlisted = %v", document["inconclusiveUnlisted"])
+	}
+	if got := renderWith(t, unproven(), FormatHuman, Options{Verbose: true}); strings.Contains(got, "Why they are inconclusive") {
+		t.Errorf("verbose human without codes = %q", got)
+	}
+}
+
+func TestReasonCodes(t *testing.T) {
+	for detail, want := range map[string][]string{
+		"":            nil,
+		"type=failed": nil,
+		"type=inconclusive reasons=partial_discovery": {"partial_discovery"},
+		"reasons=a,,b,a exit_code=1":                  {"a", "b"},
+	} {
+		if got := reasonCodes(detail); !reflect.DeepEqual(got, want) {
+			t.Errorf("reasonCodes(%q) = %v, want %v", detail, got, want)
+		}
 	}
 }

@@ -849,20 +849,27 @@ rare in static analysis, typically at a library boundary, so this is the norm
 rather than a gap. Each report still says where they are, so a reviewer can
 judge what a `clean` result is worth: `human` prints one `Inconclusive:` line
 with the count and how many concern only files the change does not write, and
-`--verbose` names each check and the files it concerns. `json` lists them in
-`inconclusive`, each with `policyId`, `reason`, `detail`, `files` (when the
+`--verbose` names each check and the files it concerns, explains each of the
+analyzer's reason codes (such as `partial_discovery`) once in plain words, and,
+when a check may concern the change, says a clean result does not show those
+checks found nothing there. `json` lists them in
+`inconclusive`, each with `policyId`, `reason`, `detail`, `reasons` (the
+analyzer's reason codes, read from `detail`), `files` (when the
 analyzer named every file the check concerns) and `elsewhere` (true when it
 concerns only files the change does not write), beside the
-`summary.inconclusive` count. When every inconclusive check concerns only files
+`summary.inconclusive` count, and groups them by code in
+`inconclusiveReasons`, each with `reason`, `meaning` (when the CLI knows the
+code) and `checks`. When every inconclusive check concerns only files
 the change does not write, every other check completed in full, and no changed
 file was omitted or excluded, `human` says every
 check finished on the files the change writes, and `json` sets
 `changeCovered: true`. `--verbose` marks a check whose files the analyzer did
 not name, since it may concern the change. `sarif` adds a `note` notification per check
-with `slopcop.inconclusive` and `slopcop.elsewhere` properties and one
+with `slopcop.inconclusive`, `slopcop.elsewhere` and `slopcop.reasons` properties and one
 location per file. The service names at most 50; the counts cover the rest.
 It does not yet say which functions or lines each one concerns, nor the
-analyzer's cause beyond its reason codes. A check that timed out or
+analyzer's cause beyond its reason codes; that needs the analyzer to report
+them. A check that timed out or
 that Bifrost judged unreliable is incomplete and counts wherever it is.
 
 The service applies `--fail-on` and sets the status; the exit code follows it.
