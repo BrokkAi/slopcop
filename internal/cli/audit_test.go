@@ -1,0 +1,501 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/BrokkAi/slopcop/internal/service"
+)
+
+// auditRepo is a pushed-looking repository with two source directories, docs,
+// a scratch folder and a binary file, all committed.
+func auditRepo(t *testing.T) string {
+	t.Helper()
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "server/billing/charge.go", "package billing\n\nfunc Charge() {}\n")
+	writeFile(t, repo, "server/billing/refund.go", "package billing\n\nfunc Refund() {}\n")
+	writeFile(t, repo, "server/auth/login.go", "package auth\n\nfunc Login() {}\n")
+	writeFile(t, repo, "client/app.ts", "export const app = 1\n")
+	writeFile(t, repo, "docs/guide.md", "# Guide\n")
+	writeFile(t, repo, "scratch/notes.md", "todo\n")
+	writeFile(t, repo, "assets/logo.png", "\x89PNG\x00\x00binary")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-qm", "code")
+	return repo
+}
+
+// auditServer answers every check clean and records each request.
+func auditServer(t *testing.T, answer func(request service.Request) string) (*httptest.Server, func() []service.Request) {
+	t.Helper()
+	var lock sync.Mutex
+	var requests []service.Request
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/check" {
+			http.NotFound(w, r)
+			return
+		}
+		var request service.Request
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+		}
+		lock.Lock()
+		requests = append(requests, request)
+		lock.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(answer(request)))
+	}))
+	t.Cleanup(server.Close)
+	return server, func() []service.Request {
+		lock.Lock()
+		defer lock.Unlock()
+		return append([]service.Request(nil), requests...)
+	}
+}
+
+func cleanAudit(request service.Request) string {
+	return fmt.Sprintf(`{"status":"clean","applied":true,"baseCommit":%q,"summary":{"files":0,"auditedFiles":%d,"findings":0,"newFindings":0,"failOn":"never"},"findings":[],"incomplete":[]}`,
+		request.BaseCommit, len(request.AuditPaths))
+}
+
+func auditPlanOf(t *testing.T, args ...string) auditPlan {
+	t.Helper()
+	code, out, stderr := runCLI(t, append([]string{"audit", "--plan", "--format", "json"}, args...)...)
+	if code != 0 {
+		t.Fatalf("plan exit %d: %s\n%s", code, out, stderr)
+	}
+	var plan auditPlan
+	if err := json.Unmarshal([]byte(out), &plan); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return plan
+}
+
+// A plan names what an audit would send and reaches no service.
+func TestAuditPlanSendsNothingAndSaysWhatIsInScope(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("a plan reached the service: %s", r.URL.Path)
+	}))
+	defer server.Close()
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL)
+	if plan.Checks != 1 || len(plan.Slices) != 1 {
+		t.Fatalf("checks = %d, slices = %d, want one slice for a small repository", plan.Checks, len(plan.Slices))
+	}
+	// README.md, three Go files, one TypeScript file and two Markdown files.
+	if plan.Files != 7 || plan.Slices[0].Files != 7 {
+		t.Errorf("files = %d (slice %d), want 7", plan.Files, plan.Slices[0].Files)
+	}
+	if plan.SkippedFiles != 1 || plan.Skipped[0].Path != "assets/logo.png" || plan.Skipped[0].Reason != auditSkipBinary {
+		t.Errorf("skipped = %+v, want the binary file", plan.Skipped)
+	}
+	extensions := map[string]int{}
+	for _, row := range plan.ByExtension {
+		extensions[row.Path] = row.Files
+	}
+	if extensions[".go"] != 3 || extensions[".md"] != 3 {
+		t.Errorf("by extension = %v", extensions)
+	}
+	patterns := map[string]string{}
+	for _, row := range plan.ByDirectory {
+		patterns[row.Path] = row.Pattern
+	}
+	if patterns["scratch"] != "scratch/**" || patterns["(root)"] != "" {
+		t.Errorf("directory patterns = %v", patterns)
+	}
+	if plan.Slices[0].Paths != nil {
+		t.Errorf("a plan lists every file only under --verbose: %v", plan.Slices[0].Paths)
+	}
+}
+
+// What the repository's [check] exclude and --exclude leave out is not
+// audited, and the plan reads an uncommitted config, as a check does.
+func TestAuditLeavesExcludedPathsOut(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"scratch/**\"]\n")
+	plan := auditPlanOf(t, "--root", repo, "--exclude", "*.md", "--verbose")
+	if plan.ExcludedFiles != 3 {
+		t.Errorf("excluded = %d, want scratch/notes.md, docs/guide.md and README.md", plan.ExcludedFiles)
+	}
+	if !plan.HasCheck || len(plan.Exclude) != 1 || plan.Exclude[0] != "scratch/**" {
+		t.Errorf("exclude = %v (hasCheck %v)", plan.Exclude, plan.HasCheck)
+	}
+	for _, name := range plan.Slices[0].Paths {
+		if strings.HasSuffix(name, ".md") || strings.HasPrefix(name, ".slopcop/") {
+			t.Errorf("%s is audited", name)
+		}
+	}
+	if plan.ChangeFiles != 1 {
+		t.Errorf("changeFiles = %d, want the uncommitted config", plan.ChangeFiles)
+	}
+}
+
+// A module map decides the slices, first match winning; files no module
+// matches are grouped by directory.
+func TestAuditSlicesAlongTheModuleMap(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	writeFile(t, repo, ".slopcop/audit-modules.json", `{"modules":[
+		{"name":"billing","description":"Money moves here.","paths":["server/billing/**"]},
+		{"name":"server","paths":["server"]}]}`)
+	// A budget of two files keeps each module in its own slice.
+	plan := auditPlanOf(t, "--root", repo, "--max-files", "2", "--verbose")
+	if plan.ModuleMap != auditModulesPath || plan.UnmappedFiles == nil || *plan.UnmappedFiles != 4 {
+		t.Fatalf("module map %q, unmapped %v", plan.ModuleMap, plan.UnmappedFiles)
+	}
+	first := plan.Slices[0]
+	if first.Name != "01-billing" || len(first.Modules) != 1 || first.Modules[0].Description != "Money moves here." {
+		t.Errorf("first slice = %+v", first)
+	}
+	if strings.Join(first.Paths, " ") != "server/billing/charge.go server/billing/refund.go" {
+		t.Errorf("billing paths = %v", first.Paths)
+	}
+	// The rest of server/ falls to the broader module, and shares its slice
+	// with whatever else fits.
+	if second := plan.Slices[1]; !strings.Contains(strings.Join(second.Paths, " "), "server/auth/login.go") || second.Modules[0].Name != "server" {
+		t.Errorf("second slice = %+v", second)
+	}
+	seen := map[string]bool{}
+	for _, slice := range plan.Slices {
+		if slice.Files > 2 {
+			t.Errorf("%s holds %d files, over the budget", slice.Name, slice.Files)
+		}
+		for _, name := range slice.Paths {
+			if seen[name] {
+				t.Errorf("%s is in two slices", name)
+			}
+			seen[name] = true
+		}
+	}
+	if len(seen) != plan.Files {
+		t.Errorf("slices hold %d files, plan says %d", len(seen), plan.Files)
+	}
+}
+
+// Each slice goes out as one check that names its files and carries no
+// change, and the audit never approves the tree for push.
+func TestAuditSendsOneCheckPerSlice(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	head := runGit(t, repo, "rev-parse", "HEAD")
+	server, requests := auditServer(t, cleanAudit)
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--base-exact", head, "--service", server.URL, "--format", "json", "--max-files", "3")
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	sent := requests()
+	if len(sent) != len(result.Slices) || len(sent) < 3 {
+		t.Fatalf("%d requests for %d slices", len(sent), len(result.Slices))
+	}
+	var audited []string
+	for _, request := range sent {
+		if request.Change != "" || request.BaseCommit != head || request.AddRepository {
+			t.Errorf("request = %+v, want an empty change at HEAD", request)
+		}
+		if len(request.AuditPaths) == 0 || len(request.AuditPaths) > 3 || !sort.StringsAreSorted(request.AuditPaths) {
+			t.Errorf("auditPaths = %v", request.AuditPaths)
+		}
+		if request.FailOn != "never" {
+			t.Errorf("failOn = %q, want an audit's default", request.FailOn)
+		}
+		audited = append(audited, request.AuditPaths...)
+	}
+	sort.Strings(audited)
+	want := "README.md client/app.ts docs/guide.md scratch/notes.md server/auth/login.go server/billing/charge.go server/billing/refund.go"
+	if strings.Join(audited, " ") != want {
+		t.Errorf("audited %v", audited)
+	}
+	if result.Status != "clean" || result.Summary.Checks != len(sent) || result.Summary.Planned != len(sent) || len(result.Remaining) != 0 {
+		t.Errorf("result = %+v", result)
+	}
+	var slice struct {
+		Status  string `json:"status"`
+		Summary struct {
+			AuditedFiles int `json:"auditedFiles"`
+		} `json:"summary"`
+		Approved bool `json:"approved"`
+	}
+	if err := json.Unmarshal(result.Slices[0].Report, &slice); err != nil {
+		t.Fatal(err)
+	}
+	if slice.Status != "clean" || slice.Summary.AuditedFiles == 0 || slice.Approved {
+		t.Errorf("slice report = %s", result.Slices[0].Report)
+	}
+	if refs := runGit(t, repo, "for-each-ref", "refs/slopcop"); refs != "" {
+		t.Errorf("an audit recorded review state: %s", refs)
+	}
+}
+
+// --max-checks stops the run and names the slices left, and --slice runs one
+// of them by name.
+func TestAuditStopsAtMaxChecksAndRunsANamedSlice(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, requests := auditServer(t, cleanAudit)
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--max-files", "3"}
+	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var first auditReport
+	if err := json.Unmarshal([]byte(out), &first); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests()) != 1 || len(first.Slices) != 1 || len(first.Remaining) < 2 || first.Summary.Planned != 1+len(first.Remaining) {
+		t.Fatalf("first run = %+v after %d requests", first, len(requests()))
+	}
+	if !strings.Contains(stderr, first.Remaining[0]) {
+		t.Errorf("stderr does not name the slices left: %s", stderr)
+	}
+	code, out, stderr = runCLI(t, append(base, "--slice", first.Remaining[0])...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var second auditReport
+	if err := json.Unmarshal([]byte(out), &second); err != nil {
+		t.Fatal(err)
+	}
+	if len(second.Slices) != 1 || second.Slices[0].Name != first.Remaining[0] || len(requests()) != 2 {
+		t.Errorf("second run = %+v after %d requests", second, len(requests()))
+	}
+	if code, _, stderr := runCLI(t, append(base, "--slice", "99-nowhere")...); code == 0 || !strings.Contains(stderr, "no slice") {
+		t.Errorf("an unknown slice exited %d: %s", code, stderr)
+	}
+}
+
+// Findings in audited files are the audit's result: they set the status, and
+// the exit only under a --fail-on the caller passed.
+func TestAuditReportsFindingsWithoutFailingByDefault(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, func(request service.Request) string {
+		return fmt.Sprintf(`{"status":"clean","applied":true,"baseCommit":%q,
+			"summary":{"files":0,"auditedFiles":%d,"findings":1,"newFindings":1,"failOn":%q},
+			"findings":[{"id":"f1","policyId":"local","severity":"warning","certainty":"definite","path":"server/auth/login.go","startLine":3,"endLine":3,"title":"example","new":true}],
+			"incomplete":[]}`, request.BaseCommit, len(request.AuditPaths), request.FailOn)
+	})
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "findings" || result.Summary.NewFindings != 1 {
+		t.Errorf("result = %+v", result)
+	}
+	code, out, _ = runCLI(t, "audit", "--root", repo, "--service", server.URL)
+	if code != 0 || !strings.Contains(out, "== 01-") || !strings.Contains(out, "server/auth/login.go") || !strings.Contains(out, "Audit: sent 1 of 1 check, 1 finding.") {
+		t.Errorf("human report (exit %d):\n%s", code, out)
+	}
+}
+
+// A slice the service could not finish makes the whole audit exit 2, and is
+// counted so the audit is never read as clean.
+func TestAuditWithAnIncompleteSliceExitsTwo(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, func(request service.Request) string {
+		return fmt.Sprintf(`{"status":"incomplete","applied":true,"baseCommit":%q,
+			"summary":{"files":0,"auditedFiles":%d,"findings":0,"newFindings":0,"incompletePolicies":1,"failOn":"never"},
+			"findings":[],"incomplete":[{"policyId":"slow","reason":"timed_out"}]}`, request.BaseCommit, len(request.AuditPaths))
+	})
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json")
+	if code != service.ExitIncomplete {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "incomplete" || result.Summary.Incomplete != 1 {
+		t.Errorf("result = %+v", result)
+	}
+}
+
+// Findings outrank incompleteness in the exit code, so a slice with both
+// still counts as incomplete in the summary an agent retries from.
+func TestAuditCountsAnIncompleteSliceThatAlsoHasFindings(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, func(request service.Request) string {
+		return fmt.Sprintf(`{"status":"findings","applied":true,"baseCommit":%q,
+			"summary":{"files":0,"auditedFiles":%d,"findings":1,"newFindings":1,"incompletePolicies":1,"failOn":"warning"},
+			"findings":[{"id":"f1","policyId":"local","severity":"warning","certainty":"definite","path":"server/auth/login.go","startLine":3,"endLine":3,"title":"example","new":true}],
+			"incomplete":[{"policyId":"slow","reason":"timed_out"}]}`, request.BaseCommit, len(request.AuditPaths))
+	})
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json", "--fail-on", "warning")
+	if code != service.ExitFindings {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "findings" || result.Summary.Incomplete != 1 {
+		t.Errorf("result = %+v", result)
+	}
+}
+
+// A service that answers without accounting for the named files checked
+// something else: the slice is not audited, and the audit is not clean.
+func TestAuditOfAServiceThatDidNotAuditTheFilesIsIncomplete(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, func(request service.Request) string {
+		return fmt.Sprintf(`{"status":"clean","applied":true,"baseCommit":%q,"summary":{"files":0,"findings":0,"newFindings":0,"failOn":"never"},"findings":[],"incomplete":[]}`, request.BaseCommit)
+	})
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json")
+	if code != service.ExitIncomplete || !strings.Contains(stderr, "is not audited") {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "incomplete" || result.Summary.Incomplete != 1 || result.Slices[0].Status != "incomplete" {
+		t.Errorf("result = %+v", result)
+	}
+}
+
+// The result says what was left out, so a clean audit is not read as
+// covering files it never sent, and source a .gitattributes line calls
+// binary is still audited.
+func TestAuditResultNamesWhatWasLeftOut(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	writeFile(t, repo, ".gitattributes", "*.go binary\n*.ts -diff\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-qm", "attributes")
+	server, requests := auditServer(t, cleanAudit)
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json", "--exclude", "scratch/**")
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatal(err)
+	}
+	scope := result.Scope
+	if scope.ExcludedFiles != 1 || scope.SkippedFiles != 1 || scope.Skipped[0].Path != "assets/logo.png" {
+		t.Errorf("scope = %+v", scope)
+	}
+	audited := strings.Join(requests()[0].AuditPaths, " ")
+	for _, name := range []string{"server/auth/login.go", "client/app.ts"} {
+		if !strings.Contains(audited, name) {
+			t.Errorf("%s was left out by a .gitattributes line: %s", name, audited)
+		}
+	}
+	if strings.Contains(audited, "logo.png") || strings.Contains(audited, "scratch/") {
+		t.Errorf("audited %s", audited)
+	}
+	code, out, _ = runCLI(t, "audit", "--root", repo, "--service", server.URL, "--exclude", "scratch/**")
+	if code != 0 || !strings.Contains(out, "Not audited: 1 file excluded, 1 file skipped") {
+		t.Errorf("human report (exit %d):\n%s", code, out)
+	}
+}
+
+// An audit sends several billed checks, so it never adds a repository the
+// way a single check does: a person runs `slopcop enable` first.
+func TestAuditDoesNotAddARepository(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	original := checkRepository
+	checkRepository = func(context.Context, *service.Client, string) (statusRepository, error) {
+		return statusRepository{State: statusNotAdded}, nil
+	}
+	t.Cleanup(func() { checkRepository = original })
+	server, requests := auditServer(t, cleanAudit)
+	code, _, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL)
+	if code != service.ExitNeedsPerson || !strings.Contains(stderr, "slopcop enable") {
+		t.Errorf("exit %d: %s", code, stderr)
+	}
+	if len(requests()) != 0 {
+		t.Errorf("the audit sent %d checks for a repository the workspace has not added", len(requests()))
+	}
+}
+
+func TestAuditFilesSplitByDirectoryThenByFile(t *testing.T) {
+	file := func(name string, size int64) auditFile { return auditFile{path: name, bytes: size} }
+	files := []auditFile{
+		file("pkg/a/one.go", 40), file("pkg/a/two.go", 40), file("pkg/a/three.go", 40),
+		file("pkg/b/one.go", 30), file("pkg/c.go", 10),
+	}
+	budget := auditBudget{bytes: 100, files: 10}
+	pieces, unmapped, err := auditPieces(files, nil, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unmapped != len(files) {
+		t.Errorf("unmapped = %d", unmapped)
+	}
+	total := 0
+	for _, piece := range pieces {
+		if !budget.fits(piece.files) {
+			t.Errorf("a piece is over the budget: %+v", piece.files)
+		}
+		total += len(piece.files)
+	}
+	if total != len(files) {
+		t.Errorf("pieces hold %d files, want %d", total, len(files))
+	}
+	// pkg/a alone is 120 bytes, so it is cut by file; packing then fills
+	// slices with consecutive pieces.
+	slices := packAuditSlices(pieces, budget, true)
+	if len(slices) != 2 {
+		t.Fatalf("slices = %+v", slices)
+	}
+	for _, slice := range slices {
+		if slice.Bytes > budget.bytes {
+			t.Errorf("%s holds %d bytes", slice.Name, slice.Bytes)
+		}
+	}
+	if _, _, err := auditPieces(files, nil, auditBudget{}); err == nil {
+		t.Error("a budget with no room planned an audit")
+	}
+}
+
+func TestAuditModulePathsAreGlobsOrDirectories(t *testing.T) {
+	matcher := newAuditMatcher([]string{"server/billing/**", "client/", "migrations/*billing*", "./tools"})
+	for name, want := range map[string]bool{
+		"server/billing/charge.go":     true,
+		"server/billing/sub/refund.go": true,
+		"server/auth/login.go":         false,
+		"client/app.ts":                true,
+		"clients/app.ts":               false,
+		"migrations/001_billing.sql":   true,
+		"migrations/002_users.sql":     false,
+		"tools/gen.py":                 true,
+	} {
+		if got := matcher.match(name); got != want {
+			t.Errorf("match(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestAuditExitRanksLikeACheck(t *testing.T) {
+	for _, tc := range []struct{ a, b, want int }{
+		{service.ExitClean, service.ExitPending, service.ExitPending},
+		{service.ExitPending, service.ExitIncomplete, service.ExitIncomplete},
+		{service.ExitIncomplete, service.ExitNeedsPerson, service.ExitNeedsPerson},
+		{service.ExitNeedsPerson, service.ExitFindings, service.ExitFindings},
+		{service.ExitFindings, service.ExitClean, service.ExitFindings},
+	} {
+		if got := auditExit(tc.a, tc.b); got != tc.want {
+			t.Errorf("auditExit(%d, %d) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}

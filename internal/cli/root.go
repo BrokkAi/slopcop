@@ -106,6 +106,7 @@ Running slopcop with no subcommand runs the check.`,
 	registerCheckFlags(root, opts)
 	root.AddCommand(
 		newCheckCommand(opts, &serviceURL, version),
+		newAuditCommand(&serviceURL, version),
 		newEnableCommand(&serviceURL, version),
 		newStatusCommand(&serviceURL, version),
 		newIgnoreCommand(&serviceURL, version),

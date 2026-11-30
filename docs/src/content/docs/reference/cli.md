@@ -62,6 +62,44 @@ Exit codes: `0` clean, `1` new findings, `2` incomplete or failed, `3` still
 running, `4` refused and a person must act, `130`/`143` interrupted. See
 [Exit codes](/checks/exit-codes/).
 
+## `slopcop audit [path...]`
+
+Check code that is already in the repository, split into slices that each fit
+one hosted check. Use it once, when an existing codebase starts using
+SlopCop. See [Audit existing code](/checks/audit-existing-code/).
+
+```console
+slopcop audit --plan
+slopcop audit
+slopcop audit server/src/billing --format json
+slopcop audit --slice 09-internal
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--plan` | print the slices the audit would send, and send nothing |
+| `--slice NAME` | run only this slice of the plan (repeatable) |
+| `--max-checks N` | send at most this many checks, then name the slices left (default `8`) |
+| `--parallel N` | how many checks to run at once, at most `4` (default `2`) |
+| `--max-bytes N`, `--max-files N` | the most source bytes and files in one slice (default `524288` and `300`; the service's limits are 4 MiB and 2,000) |
+| `--modules PATH` | module map to slice along (default `.slopcop/audit-modules.json` when the repository has one) |
+| `--exclude PATTERN` | gitignore-style pattern to leave out of this audit only (repeatable) |
+| `--root PATH` | repository path to audit (default `.`) |
+| `--base REV`, `--base-exact REV` | the base commit, chosen as for a check |
+| `--format human\|json` | report format (default `human`) |
+| `--fail-on never\|finding\|note\|warning\|error` | exit `1` when a finding is at or above this level (default `never`) |
+| `--certainty definite\|all` | list only `definite` findings (default), or `possible` and `heuristic` ones too |
+| `--policy PATH`, `--no-policy-discovery`, `--policy-id ID`, `--policy-pack PACK`, `--policy-category CATEGORY` | select rules, as for a check |
+| `--timeout DURATION` | how long to wait for each check (default `20m0s`) |
+| `-w`, `--workspace NAME\|ID` | workspace to run in, and bill |
+| `--verbose` | list every file of each slice, and print each request to stderr |
+
+Every slice is one billed check. An audit runs no local review, never approves
+a tree for push, and refuses a repository the workspace has not added: run
+`slopcop enable` first. Exit codes: `0` every slice sent answered in full, `1`
+findings crossed a `--fail-on` you passed, `2` a slice was incomplete or
+failed, `3` a slice is still running, `4` refused and a person must act.
+
 ## `slopcop enable`
 
 Optional. Add the repository the `origin` remote names to the workspace that
