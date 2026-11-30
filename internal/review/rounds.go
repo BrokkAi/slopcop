@@ -549,14 +549,21 @@ func placedIn(root string, round Round, capture Capture) []acceptedFinding {
 			files[f.Path] = hunks
 		}
 		touched := slices.ContainsFunc(hunks, func(h hunk) bool { return touches(h.oldStart, h.oldCount, *f.StartLine, *f.EndLine) })
-		// The lines move by what the changes wholly before them add.
-		shift := 0
+		// The start moves by what the changes wholly before it add, and the
+		// end also by the changes that touch the lines, so a range a change
+		// grew or shrank covers its lines as they are now. Lines no change
+		// touches move as one.
+		shift, grown := 0, 0
 		for _, h := range hunks {
-			if (h.oldCount == 0 && h.oldStart < *f.StartLine) || (h.oldCount > 0 && h.oldStart+h.oldCount-1 < *f.StartLine) {
+			switch {
+			case (h.oldCount == 0 && h.oldStart < *f.StartLine) || (h.oldCount > 0 && h.oldStart+h.oldCount-1 < *f.StartLine):
 				shift += h.newCount - h.oldCount
+			case touches(h.oldStart, h.oldCount, *f.StartLine, *f.EndLine):
+				grown += h.newCount - h.oldCount
 			}
 		}
-		start, end := max(*f.StartLine+shift, 1), max(*f.EndLine+shift, 1)
+		start := max(*f.StartLine+shift, 1)
+		end := max(*f.EndLine+shift+grown, start)
 		now := f
 		now.StartLine, now.EndLine = &start, &end
 		placed = append(placed, acceptedFinding{round: round.Number, finding: f, now: now, hunks: hunks, changed: touched})
