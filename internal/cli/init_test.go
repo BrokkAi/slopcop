@@ -56,7 +56,7 @@ func TestInitInstallsOnceAndMigratesLegacyRepository(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := writeSkill(filepath.Join(repo, target, "skills", skillName), files, "v0.0.17"); err != nil {
+		if err := writeSkill(filepath.Join(repo, target, "skills", skillName), files, "v0.0.17", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,10 +282,10 @@ func TestMatchingSkillOnlyGetsANewStamp(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(t.TempDir(), "skills", "slopcop")
-	if err := writeSkill(dir, files, "v0.0.9"); err != nil {
+	if err := writeSkill(dir, files, "v0.0.9", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, wrote, err := syncSkillAt(dir, files, "v0.0.10"); err != nil || wrote {
+	if _, wrote, err := syncSkillAt(dir, files, "v0.0.10", nil); err != nil || wrote {
 		t.Fatalf("syncSkillAt = %v, %v, want nothing written", wrote, err)
 	}
 	if stamp, _ := readSkillStamp(dir); stamp.Version != "v0.0.10" {
@@ -406,7 +406,7 @@ func writeStampedSkill(t *testing.T, dir, version string, contents map[string]st
 	for name, content := range contents {
 		files = append(files, skillFile{relative: filepath.FromSlash(name), data: []byte(content)})
 	}
-	if err := writeSkill(dir, files, version); err != nil {
+	if err := writeSkill(dir, files, version, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -544,7 +544,7 @@ func TestReleaseReplacesASkillADevBuildStamped(t *testing.T) {
 		t.Fatal(err)
 	}
 	matching := filepath.Join(home, ".claude/skills/slopcop")
-	if err := writeSkill(matching, files, "v0.0.23-4-gabc1234"); err != nil {
+	if err := writeSkill(matching, files, "v0.0.23-4-gabc1234", nil); err != nil {
 		t.Fatal(err)
 	}
 	var out, errOut bytes.Buffer

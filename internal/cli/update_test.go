@@ -51,7 +51,9 @@ type fakeRunner struct {
 func (f *fakeRunner) run(_ context.Context, stdout, _ io.Writer, _, argv []string) error {
 	f.ran = append(f.ran, argv)
 	if argv[0] == f.binary {
-		fmt.Fprintf(stdout, "slopcop version %s\n", f.installed)
+		if argv[1] == "--version" {
+			fmt.Fprintf(stdout, "slopcop version %s\n", f.installed)
+		}
 		return nil
 	}
 	fmt.Fprintln(stdout, "added 1 package")
@@ -68,6 +70,8 @@ func TestUpdateRunsThePackageManagerAndConfirmsTheNewVersion(t *testing.T) {
 	want := [][]string{
 		{"npm", "install", "--global", "--prefix", prefix, "@brokkai/slopcop@0.0.28"},
 		{npmBinary, "--version"},
+		// Only the new binary carries the new release's skills.
+		{npmBinary, syncSkillsCommandName},
 	}
 	if !reflect.DeepEqual(runner.ran, want) {
 		t.Fatalf("ran %q, want %q", runner.ran, want)

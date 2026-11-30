@@ -60,6 +60,64 @@ var releasedSkillFiles = map[string]map[string]string{
 type skillStamp struct {
 	Version string            `json:"version"`
 	Files   map[string]string `json:"files"`
+	// Offered names, sorted, the bundled skills the skills directory this
+	// skill is in has been offered: each was installed there, or found there,
+	// by `slopcop init` or by a release's sync. It is what tells a skill that
+	// is new in a release, which the sync installs, from one the user
+	// removed, which stays removed. Empty means the stamp predates the record
+	// (see skillsBeforeOffered), or that it is in a directory the sync only
+	// updates.
+	Offered []string `json:"offered,omitempty"`
+}
+
+// skillsBeforeOffered are the bundled skills of the releases whose stamps
+// record no Offered list. Every one of them whose `slopcop init` wrote
+// user-level skills (v0.0.18 on) installed exactly these two, so a skills
+// directory with such a stamp has been offered both, and a later skill is new
+// to it. This list never grows: a release that adds a skill records it.
+var skillsBeforeOffered = []string{skillName, auditSkillName}
+
+// installedSkills is what one skills directory holds of the bundle.
+type installedSkills struct {
+	// present has the bundled skills that are in the directory.
+	present map[string]bool
+	// offered has the skills the stamps of the present ones record as
+	// offered to the directory.
+	offered map[string]bool
+}
+
+// readInstalledSkills reports which bundled skills skillsDir holds and which
+// it has been offered. The stamps of all the skills present are read
+// together, so the record survives the removal of any one of them.
+func readInstalledSkills(skillsDir string) (installedSkills, error) {
+	state := installedSkills{present: map[string]bool{}, offered: map[string]bool{}}
+	for _, name := range bundledSkillNames {
+		dir := filepath.Join(skillsDir, name)
+		if _, err := os.Stat(filepath.Join(dir, skillFileName)); errors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return state, fmt.Errorf("stat %s: %w", dir, err)
+		}
+		state.present[name] = true
+		offered := skillsBeforeOffered
+		if stamp, stamped := readSkillStamp(dir); stamped && len(stamp.Offered) > 0 {
+			offered = stamp.Offered
+		}
+		for _, name := range offered {
+			state.offered[name] = true
+		}
+	}
+	return state, nil
+}
+
+// sortedNames returns the names in set, sorted.
+func sortedNames(set map[string]bool) []string {
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func fileDigest(data []byte) string {
@@ -67,9 +125,10 @@ func fileDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// writeSkillStamp records files as what version wrote into dir.
-func writeSkillStamp(dir, version string, files []skillFile) error {
-	stamp := skillStamp{Version: version, Files: map[string]string{}}
+// writeSkillStamp records files as what version wrote into dir, and offered
+// as the bundled skills its skills directory has been offered.
+func writeSkillStamp(dir, version string, files []skillFile, offered []string) error {
+	stamp := skillStamp{Version: version, Files: map[string]string{}, Offered: offered}
 	for _, file := range files {
 		stamp.Files[filepath.ToSlash(file.relative)] = fileDigest(file.data)
 	}
