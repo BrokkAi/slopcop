@@ -175,7 +175,12 @@ as gitignore lines from the repository root, lists what it brought back in
 `exclusions.included`, and still applies `[[check.exclude_rules]]` to those
 files. If stderr says the service cannot check them yet, only the local review
 read them, and `omittedFiles` marks them `reviewed: true`. At most 64 patterns
-of at most 256 bytes. Quote globs so the shell does not
+of at most 256 bytes. A repository can have the reviewers read excluded
+files on every check with `[review] include` in `.slopcop/config.toml`, a list
+of paths or globs; unlike `--include` it reaches the local review only, never
+the hosted policies, and leaves the size filter alone. Suggest it to the user
+when the same excluded folder keeps needing `--include`; do not add it
+yourself. Quote globs so the shell does not
 expand them. Including either path of a rename includes the complete rename.
 The service's overall payload limit still applies. Reviewers read the filtered
 captured diff; approval and overrides still bind the complete snapshot identity.

@@ -755,6 +755,26 @@ A SlopCop service from before `include` refuses the field. The CLI then sends
 the check once more without it and without those files, says on stderr that
 this service cannot check them yet, and only the local review reads them, as
 above.
+
+To have the reviewers read excluded files on every check, list them under
+`[review] include` in `.slopcop/config.toml`:
+
+```toml
+[check]
+exclude = ["research/**"]
+
+[review]
+include = ["research/**/*.py", "research/**/*.md"]
+```
+
+Unlike `--include`, it brings them into the local review only, never the
+hosted rules, which do not read `[review]`. It applies wherever the local
+review runs, the GitHub Action's included, and is marked `reviewed: true` in
+`omittedFiles` as above. It leaves the size filter as it is: a large JSON or
+binary file it names stays unread, like any the filter leaves out; name one
+with `--include` to check it. In a check that reviews, a `[review]` table with any
+key but `include`, an `include` that is not a list of paths or globs, or a
+config file that does not parse or is over 64 KiB stops the check.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits

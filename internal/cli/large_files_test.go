@@ -594,7 +594,7 @@ func TestIncludeBringsExcludedFilesIntoTheReviewOnly(t *testing.T) {
 		t.Errorf("reviewed in static mode = %q; want none", got)
 	}
 	if notice := omittedFilesNotice(prepared.omittedFor(modeBoth)); !strings.Contains(notice, "left 1 changed file(s) (6 bytes)") ||
-		!strings.Contains(notice, "left 1 changed file(s) (13 bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include asks the local review to read them") {
+		!strings.Contains(notice, "left 1 changed file(s) (13 bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include or [review] include asks the local review to read them") {
 		t.Errorf("notice = %q", notice)
 	}
 	for mode, want := range map[string]bool{modeAI: false, modeBoth: false, modeStatic: true} {
@@ -674,5 +674,78 @@ func TestIncludedExcludedFileIsReviewedOnlyByAFinishedReview(t *testing.T) {
 				t.Errorf("omittedFiles = %+v; want reviewed=%v\n%s", doc.Omitted, tc.wantReviewed, stderr)
 			}
 		})
+	}
+}
+
+// A repository's [review] include has the local reviewers read files its
+// [check] exclude keeps out of the hosted policies, with no flag: the
+// steady-state form of --include. Unlike --include it leaves the size
+// filter as it is, a static-only check says nothing about it, and a [review]
+// table the CLI cannot read stops the check rather than reviewing less.
+func TestReviewIncludeInConfigBringsExcludedFilesIntoTheReview(t *testing.T) {
+	isolateUserConfig(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"research/**\"]\n\n[review]\ninclude = [\"research/**/*.py\", \"research/**/*.json\"]\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-qm", "config")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+	writeFile(t, repo, "research/run.py", "print('run')\n")
+	writeFile(t, repo, "research/probe.txt", "probe\n")
+	writeFile(t, repo, "research/big.json", `{"x":"`+strings.Repeat("x", 500001)+`"}`)
+
+	prepared, err := prepareCheck(&checkOptions{root: repo, base: base, mode: modeAI}, config.Config{}, "", "test", "finding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.bytes != 0 || len(prepared.omittedFiles) != 3 {
+		t.Fatalf("upload: bytes=%d omitted=%+v; want every research file left out", prepared.bytes, prepared.omittedFiles)
+	}
+	if got := strings.TrimSpace(runGit(t, repo, "diff", "--name-only", base, prepared.reviewTree)); got != "research/run.py" {
+		t.Errorf("review reads %q; want only research/run.py, the large JSON still left out by size", got)
+	}
+	// The large JSON is in the review's scope but unread, so an empty
+	// review of it approves nothing.
+	if !prepared.reviewSizeOmitted || reviewPasses(modeAI, review.Verdict{Status: review.StatusEmpty}, prepared) {
+		t.Errorf("reviewSizeOmitted=%v; want the unread large JSON to keep an empty review from passing", prepared.reviewSizeOmitted)
+	}
+	var reviewed []string
+	for _, file := range prepared.omittedFor(modeAI) {
+		if file.Reviewed {
+			reviewed = append(reviewed, file.Path)
+		}
+	}
+	if len(reviewed) != 1 || reviewed[0] != "research/run.py" {
+		t.Errorf("reviewed = %q; want research/run.py", reviewed)
+	}
+	if skip, err := prepared.nothingInScope(modeAI); err != nil || skip {
+		t.Errorf("nothingInScope(ai) = %v, %v; want the review to run", skip, err)
+	}
+
+	// A static-only check skips the change without a notice about [review].
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; http.Error(w, "unexpected request", 500) }))
+	defer server.Close()
+	code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--mode", "static", "--service", server.URL, "--format", "json")
+	if code != 0 || called || !strings.Contains(out, `"all_files_excluded"`) || strings.Contains(stderr, "[review] include") {
+		t.Errorf("static: exit=%d called=%v\n%s\n%s", code, called, out, stderr)
+	}
+
+	// An oversized config stops the check rather than drop the list.
+	writeFile(t, repo, ".slopcop/config.toml", "[review]\ninclude = [\"research/**/*.py\"]\n#"+strings.Repeat("x", 70<<10)+"\n")
+	if _, err := prepareCheck(&checkOptions{root: repo, base: base, mode: modeAI}, config.Config{}, "", "test", "finding"); err == nil || !strings.Contains(err.Error(), "KiB") {
+		t.Errorf("oversized config: err = %v", err)
+	}
+
+	// A misspelled key stops a check that reviews, but not a static-only
+	// one or the Stop hook's, which review nothing.
+	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"research/**\"]\n\n[review]\nincludes = [\"research/**/*.py\"]\n")
+	if _, err := prepareCheck(&checkOptions{root: repo, base: base, mode: modeAI}, config.Config{}, "", "test", "finding"); err == nil || !strings.Contains(err.Error(), `unknown key "includes"`) {
+		t.Errorf("misspelled [review] key: err = %v", err)
+	}
+	for _, mode := range []string{"", modeStatic} {
+		if _, err := prepareCheck(&checkOptions{root: repo, base: base, mode: mode}, config.Config{}, "", "test", "finding"); err != nil {
+			t.Errorf("mode %q: misspelled [review] key: err = %v; want it ignored", mode, err)
+		}
 	}
 }

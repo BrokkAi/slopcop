@@ -187,7 +187,10 @@ result covers.
   gives the path, larger base/current size in bytes, and reason
   (`large-json`, `large-binary` or `excluded`). Those contents were not
   analyzed; a passing check covers the retained scope. Repeatable `--include`
-  paths or globs opt particular files back in, excluded ones included. See [Run a check](/checks/run-a-check/).
+  paths or globs opt particular files back in, excluded ones included. An
+  excluded file only the local review read, through the repository's
+  `[review] include` or a service that cannot check it yet, has `reviewed:
+  true`: no hosted rule checked it. See [Run a check](/checks/run-a-check/).
 - **`exclusions.included`**: when `--include` brought excluded files back into
   the hosted check, the patterns (`paths`), the changed files it brought back
   (`files`, sorted, at most 300) and `fileCount`. `[[check.exclude_rules]]`
