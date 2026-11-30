@@ -463,7 +463,7 @@ func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal)
 // overrideUnchecked approves tree on an unchecked proposal a person accepted:
 // no check reviewed it, and the override log says so, with the reason and the
 // proposal. It keeps no round, as there are no findings, and leaves the
-// latest check record, which is of another tree or absent, as it is.
+// latest check record, which is absent, as it is.
 func (s *Store) overrideUnchecked(reason, tree string, proposal AcceptedProposal) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -483,7 +483,23 @@ func (s *Store) overrideUnchecked(reason, tree string, proposal AcceptedProposal
 	if err != nil {
 		return err
 	}
-	return MarkReviewed(s.root, tree)
+	if err = MarkReviewed(s.root, tree); err != nil {
+		return err
+	}
+	// A static-only check takes no store lock. It notes itself before it
+	// approves or withdraws an approval, so one that finished while this ran
+	// either withdraws this approval after it or is seen here.
+	checked, err := checkedIn(s.dir)
+	if err != nil || checked != nil {
+		if unmarkErr := Unmark(s.root, tree); unmarkErr != nil {
+			return unmarkErr
+		}
+		if err != nil {
+			return err
+		}
+		return errors.New("a check ran in this checkout while the unchecked override was accepted, so its result governs; nothing was approved. Read its result")
+	}
+	return nil
 }
 
 // reviewOnlyRef marks an approval that only the review gave, with no static
