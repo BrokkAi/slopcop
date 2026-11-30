@@ -87,6 +87,31 @@ func (v *Verdict) converge(root string, rounds []Round) {
 	v.Convergence = c
 }
 
+// recount counts v's findings again by what Convergence says each repeats,
+// without comparing them with any rounds: an override may have left some
+// out since.
+func (v *Verdict) recount() {
+	if v.Convergence == nil {
+		return
+	}
+	c := &Convergence{Round: v.Convergence.Round, Overridden: len(v.Overridden)}
+	for _, f := range v.Findings() {
+		r, found := v.Convergence.RepeatOf(f)
+		switch {
+		case !found:
+			c.New++
+		case r.Fixed:
+			c.Reraised++
+		default:
+			c.StillOpen++
+		}
+		if found {
+			c.Repeats = append(c.Repeats, r)
+		}
+	}
+	v.Convergence = c
+}
+
 // RepeatOf returns the repeat that is reported finding f, if f is one.
 func (c *Convergence) RepeatOf(f Finding) (RepeatedFinding, bool) {
 	if c == nil {

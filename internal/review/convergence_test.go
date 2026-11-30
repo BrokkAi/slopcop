@@ -57,6 +57,13 @@ func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
 	if again := reuse(v); again.Convergence.Round != 1 || again.Convergence.New != 2 {
 		t.Fatalf("first round reused: %+v", again.Convergence)
 	}
+	// Recounted without the rounds, as when reused on another branch, it
+	// keeps what each finding repeats and drops what an override left out.
+	recounted := v
+	recounted.recount()
+	if c := recounted.Convergence; c.Round != 1 || c.New != 2 || c.Overridden != 0 {
+		t.Fatalf("recount: %+v", c)
+	}
 	// A review saved before Convergence gets none.
 	legacy := v
 	legacy.Convergence = nil
@@ -138,6 +145,16 @@ func TestConvergenceCountsOverriddenRepeats(t *testing.T) {
 	v.converge(root, rounds)
 	if c := v.Convergence; c.Round != 2 || c.Overridden != 1 || c.New+c.StillOpen+c.Reraised != 0 || v.Status != StatusClean {
 		t.Fatalf("overridden repeat: %+v, status %s", c, v.Status)
+	}
+	// Recounting after an override left a finding out moves it from its
+	// count to overridden.
+	before := findingsRecord(second, strings.Replace(raised, "3-4", "4-5", 1)).Verdict
+	before.Reviewers[0].Status = StatusFindings
+	before.Convergence = &Convergence{Round: 2, New: 1}
+	before.applyOverrides(nil, acceptedFindings(root, rounds, second))
+	before.recount()
+	if c := before.Convergence; c.New != 0 || c.Overridden != 1 || c.Round != 2 {
+		t.Fatalf("recount after an override: %+v", c)
 	}
 }
 
