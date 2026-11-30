@@ -224,7 +224,9 @@ var sendsQuiet = map[string]bool{"cd": true, "pushd": true, "popd": true, "true"
 func onlyPushes(command string) bool {
 	for _, seg := range segments(command) {
 		words := shellWords(seg.text)
-		if len(words) == 0 || plainPush(seg.text) || sendsQuiet[words[0]] {
+		// A filter that redirects may write a ref file:
+		// cat .git/refs/heads/x > .git/refs/tags/v1.
+		if len(words) == 0 || plainPush(seg.text) || sendsQuiet[words[0]] && !strings.ContainsAny(seg.text, "<>") {
 			continue
 		}
 		return false
