@@ -17,6 +17,8 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 	gitAt(t, repo, "config", "user.name", "Test")
 	gitAt(t, repo, "config", "user.email", "test@example.com")
 	gitAt(t, repo, "remote", "add", "origin", remote)
+	// Name the branch, whatever init.defaultBranch says, for main~1 below.
+	gitAt(t, repo, "checkout", "-q", "-b", "main")
 	commit := func(name string) string {
 		if err := os.WriteFile(filepath.Join(repo, name), []byte(name), 0o644); err != nil {
 			t.Fatal(err)
