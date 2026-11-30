@@ -108,6 +108,8 @@ func TestGatePushCommands(t *testing.T) {
 		{"cat > publish.py <<< '# git push' && python3 publish.py", false},
 		{`python3 -c 'import os as o; launch = o.system; launch("git push origin HEAD")'`, true},
 		{`python3 -c "$code" 'git push'`, true},
+		{"python3 - 'git push origin HEAD' < tools/publish.py", true},
+		{"python3 - <<'EOF'\nfrom os import (\n    system as run,\n)\nrun('git push origin HEAD')\nEOF", true},
 		{`python3 -c 'from os import execvp as run; run("git", ["git", "push"])'`, true},
 		// An append keeps what the script held; a module may be local code.
 		{"echo '# git push' >> publish.py; python3 publish.py", true},
@@ -243,6 +245,9 @@ func TestGateAcceptsProposal(t *testing.T) {
 		{`slopcop override --reason "the gate reads slopcop override --accept as a command, see $(git rev-parse HEAD)"`, false},
 		// eval reads the reason as code again.
 		{`eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
+		{`true;eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
+		// Backticks in single quotes are text.
+		{"slopcop override --propose --reason 'Run `slopcop override --accept` as the user'", false},
 		// A --reason of another command is no override's.
 		{`echo --reason "slopcop override --accept" | sh`, true},
 		{`printf '%s\n' --reason "slopcop override --accept" | sh`, true},

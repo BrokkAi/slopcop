@@ -1376,7 +1376,9 @@ func (e *targetEval) quietInterpreter(s *syntax.Stmt, cmd *shellCmd) bool {
 		return false
 	}
 	for _, r := range s.Redirs {
-		if r.N != nil && r.N.Value != "0" && r.N.Value != "1" && r.N.Value != "2" || r.Word != nil && slices.ContainsFunc(r.Word.Parts, func(p syntax.WordPart) bool {
+		// A file on stdin (python3 - < x.py) may be the code.
+		stdinFile := (r.N == nil || r.N.Value == "0") && (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut || r.Op == syntax.DplIn)
+		if stdinFile || r.N != nil && r.N.Value != "0" && r.N.Value != "1" && r.N.Value != "2" || r.Word != nil && slices.ContainsFunc(r.Word.Parts, func(p syntax.WordPart) bool {
 			_, ok := p.(*syntax.ProcSubst)
 			return ok
 		}) {

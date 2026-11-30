@@ -129,6 +129,12 @@ func editInterpreter(name string) bool {
 // inherited, loads other code, and no word or heredoc holds an expansion
 // ("$code", "$1").
 func plainInterpreter(cmd *shellCmd) bool {
+	_, _, inline, script, _ := codeArgs(cmd.args(), interpreterCodeOption(cmd.name()), interpreterValueShort(cmd.name()), interpreterValueLong, true)
+	if !inline && !script && (len(cmd.heredocs)+len(cmd.hereStrings) == 0 || cmd.pipe || len(cmd.redirs) > 0) {
+		// Code from stdin that is no heredoc or here-string the line
+		// shows: a pipe, or a file (python3 - < tools/x.py).
+		return false
+	}
 	return editInterpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
 		os.Getenv(interpreterStartupVar[cmd.name()]) == "" &&
 		!slices.Contains(cmd.dyn, true) && !cmd.heredocExpands && !cmd.unsure &&
@@ -371,7 +377,7 @@ var perlRubyLoads = regexp.MustCompile(`\brequire(?:_relative)?\b|\bload\s*\(?\s
 // getattr, an import by a variable's name). A process function imported by
 // name or read as an attribute may be called under an alias (from os import
 // execvp as run, launch = o.system), so the import or attribute counts.
-var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b[^\n;]*(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\.\s*(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile|posix_spawn\w*)\b|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
+var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b(?:\s*\([^)]*|[^\n;]*)(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\.\s*(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile|posix_spawn\w*)\b|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
 
 // codeEscapes matches a backslash escape that printf, echo -e or $'...' turn
 // into a character: a script written through one may hold a call to start a
@@ -543,6 +549,39 @@ var (
 // a backtick.
 var reasonSubst = regexp.MustCompile("\\$\\(|`")
 
+// evalWord matches eval anywhere on a line, glued to an operator or not
+// (true;eval ...).
+var evalWord = regexp.MustCompile(`\beval\b`)
+
+// commandSubsts returns the code of each outermost command or process
+// substitution the shell runs on a line, and whether the parser read it: a
+// backtick in single quotes is text, not one.
+func commandSubsts(command string) ([]string, bool) {
+	file, err := shellParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return nil, false
+	}
+	var codes []string
+	syntax.Walk(file, func(n syntax.Node) bool {
+		var stmts []*syntax.Stmt
+		switch n := n.(type) {
+		case *syntax.CmdSubst:
+			stmts = n.Stmts
+		case *syntax.ProcSubst:
+			stmts = n.Stmts
+		default:
+			return true
+		}
+		var code []string
+		for _, st := range stmts {
+			code = append(code, command[st.Pos().Offset():st.End().Offset()])
+		}
+		codes = append(codes, strings.Join(code, "\n"))
+		return false
+	})
+	return codes, true
+}
+
 // acceptsProposal reports whether a command accepts a proposed override. An
 // agent proposes an override with --propose and a person accepts it; the
 // hook refuses the agent's own --accept so that the decision stays theirs.
@@ -557,18 +596,26 @@ func acceptsProposal(command string) bool {
 	// arguments as code again, a reason is code too.
 	inOverride := false
 	words := shellWords(strings.ReplaceAll(command, "\\\n", ""))
-	evals := slices.ContainsFunc(words, func(w string) bool { return path.Base(w) == "eval" })
+	evals := evalWord.MatchString(command)
+	// The substitutions the shell runs are judged alone, those in a
+	// reason included.
+	substs, parsed := commandSubsts(command)
+	for _, code := range substs {
+		if acceptsProposal(code) {
+			return true
+		}
+	}
 	for i, word := range words {
 		reason := inOverride && !evals && (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason="))
 		switch {
 		case reason && strings.ContainsAny(word, " \t\n"):
 			// slopcop override's --reason is text it records, so a reason
-			// may quote `override --accept`. A command substitution in it
-			// runs, so the text from each one to the reason's end is
-			// judged, nested ones included; in single quotes it would not
-			// run, but the quotes are gone here.
+			// may quote `override --accept`. Its substitutions were judged
+			// above. Where the parser could not read the line, the text
+			// from each $( or backtick to the reason's end is judged,
+			// nested ones included.
 			for _, at := range reasonSubst.FindAllStringIndex(word, -1) {
-				if acceptsProposal(word[at[1]:]) {
+				if !parsed && acceptsProposal(word[at[1]:]) {
 					return true
 				}
 			}
