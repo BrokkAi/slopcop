@@ -364,6 +364,13 @@ func ApplyFindingOverrides(root string, v Verdict) (Verdict, error) {
 		return v, err
 	}
 	v.applyOverrides(overrides, acceptedFindings(root, rounds, v.Capture))
+	// The round is the review's own, fixed when it ran: a clean review has
+	// since cleared the rounds it would be counted from.
+	kept := v.Convergence
+	v.converge(root, rounds)
+	if kept != nil {
+		v.Convergence.Round = kept.Round
+	}
 	return v, nil
 }
 

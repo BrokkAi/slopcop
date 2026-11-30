@@ -2661,3 +2661,49 @@ func TestReasonCodes(t *testing.T) {
 		}
 	}
 }
+
+// TestReviewConvergenceIsReported checks that the JSON and human formats
+// give the review's round and what its findings repeat.
+func TestReviewConvergenceIsReported(t *testing.T) {
+	text := "- [P1] Drops errors `internal/x.go:12-14`\nThe error from Close is lost.\n- [P3] Slow loop `internal/y.go:3`\n- [P2] Leaks a file `internal/z.go:7`"
+	parsed := review.ParseFindings("1-terra", text, nil)
+	verdict := review.Verdict{Status: review.StatusFindings, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusFindings, Text: text},
+	}, Convergence: &review.Convergence{Round: 4, New: 1, StillOpen: 1, Reraised: 1, Repeats: []review.RepeatedFinding{
+		{ID: parsed[0].ID, Round: 3, Of: "rv-0123456789ab", Fixed: true},
+		{ID: parsed[1].ID, Round: 2, Of: "rv-ba9876543210"},
+	}}}
+	options := Options{Review: &verdict, Status: "findings"}
+
+	var out bytes.Buffer
+	if err := Write(&out, service.Response{Status: service.StatusClean}, FormatJSON, options); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Review struct {
+			Convergence *review.Convergence `json:"convergence"`
+		} `json:"review"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if c := doc.Review.Convergence; c == nil || c.Round != 4 || c.New != 1 || c.StillOpen != 1 || c.Reraised != 1 || len(c.Repeats) != 2 || !c.Repeats[0].Fixed {
+		t.Fatalf("json: %s", out.String())
+	}
+	if !strings.Contains(out.String(), `"stillOpen": 1`) || !strings.Contains(out.String(), `"reraised": 1`) {
+		t.Fatalf("json field names: %s", out.String())
+	}
+
+	out.Reset()
+	writeReviewHuman(&out, verdict)
+	for _, want := range []string{
+		parsed[0].ID + " [P1] internal/x.go:12-14 Drops errors (1-terra) (raised again: rv-0123456789ab of round 3, at lines changed since)\n",
+		parsed[1].ID + " [P3] internal/y.go:3 Slow loop (1-terra) (still open since round 2)\n",
+		parsed[2].ID + " [P2] internal/z.go:7 Leaks a file (1-terra)\n",
+		"  Round 4: 1 new, 1 still open, 1 raised again after a fix, 0 overridden\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("human output lacks %q:\n%s", want, out.String())
+		}
+	}
+}

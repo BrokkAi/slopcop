@@ -2202,6 +2202,9 @@ type reviewJSON struct {
 	// finding of an earlier round accepted with `slopcop override --reason`,
 	// each with that finding's id and round.
 	Overridden []review.OverriddenFinding `json:"overridden,omitempty"`
+	// Convergence is the review's round on its branch and how many of its
+	// findings are new, still open, or raised again after a fix.
+	Convergence *review.Convergence `json:"convergence,omitempty"`
 	// Incomplete is set when fewer reviewers finished than review.minCompleted.
 	Incomplete bool `json:"incomplete,omitempty"`
 	// Error is the local review's Error field.
@@ -2223,7 +2226,7 @@ func reviewValue(v *review.Verdict) *reviewJSON {
 	if v == nil {
 		return nil
 	}
-	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused}
+	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused}
 	if result.Reviewers == nil {
 		result.Reviewers = []review.Reviewer{}
 	}
@@ -2382,6 +2385,18 @@ func writeReviewHuman(w io.Writer, v review.Verdict) {
 	writeReviewWithOverride(w, v, nil)
 }
 
+// writeConvergence prints the review's round and what its findings repeat,
+// so a fix-and-check loop can be told converging from churning.
+func writeConvergence(w io.Writer, c *review.Convergence) {
+	if c == nil {
+		return
+	}
+	fmt.Fprintf(w, "  Round %d: %d new, %d still open, %d raised again after a fix, %d overridden\n", c.Round, c.New, c.StillOpen, c.Reraised, c.Overridden)
+	if c.Reraised > 0 {
+		fmt.Fprintln(w, "  A finding raised again after a fix: if the fix holds, override it with the reason instead of changing the code again")
+	}
+}
+
 // writeReviewWithOverride is writeReviewHuman with what became of the review's
 // override, right under its status, so the status does not read as a failed
 // override.
@@ -2402,8 +2417,20 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 	default:
 		fmt.Fprintf(w, "  %d findings reported\n", count)
 	}
+	repeats := map[string]review.RepeatedFinding{}
+	if v.Convergence != nil {
+		for _, r := range v.Convergence.Repeats {
+			repeats[r.ID] = r
+		}
+	}
 	for _, f := range findings {
-		fmt.Fprintf(w, "    %s\n", ReviewFindingLine(f))
+		line := ReviewFindingLine(f)
+		if r, ok := repeats[f.ID]; ok && r.Fixed {
+			line += fmt.Sprintf(" (raised again: %s of round %d, at lines changed since)", printable(r.Of), r.Round)
+		} else if ok {
+			line += fmt.Sprintf(" (still open since round %d)", r.Round)
+		}
+		fmt.Fprintf(w, "    %s\n", line)
 	}
 	switch count := len(v.Overridden); count {
 	case 0:
@@ -2427,6 +2454,7 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 		}
 		fmt.Fprintf(w, "    %s (matches overridden %s%s)\n", ReviewFindingLine(f.Finding), printable(f.OverrideID), how)
 	}
+	writeConvergence(w, v.Convergence)
 	if len(findings) > 0 && (override == nil || override.Status != review.OverrideAccepted) {
 		fmt.Fprintln(w, "  Fix the real findings. For one that is wrong, run `slopcop override <id> --reason \"why it does not hold\"`, then check again")
 	}

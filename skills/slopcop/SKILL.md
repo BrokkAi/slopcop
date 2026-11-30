@@ -580,6 +580,10 @@ tree can be approved. The override holds in this clone until undone, so run
 a P0 or P1, a security problem, or a bug in what the change adds. Count the
 rounds from the first review of this change, not from the user's last
 message.
+`review.convergence` counts them for you: `round`, and how many findings are
+`new`, `stillOpen` or `reraised` (a point you already changed the code for).
+A reraised finding whose fix you checked and still hold is a reason to
+override it, not to change the code again.
 
 When a hosted static finding is a false positive, run `slopcop ignore <id>`
 with its id. For a local review finding, whose id starts with `rv-`, run

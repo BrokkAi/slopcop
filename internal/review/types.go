@@ -218,6 +218,9 @@ type Verdict struct {
 	// were told not to report. A review is not reused once one is undone: a
 	// reviewer may have left that finding out only because it was told to.
 	PromptOverrides []string `json:"promptOverrides,omitempty"`
+	// Convergence places the review in its branch's rounds and says how many
+	// of its findings are new; nil on a record from before it was kept.
+	Convergence *Convergence `json:"convergence,omitempty"`
 	// DurationsMs is how long each reviewer ran, retry included, by Name. It
 	// is kept here rather than on Reviewer because the check's JSON report
 	// prints Reviewer as it is.
