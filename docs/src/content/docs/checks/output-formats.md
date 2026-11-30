@@ -119,11 +119,11 @@ slopcop check --format json
 | `staticStatus` | the static half's status when it differs from merged `status` |
 | `exitReason` | present only when the check exits `1`: `static_findings` (new static findings crossed `--fail-on`), `review_findings` (only the local review's findings failed it; `summary.findings` can then be `0`), or `static_and_review_findings`. Also in every other `json` document that can exit `1`, and in `sarif` as `properties["slopcop.exitReason"]` |
 | `review` | `status`, `reviewers`, `findings`, `error`, `logDir`, `intentSource`, `baseTree`, `tree`, and `reused`. `findings` is what the reviewers reported, parsed from each one's reply: `id` (`rv-` and twelve hex digits, which [`slopcop override <rv-id>`](/checks/false-positives/#override-a-review-finding) takes), `reviewer`, `priority` (`P0` to `P3`, absent when untagged), `path`, `startLine` and `endLine` when the reviewer named a location, `title`, and `message`. A reply without a tagged finding is one finding with `malformed: true`, holding the whole reply with no priority or location; read the reviewer's `text`. `overridden`, present when it has any, lists the reported findings left out because they match a finding overridden with `slopcop override <rv-id>`: each with the fields of a finding, `overrideId`, the id of the override it matched, and `match`: `text` for the same text at the same place, `words` for a rewording at the same place, worth reading to be sure it is the same point; they are not in `findings` and do not fail the check. `slopcop review show --format json` prints the latest review again from the reviewer logs, with a top-level [`reviewOverride`](/reference/cli/#slopcop-review-show) when `slopcop override` accepted it; `approved` stays `false` there |
-| `reviewSkipped` | present when the local review did not run, and why: `noReviewers` (no mode set and no reviewers configured), `ci` (no mode set in a CI job), `staticMode` (static mode chosen by flag or config), or `repositoryInactive` (the check was refused as `repository_disabled` or `active_repository_limit_reached` before the review started). A static-only `clean` is not a reviewed change |
+| `reviewSkipped` | present when the local review did not run, and why: `noReviewers` (no mode set and no reviewers configured), `ci` (no mode set in a CI job), `staticMode` (static mode chosen by flag or config), `repositoryInactive` (the check was refused as `repository_disabled` or `active_repository_limit_reached` before the review started), or `onlyExcluded` (every changed file is excluded from checks, so there was nothing to review). A static-only `clean` is not a reviewed change |
 | `approved` | whether the checked tree got push approval; always present |
 | `advisoryFindings` | present when the change has new findings below the push level: how many, counting `summary.omittedFindings`; under `--certainty all` those can include less certain findings, which a pull request check does not fail on, so the count can run high. They do not keep `approved` from being `true`, but a [pull request check fails on them](/checks/exit-codes/#the-push-gate-and-pull-request-checks). In `sarif`, `properties["slopcop.advisoryFindings"]` on the first run |
 | `repositoryFailOn` | present when the checked tree or its base sets `[check] fail_on`: `config`, `level` (the checked tree's, absent when the change removed it), `baseLevel` (the base's, absent when it sets none), `changed` (`true` when the change set, removed or altered it) and `applied` (`true` when it decided the status; the CLI sends the threshold itself, so this is absent from its checks). In `sarif`, `properties["slopcop.repositoryFailOn"]`; in `human`, a `Threshold:` line. See [The repository's threshold](/checks/exit-codes/#the-repositorys-threshold) |
-| `status` | merged result: `clean`, `findings`, `incomplete`, `pending`, `failed`, or a static-only `skipped`. It is `findings` whenever the change has new findings, whatever `--fail-on` is; `--fail-on` decides only the exit code |
+| `status` | merged result: `clean`, `findings`, `incomplete`, `pending`, `failed`, or `skipped` (nothing was sent: see `code`). It is `findings` whenever the change has new findings, whatever `--fail-on` is; `--fail-on` decides only the exit code |
 | `baseCommit` | the commit the patch was applied to |
 | `certainty` | `all` when the check ran with `--certainty all`; absent for `definite`. `slopcop comment` reads it, and `summary.failOn`, so it comments what the check listed |
 | `workspace` | the id of the workspace the check ran in, when `--workspace`, `$SLOPCOP_WORKSPACE` or a mapping chose it; absent for the login's own. `slopcop comment` asks in it |
@@ -153,7 +153,13 @@ slopcop check --format json
 
 Failure, pending, skipped, and AI-only JSON also include `approved` and any
 `omittedFiles`. If the size filter omits every changed file, the result is `skipped`
-with no approval or analysis. The first SARIF run has `slopcop.approved` in its
+with no approval or analysis. If `.bifrostignore` or `[check] exclude` keeps every
+changed file out of checks, the result is `skipped` with `code:
+all_files_excluded`, `emptyChange: true`, `reviewSkipped: onlyExcluded` (in a mode
+with a review) and `exclusions` with `onlyExcluded: true`, `excludedFiles` counting
+the files and `config` naming where the exclusions came from (`.slopcop/config.toml`,
+`.bifrostignore`, or both). Nothing was sent or reviewed, it exits `0`, and
+`approved` is `true`, since nothing in the change is in scope. The first SARIF run has `slopcop.approved` in its
 properties; `slopcop.omittedFiles` lists omissions on each run. A local review's
 `tree` identifies the complete snapshot, while optional `diffTree` identifies
 the filtered scope actually reviewed.
@@ -219,7 +225,9 @@ whenever the change has new findings, even when `--fail-on` lets the check exit
 A failed check prints a run with `slopcop.status` `failed`, whose invocation is
 unsuccessful and carries an `error` notification whose descriptor id is the
 code. A pending check prints a run with `slopcop.status` `pending`; a skipped
-one prints `skipped` with a `note` notification.
+one prints `skipped` with a `note` notification. One skipped because every
+changed file is excluded also sets `slopcop.onlyExcluded` and
+`slopcop.exclusions`.
 
 SARIF is what GitHub code scanning and most CI annotators read; see
 [Gate a change in CI](/checks/ci/).

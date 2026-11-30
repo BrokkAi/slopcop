@@ -10,13 +10,14 @@ Interrupts win, then findings, a static refusal needing a person, static
 failure or incompleteness, static pending, a failed review, and clean. A
 failed review with a pending static half exits `3`, because running the check
 again also runs the review again; `review.status` still says `failed`.
-`--if-enabled` can skip one locally, with `status: skipped` and exit `0`. A
+`--if-enabled` can skip one locally, with `status: skipped` and exit `0`; so
+is a change whose every changed file is excluded from checks. A
 script or an agent can act on the code alone for check completion; use
 `approved` or the approval ref to decide whether the tree may be pushed.
 
 | Exit | Meaning | What to do |
 | --- | --- | --- |
-| `0` | The check completed and no new finding crossed `--fail-on`; or `--if-enabled` found the repository disabled or past the active limit and sent nothing. | Carry on. On an empty change or a skip, nothing was checked; see below. |
+| `0` | The check completed and no new finding crossed `--fail-on`; or `--if-enabled` found the repository disabled or past the active limit and sent nothing; or every changed file is excluded from checks, so nothing was sent or reviewed. | Carry on. On an empty change or a skip, nothing was checked; see below. |
 | `1` | A new static finding crossed `--fail-on`, or a reviewer reported a finding (under any `--fail-on` but `never`). JSON `exitReason` says which. | Fix the new findings and run the check again. |
 | `2` | No new finding crossed `--fail-on`, but some rule did not complete; or the CLI or service failed. | With a report: say which rules did not complete, and why; running again usually gives the same answer. Without one: read the code on stderr. Never treat it as clean. |
 | `3` | The check was still running when `--timeout` ran out. | Run the same check again; it picks up the same analysis. |
@@ -214,3 +215,19 @@ work passes `--base`; an agent reads the flag and does the same. See
 disabled the repository or has it past the active limit. The machine formats
 carry `"status": "skipped"` and the reason, so it cannot be mistaken for a
 clean check. A plain check of such a repository exits `4` instead.
+
+## A change with only excluded files
+
+When `.bifrostignore` or [`[check] exclude`](/checks/false-positives/#exclude-paths-from-checks)
+keeps every changed file out of checks, there is nothing to check. The CLI says
+so on stderr, for example `all 1 changed file is excluded by
+.slopcop/config.toml; nothing to check`, sends no hosted check (so it spends no
+check credit) and starts no reviewer. The report has `"status": "skipped"`,
+`"code": "all_files_excluded"`, `"emptyChange": true`, `exclusions.onlyExcluded`
+set to `true` and `exclusions.excludedFiles` counting the files, and
+`reviewSkipped` is `onlyExcluded`. It exits `0`, and `approved` is `true`: the
+[push gate](/agents/stop-hook/) lets the tree through, since nothing in it is in
+scope, or excluding a path would block every push that touches only it. A
+change to `.slopcop/config.toml` or a `.bifrostignore` file is never excluded,
+so a change cannot exclude itself. A change that also has a file in scope, or
+one the size filter left unread, is checked as usual.

@@ -256,11 +256,14 @@ still applies first; `[check]` only removes more.
   `properties["slopcop.exclusions"]`.
 - A rule that matches no rule the check runs, such as one that was renamed, is
   a warning.
-- A change that touches only excluded files says `Nothing checked` instead of
-  `No new findings` (`summary.onlyExcluded`); it still exits `0`, and the
-  [push gate](/agents/stop-hook/) lets its tree through, since nothing in it is
-  in scope. A change that also has files the size filter left unread is not
-  approved.
+- A change that touches only excluded files is not sent: the CLI says `all N
+  changed files are excluded by …; nothing to check`, reports `status: skipped`
+  with `code: all_files_excluded` and `exclusions.onlyExcluded`, and starts no
+  reviewer. It exits `0`, and the [push gate](/agents/stop-hook/) lets its tree
+  through, since nothing in it is in scope. A change that also has files the
+  size filter left unread is not approved. (`slopcop enable` still sends its
+  first check, which adds the repository; the service then says `Nothing
+  checked`, with `summary.onlyExcluded`.)
 - `fail_on` in `[check]` is not an exclusion: it sets the least severe new
   finding that fails a check of the repository. See
   [The repository's threshold](/checks/exit-codes/#the-repositorys-threshold).

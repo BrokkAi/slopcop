@@ -37,6 +37,10 @@ const (
 	// ReviewSkippedRepositoryInactive is a check of a repository the
 	// workspace has not added or has disabled, stopped before the review.
 	ReviewSkippedRepositoryInactive = "repositoryInactive"
+	// ReviewSkippedOnlyExcluded is a change whose every changed file
+	// .bifrostignore or [check] exclude keeps out of checks, so the
+	// reviewers had nothing to read.
+	ReviewSkippedOnlyExcluded = "onlyExcluded"
 )
 
 const sarifSchema = "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json"
@@ -1371,6 +1375,10 @@ type Skipped struct {
 	State      string
 	Repository string
 	Message    string
+	// Exclusions is set on a check whose every changed file .bifrostignore
+	// or [check] exclude keeps out of checks: what the CLI found locally,
+	// with OnlyExcluded set, in the shape the service reports it.
+	Exclusions *service.Exclusions
 }
 
 // skippedReport is the document `--format json` prints for a skipped check.
@@ -1387,7 +1395,11 @@ type skippedReport struct {
 	State         string        `json:"state"`
 	Repository    string        `json:"repository"`
 	Message       string        `json:"message"`
-	SkillUpdated  []SkillUpdate `json:"skillUpdated,omitempty"`
+	// EmptyChange marks a skip with nothing left to send.
+	EmptyChange bool `json:"emptyChange,omitempty"`
+	// Exclusions is set when every changed file was excluded from checks.
+	Exclusions   *service.Exclusions `json:"exclusions,omitempty"`
+	SkillUpdated []SkillUpdate       `json:"skillUpdated,omitempty"`
 }
 
 // writeSkippedBase renders a check that was not sent because the repository is not
@@ -1412,6 +1424,8 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 			State:         skipped.State,
 			Repository:    skipped.Repository,
 			Message:       skipped.Message,
+			EmptyChange:   options.EmptyChange,
+			Exclusions:    skipped.Exclusions,
 			SkillUpdated:  options.SkillUpdated,
 		}, "json report")
 	case FormatSARIF:
@@ -1427,11 +1441,23 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 					Properties: map[string]any{"slopcop.state": skipped.State},
 				}},
 			}},
-			Properties: runProperties(map[string]any{"slopcop.status": "skipped"}, options),
+			Properties: runProperties(skippedProperties(skipped), options),
 		}), "sarif report")
 	default:
 		return fmt.Errorf("unknown format %q (expected human, json, or sarif)", format)
 	}
+}
+
+// skippedProperties are a skipped run's SARIF properties: its status, and
+// for a change every file of which is excluded, the same slopcop.onlyExcluded
+// and slopcop.exclusions a service report carries.
+func skippedProperties(skipped Skipped) map[string]any {
+	properties := map[string]any{"slopcop.status": "skipped"}
+	if skipped.Exclusions != nil {
+		properties["slopcop.onlyExcluded"] = skipped.Exclusions.OnlyExcluded
+		properties["slopcop.exclusions"] = skipped.Exclusions
+	}
+	return properties
 }
 
 // failureReport is the document `--format json` prints for a check the

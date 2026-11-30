@@ -135,8 +135,8 @@ Where reviewers are configured, a check runs the hosted static half and local
 review concurrently (`both` mode). With none configured, or in CI, a check with
 no mode set runs only the static half and, outside CI, says so on stderr.
 The JSON report then has no `review` and sets `reviewSkipped` (`noReviewers`,
-`ci`, `staticMode`, or `repositoryInactive`): a `clean` status there covers
-only the static half.
+`ci`, `staticMode`, `repositoryInactive`, or `onlyExcluded`): a `clean` status
+there covers only the static half.
 `--mode static` or `--static` runs only the hosted half; `--mode ai` or `--ai`
 runs only review, and approves a tree for push only where the static half
 cannot run (no origin, no login, or origin has no branches yet). `--if-enabled` skips only the static half of a disabled
@@ -332,7 +332,7 @@ to get exit `0`; that is the user's call.
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Every half that ran completed and nothing crossed `--fail-on`. The static check is clean, has only findings below `--fail-on` (`status` then says `findings`), or was skipped by `--if-enabled`; the review is clean, or had nothing to review. Check `status` for `skipped` and `review.status` for `empty` before you call the change checked. |
+| `0` | Every half that ran completed and nothing crossed `--fail-on`. The static check is clean, has only findings below `--fail-on` (`status` then says `findings`), or was skipped (by `--if-enabled`, or because every changed file is excluded); the review is clean, or had nothing to review. Check `status` for `skipped` and `review.status` for `empty` before you call the change checked. |
 | `1` | A new static finding crossed `--fail-on`, or a reviewer reported findings (under any `--fail-on` but `never`). JSON `exitReason` is `static_findings`, `review_findings` or `static_and_review_findings`. Fix the real ones and run the check again. |
 | `2` | Nothing crossed `--fail-on`, but a static check did not complete, the review failed or was incomplete (fewer than `review.minCompleted` reviewers finished after retries and fallbacks; with findings this exits `2` only under `--fail-on never`), or the CLI or service failed. Read the errors and log paths. |
 | `3` | The static check was still running when `--timeout` ran out. Run the same check again; a complete review of the same content is reused. |
@@ -492,8 +492,11 @@ Other bounds in the report:
   whenever the analysis did not complete.
 - `emptyChange`: the patch has no in-scope changes. If every `omittedFiles`
   reason is `excluded`, the repository's `[check] exclude` or `.bifrostignore`
-  keeps every changed file out of checks: the report says `Nothing checked`,
-  and the tree is approved for push, since nothing in it is in scope. If any
+  keeps every changed file out of checks: nothing is sent or reviewed, the
+  status is `skipped` with `code: all_files_excluded` and
+  `exclusions.onlyExcluded: true`, it exits `0`, and the tree is approved for
+  push, since nothing in it is in scope. Say that nothing was checked; never
+  report it as a clean check. If any
   other reason is present, the size filter left files unread; this is never a
   clean analysis or push approval. Otherwise the working tree matches the
   base; rerun with `--base` if you meant to check committed work.

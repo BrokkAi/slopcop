@@ -21,7 +21,7 @@ completed.
 | `incomplete` | The change has no new finding, but some rule could not answer for the changed files, or the analysis failed. Neither a pass nor a fault in the code. Exit `2`. |
 | `pending` | Not a result yet: the check was still running when `--timeout` ran out. Run the same check again. Exit `3`. |
 | `failed` | The service refused or could not run the check. Carries a `code`, `message`, and `remedy`. Exit `4` when only a person can clear it, `2` otherwise. |
-| `skipped` | The CLI sent nothing because `--if-enabled` found the repository disabled or past the active limit. Carries `code: repository_not_enabled`, the repository, and its state. Exit `0`; this is not a check result. |
+| `skipped` | The CLI sent nothing, so this is not a check result. Carries a `code`: `repository_not_enabled` when `--if-enabled` found the repository disabled or past the active limit (with the repository and its state); `all_files_excluded` when `.bifrostignore` or `[check] exclude` keeps every changed file out of checks (with `exclusions.onlyExcluded`, and approved for push); `all_files_omitted` when the size filter omitted every changed file (not approved). Exit `0`. |
 
 The CLI merges static and review statuses. Top-level JSON `status` matches
 the exit code, except that new findings below `--fail-on` (or with
@@ -29,7 +29,7 @@ the exit code, except that new findings below `--fail-on` (or with
 half's status when it differs.
 Review details are in `review`, including each configured reviewer, its error
 if it could not run, and its log path. When the review did not run, `review`
-is absent and `reviewSkipped` says why (`noReviewers`, `ci`, `staticMode`, or `repositoryInactive`). Exit `0` can include a static skip or empty review;
+is absent and `reviewSkipped` says why (`noReviewers`, `ci`, `staticMode`, `repositoryInactive`, or `onlyExcluded`). Exit `0` can include a static skip or empty review;
 inspect those statuses before calling the change checked.
 
 ## New and existing findings
@@ -192,7 +192,10 @@ result covers.
   the check's status or approval.
 - **`emptyChange`**: the patch has no in-scope changes. If the size filter
   omitted every changed file, the result is `skipped` with no analysis or push
-  approval. Otherwise the working tree matches the base; rerun with `--base`
+  approval. If `.bifrostignore` or `[check] exclude` keeps every changed file
+  out of checks, the result is `skipped` with `code: all_files_excluded`: nothing
+  was sent or reviewed, and the tree is approved for push, since nothing in it is
+  in scope. Otherwise the working tree matches the base; rerun with `--base`
   if you meant to check committed work.
 - **`repositorySize`**: how much of the checkout bounds (50,000 files and
   512 MiB) the check used. See [Repository size](#repository-size).

@@ -149,6 +149,13 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	effectiveOpts := *opts
 	effectiveOpts.mode = mode
 	prepared, err := prepareCheck(&effectiveOpts, cfg, serviceFlag, version, failOn)
+	// A change whose every file the repository's own exclusions keep out of
+	// checks leaves nothing to send or review, so it neither waits for the
+	// review store nor spends a hosted check. The first check 'enable' runs
+	// is still sent, since that is how the repository gets added.
+	if err == nil && opts.enable == nil && prepared.onlyExcluded() {
+		return excludedOnlyCheck(cmd, opts, prepared, mode, fallback, format, reportOptions)
+	}
 	// The review store is taken before anything is sent, so a check that
 	// cannot review spends no hosted check. After a wait the checkout may have
 	// moved on, and the check covers what is there now.
@@ -1309,6 +1316,104 @@ func (p preparedCheck) onlyExcluded() bool {
 		}
 	}
 	return true
+}
+
+// allFilesExcludedCode is the skip of a change whose every changed file
+// .bifrostignore or [check] exclude keeps out of checks.
+const allFilesExcludedCode = "all_files_excluded"
+
+// excludedOnlyCheck ends a check whose every changed file .bifrostignore or
+// [check] exclude keeps out of checks. Nothing in it is in scope, so nothing
+// is sent, no reviewer starts, and no check credit is spent. The report says
+// skipped, never clean, so it cannot pass for a check that ran, and it exits
+// 0. The tree is approved for push all the same, or excluding a path would
+// block every push that touches only it. A change cannot use this to exclude
+// itself: the exclusions are read from the checked tree, and its own
+// .slopcop/config.toml and .bifrostignore files are never excluded, so a
+// change to them is always checked.
+func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedCheck, mode, fallback, format string, reportOptions report.Options) error {
+	paths := make([]string, len(prepared.omittedFiles))
+	for i, file := range prepared.omittedFiles {
+		paths[i] = file.Path
+	}
+	byConfig, err := reposize.ConfigExcludedPaths(cmd.Context(), prepared.repoRoot, prepared.snapshot.PatchTree, paths)
+	if err != nil {
+		return err
+	}
+	source := exclusionSource(paths, byConfig)
+	summary := excludedOnlySummary(len(paths), source)
+	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+"; nothing to check.")
+	if prepared.base.warning != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), prepared.base.warning)
+	}
+	if opts.verbose {
+		for _, note := range prepared.base.notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
+	}
+	if err := review.MarkReviewed(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+		return err
+	}
+	reportOptions.OmittedFiles = prepared.omittedFiles
+	reportOptions.BinaryFiles = prepared.binaryFiles
+	reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
+	reportOptions.Status = "skipped"
+	reportOptions.EmptyChange = true
+	reportOptions.Approved = true
+	reportOptions.ReviewSkipped = report.ReviewSkippedOnlyExcluded
+	if mode == modeStatic {
+		reportOptions.ReviewSkipped = reviewSkippedReason(fallback)
+	}
+	skipped := report.Skipped{
+		Code: allFilesExcludedCode, State: "no-analyzable-change", Repository: prepared.request.RepoURL,
+		Message: strings.ToUpper(summary[:1]) + summary[1:] + ", so nothing was sent or reviewed; the tree is approved for push, since nothing in it is in scope.",
+		Exclusions: &service.Exclusions{
+			Config: source, Scopes: []service.ExclusionScope{}, Warnings: []service.ExclusionWarning{},
+			ExcludedFiles: len(paths), OnlyExcluded: true,
+		},
+	}
+	render := func(w io.Writer, format string) error {
+		return report.WriteSkipped(w, skipped, format, reportOptions)
+	}
+	if err := render(cmd.OutOrStdout(), format); err != nil {
+		return err
+	}
+	if err := writeSARIFFile(opts.sarifFile, render); err != nil {
+		return err
+	}
+	if format == report.FormatHuman && agenthooks.GateInstalled(prepared.repoRoot) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: every changed file is excluded from checks.\n", shortSHA(prepared.snapshot.Tree))
+	}
+	return silentExit{service.ExitClean}
+}
+
+// exclusionSource names the files that excluded paths: .slopcop/config.toml
+// for those in byConfig, .bifrostignore for the rest.
+func exclusionSource(paths []string, byConfig map[string]bool) string {
+	fromConfig, fromIgnore := false, false
+	for _, path := range paths {
+		if byConfig[path] {
+			fromConfig = true
+		} else {
+			fromIgnore = true
+		}
+	}
+	switch {
+	case fromConfig && fromIgnore:
+		return ".bifrostignore and .slopcop/config.toml"
+	case fromConfig:
+		return ".slopcop/config.toml"
+	default:
+		return ".bifrostignore"
+	}
+}
+
+// excludedOnlySummary says that all n changed files are excluded by source.
+func excludedOnlySummary(n int, source string) string {
+	if n == 1 {
+		return fmt.Sprintf("all 1 changed file is excluded by %s", source)
+	}
+	return fmt.Sprintf("all %d changed files are excluded by %s", n, source)
 }
 
 func omittedOnlyOutcome(prepared preparedCheck) staticOutcome {

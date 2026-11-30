@@ -351,30 +351,125 @@ func TestExcludedPathsStayOutOfTheUpload(t *testing.T) {
 	}
 }
 
-func TestOnlyExcludedChangesAreStillSent(t *testing.T) {
-	isolateUserConfig(t)
-	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
-	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"records/**\"]\n")
-	runGit(t, repo, "add", "-A")
-	runGit(t, repo, "commit", "-qm", "config")
-	base := runGit(t, repo, "rev-parse", "HEAD")
-	writeFile(t, repo, "records/a.json", "{}\n")
-	var patch []byte
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		var request struct {
-			Change string `json:"change"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
-		}
-		patch, _ = base64.StdEncoding.DecodeString(request.Change)
-		_, _ = w.Write([]byte(`{"status":"clean","applied":true,"baseCommit":"` + base + `","summary":{"files":0,"findings":0},"findings":[],"incomplete":[]}`))
-	}))
-	defer server.Close()
-	code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--service", server.URL, "--format", "json")
-	if code != 0 || !called || len(patch) != 0 {
-		t.Fatalf("exit=%d called=%v patch=%q: %s\n%s", code, called, patch, out, stderr)
+// A change whose every changed file .bifrostignore or [check] exclude keeps
+// out of checks has nothing to send or review. It is reported as skipped, not
+// clean, with the exclusions counted, sends no hosted check and starts no
+// reviewer; it exits 0 and is approved for push, so excluding a path does not
+// block every push that touches only it. A change with one file in scope, and
+// an empty change, are checked as before.
+func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+		// files are written after the base commit.
+		files map[string]string
+		// wantSkipped is the all-excluded skip; otherwise the check is sent.
+		wantSkipped bool
+		wantNotice  string
+		wantCount   int
+	}{
+		{name: "excluded by config", mode: "both", files: map[string]string{"records/a.json": "{}\n"}, wantSkipped: true,
+			wantNotice: "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check.", wantCount: 1},
+		{name: "excluded by bifrostignore", mode: "static", files: map[string]string{"notes/a.txt": "a\n", "notes/b.txt": "b\n"}, wantSkipped: true,
+			wantNotice: "slopcop: all 2 changed files are excluded by .bifrostignore; nothing to check.", wantCount: 2},
+		{name: "excluded by both", mode: "static", files: map[string]string{"records/a.json": "{}\n", "notes/a.txt": "a\n"}, wantSkipped: true,
+			wantNotice: "slopcop: all 2 changed files are excluded by .bifrostignore and .slopcop/config.toml; nothing to check.", wantCount: 2},
+		{name: "mixed", mode: "static", files: map[string]string{"records/a.json": "{}\n", "main.go": "package main\n"}},
+		{name: "empty", mode: "static"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateUserConfig(t)
+			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"records/**\"]\n")
+			writeFile(t, repo, ".bifrostignore", "notes/\n")
+			runGit(t, repo, "add", "-A")
+			runGit(t, repo, "commit", "-qm", "config")
+			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+			for name, content := range tc.files {
+				writeFile(t, repo, name, content)
+			}
+			if tc.mode == "both" {
+				// The fake reviewer reports findings if it runs, which would
+				// fail the check: an excluded-only change starts no reviewer.
+				t.Setenv("SLOPCOP_FAKE_ACP", "1")
+				cfg := config.Config{Review: &config.Review{Reviewers: []string{"terra"}, Adapters: map[string]config.Adapter{"codex": {Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=findings"}}}}}
+				if _, err := config.Save(cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			called := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/check" {
+					http.NotFound(w, r)
+					return
+				}
+				called = true
+				_, _ = w.Write([]byte(`{"status":"clean","applied":true,"baseCommit":"` + base + `","summary":{"files":1,"findings":0},"findings":[],"incomplete":[]}`))
+			}))
+			defer server.Close()
+			sarif := filepath.Join(t.TempDir(), "out.sarif")
+			code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--service", server.URL, "--mode", tc.mode, "--format", "json", "--sarif-file", sarif)
+			var doc struct {
+				Status        string `json:"status"`
+				Code          string `json:"code"`
+				Approved      bool   `json:"approved"`
+				EmptyChange   bool   `json:"emptyChange"`
+				ReviewSkipped string `json:"reviewSkipped"`
+				Review        *struct {
+					Status string `json:"status"`
+				} `json:"review"`
+				Exclusions *struct {
+					ExcludedFiles int  `json:"excludedFiles"`
+					OnlyExcluded  bool `json:"onlyExcluded"`
+				} `json:"exclusions"`
+			}
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatalf("%v: %s %s", err, out, stderr)
+			}
+			if code != 0 {
+				t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+			}
+			if !tc.wantSkipped {
+				if !called || doc.Status != "clean" || doc.Code != "" || (doc.Exclusions != nil && doc.Exclusions.OnlyExcluded) {
+					t.Fatalf("called=%v report=%s\n%s", called, out, stderr)
+				}
+				if empty := strings.Contains(stderr, "working tree matches the base"); empty != (tc.name == "empty") {
+					t.Fatalf("empty-change notice=%v: %s", empty, stderr)
+				}
+				if strings.Contains(stderr, "nothing to check") {
+					t.Fatalf("skip notice on a checked change: %s", stderr)
+				}
+				return
+			}
+			if called {
+				t.Fatalf("an excluded-only change was sent: %s", out)
+			}
+			wantReviewSkipped := report.ReviewSkippedOnlyExcluded
+			if tc.mode == "static" {
+				wantReviewSkipped = report.ReviewSkippedStaticMode
+			}
+			if doc.Status != "skipped" || doc.Code != allFilesExcludedCode || !doc.Approved || !doc.EmptyChange || doc.Review != nil || doc.ReviewSkipped != wantReviewSkipped ||
+				doc.Exclusions == nil || !doc.Exclusions.OnlyExcluded || doc.Exclusions.ExcludedFiles != tc.wantCount {
+				t.Fatalf("report=%s\n%s", out, stderr)
+			}
+			if !strings.Contains(stderr, tc.wantNotice) || strings.Contains(stderr, "reviewing with") || strings.Contains(stderr, "left ") || strings.Contains(stderr, "working tree matches the base") {
+				t.Fatalf("stderr=%s", stderr)
+			}
+			snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if approved, err := review.Reviewed(repo, snapshot.Tree); err != nil || !approved {
+				t.Fatalf("recorded approval=%v err=%v", approved, err)
+			}
+			sarifOut, err := os.ReadFile(sarif)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(sarifOut), `"slopcop.onlyExcluded": true`) || !strings.Contains(string(sarifOut), `"slopcop.status": "skipped"`) {
+				t.Fatalf("sarif=%s", sarifOut)
+			}
+		})
 	}
 }
