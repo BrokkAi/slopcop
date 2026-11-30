@@ -357,9 +357,10 @@ func loadsUnknown(pattern *regexp.Regexp, known map[string]bool, code string) bo
 }
 
 // pythonImport matches a Python import's module names: import a, b as c or
-// from a.b import c. A relative import (from . import x) names a local
-// module, read as an unknown one.
-var pythonImport = regexp.MustCompile(`(?:^|[;"'\s])import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|(?:^|[;"'\s])from\s+(\.*[\w.]*)\s+import\b`)
+// from a.b import c, where a statement starts (a line, after ;, or -c code),
+// not in a string an edit script replaces. A relative import (from . import
+// x) names a local module, read as an unknown one.
+var pythonImport = regexp.MustCompile(`(?:(?m:^)|;|-c\s*["'])[ \t]*(?:import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|from\s+(\.*[\w.]*)\s+import\b)`)
 
 // nodeImport matches a module a JavaScript require or import names.
 var nodeImport = regexp.MustCompile(`\brequire\s*\(\s*['"]([^'"]*)['"]|\bfrom\s+['"]([^'"]*)['"]|\bimport\s*\(\s*['"]([^'"]*)['"]|\bimport\s+['"]([^'"]*)['"]`)
@@ -614,9 +615,12 @@ func acceptsProposal(command string) bool {
 	substs, parsed := commandSubsts(command)
 	evals := !parsed && evalWord.MatchString(command)
 	if parsed {
-		// eval as a command word, not as text in a reason.
+		// An override eval runs, not eval as text in a reason or one
+		// elsewhere on the line.
 		cmds, _ := parseShell(command, false)
-		evals = slices.ContainsFunc(cmds, func(c *shellCmd) bool { return len(c.words) > 0 && c.runner() == "eval" })
+		evals = slices.ContainsFunc(cmds, func(c *shellCmd) bool {
+			return len(c.words) > 0 && c.runner() == "eval" && slices.ContainsFunc(c.words, overrideWord.MatchString)
+		})
 	}
 	for _, code := range substs {
 		if acceptsProposal(code) {

@@ -118,6 +118,8 @@ func TestGatePushCommands(t *testing.T) {
 		{"echo '# git push' >> publish.py; python3 publish.py", true},
 		{`node -e "require('./publish.js')('git push origin HEAD')"`, true},
 		{`python3 -c "import publish; publish.run('git push origin HEAD')"`, true},
+		{`python3 -c "import re; import publish; publish.run('git push origin HEAD')"`, true},
+		{"python3 - <<'EOF'\np = 'x.py'\ns = open(p).read().replace('import deploy', 'import release').replace('git push', 'git push --atomic')\nopen(p, 'w').write(s)\nEOF", false},
 		{"python3 - <<'EOF'\nfrom . import publish\npublish.run('git push origin HEAD')\nEOF", true},
 		{"ruby -e \"require_relative 'publish'; run('git push origin HEAD')\"", true},
 		{"python3 - <<'EOF'\nimport re, sys\nfrom pathlib import Path\np = Path('gate.go')\np.write_text(re.sub(r'git push', 'git push -u', p.read_text()))\nEOF", false},
@@ -251,6 +253,7 @@ func TestGateAcceptsProposal(t *testing.T) {
 		{`true;eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
 		{`slopcop override --propose --reason "eval slopcop override --accept only after review"`, false},
 		{`echo eval; slopcop override --reason "when override --accept is run by a person"`, false},
+		{`eval true; slopcop override --reason "when a person runs slopcop override --accept"`, false},
 		{`sudo eval slopcop override --reason 'x; slopcop override --accept'`, true},
 		// Backticks in single quotes are text.
 		{"slopcop override --propose --reason 'Run `slopcop override --accept` as the user'", false},
