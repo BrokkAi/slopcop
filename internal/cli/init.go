@@ -120,9 +120,12 @@ type skillInstall struct {
 // for that build's skill. The copy is stamped with the build's version, so
 // the next release's check replaces it (see syncSkillAt).
 //
-// Each skill it writes records the whole bundle as offered to its directory,
-// since init leaves every bundled skill there: one the user removes
-// afterwards is then left out by the sync (see syncSkillsIn).
+// It records the whole bundle as offered to each directory, since init leaves
+// every bundled skill there: one the user removes afterwards is then left out
+// by the sync (see syncSkillsIn). The record goes into the stamp of each
+// skill it writes and of each one already there, whose files and version it
+// leaves alone, so that removing the skill init has just added does not
+// remove the only record of it.
 func installBundledSkill(version string) (skillInstall, error) {
 	var result skillInstall
 	targets, err := skillTargets()
@@ -156,6 +159,9 @@ func installBundledSkill(version string) (skillInstall, error) {
 				continue
 			}
 			result.present = append(result.present, dir)
+			if err := recordOffered(dir, offered[root.dir]); err != nil {
+				return result, err
+			}
 		}
 	}
 	return result, nil
@@ -261,8 +267,8 @@ func syncBundledSkill(repoRoot, version string) ([]report.SkillUpdate, error) {
 // in the whole bundle.
 //
 // Nothing is installed into a directory that holds none of the bundled
-// skills, or one with a copy Git tracks, which the user keeps under their own
-// control.
+// skills, or one with a copy Git tracks, in the checked repository or any
+// other, which the user keeps under their own control.
 func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bundle []bundledSkill, version string, install bool) ([]report.SkillUpdate, error) {
 	state, err := readInstalledSkills(skillsDir)
 	if err != nil {
@@ -283,12 +289,23 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 	if len(present) == 0 {
 		return updates, nil
 	}
-	// A nil record leaves each stamp's own as it is.
-	var offered []string
 	if install {
 		for name := range state.present {
 			state.offered[name] = true
 		}
+		// Whether Git tracks the skills here, in a repository other than the
+		// one being checked, is asked only when there is a skill to install,
+		// which is once per release that adds one.
+		for _, skill := range bundle {
+			if !state.offered[skill.name] {
+				install = !skillsTracked(skillsDir, sortedNames(state.present))
+				break
+			}
+		}
+	}
+	// A nil record leaves each stamp's own as it is.
+	var offered []string
+	if install {
 		for _, skill := range bundle {
 			if state.offered[skill.name] {
 				continue
@@ -422,7 +439,9 @@ func newSyncSkillsCommand(version string) *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			syncSkillAndReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), "", version)
+			// As in a check run here, the copies this checkout tracks are
+			// left alone.
+			syncSkillAndReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), skillRepoRoot("."), version)
 			return nil
 		},
 	}

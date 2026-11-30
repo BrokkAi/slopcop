@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -132,6 +134,10 @@ func writeSkillStamp(dir, version string, files []skillFile, offered []string) e
 	for _, file := range files {
 		stamp.Files[filepath.ToSlash(file.relative)] = fileDigest(file.data)
 	}
+	return saveSkillStamp(dir, stamp)
+}
+
+func saveSkillStamp(dir string, stamp skillStamp) error {
 	data, err := json.MarshalIndent(stamp, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode the skill stamp: %w", err)
@@ -141,6 +147,29 @@ func writeSkillStamp(dir, version string, files []skillFile, offered []string) e
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
+}
+
+// recordOffered brings the offered record in dir's stamp to offered, and
+// leaves the version and file hashes it holds, and the skill, as they are. A
+// skill without a stamp gets none: a stamp would claim its files for a
+// release.
+func recordOffered(dir string, offered []string) error {
+	stamp, stamped := readSkillStamp(dir)
+	if !stamped || slices.Equal(stamp.Offered, offered) {
+		return nil
+	}
+	stamp.Offered = offered
+	return saveSkillStamp(dir, stamp)
+}
+
+// skillsTracked reports whether Git tracks any of the named skills in
+// skillsDir, in whichever repository holds that directory, such as a home
+// directory kept in Git. It asks from inside the directory, so it does not
+// depend on which checkout the check runs in.
+func skillsTracked(skillsDir string, names []string) bool {
+	args := append([]string{"-C", skillsDir, "ls-files", "--cached", "--"}, names...)
+	out, err := exec.Command("git", args...).Output()
+	return err == nil && len(strings.TrimSpace(string(out))) > 0
 }
 
 // readSkillStamp reads the stamp in dir. A missing or unreadable stamp is

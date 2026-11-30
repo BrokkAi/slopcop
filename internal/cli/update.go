@@ -114,7 +114,9 @@ be read or this is not a release build.`,
 				latest:     update.Latest,
 				apply:      update.Apply,
 				run:        runProgram,
-				syncSkills: func(out, errOut io.Writer) { syncSkillAndReport(out, errOut, "", version) },
+				// As in a check run here, the copies this checkout tracks are
+				// left alone.
+				syncSkills: func(out, errOut io.Writer) { syncSkillAndReport(out, errOut, skillRepoRoot("."), version) },
 			})
 		},
 	}
