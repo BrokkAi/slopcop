@@ -3,6 +3,7 @@ package gitx
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -61,18 +62,24 @@ type rawTreeChange struct {
 // caller's index and worktree are never changed, and tree itself remains the
 // original captured snapshot.
 func FilterCheckTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
-	return filterTree(root, base, tree, exclude, false, include)
+	return filterTree(root, base, tree, exclude, false, include, nil)
 }
 
 // FilterReviewTree is FilterCheckTree for the local review: include also
 // keeps in the paths exclude reports, so a check can have its reviewers read
-// files the repository keeps out of the hosted policies.
-func FilterReviewTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
-	return filterTree(root, base, tree, exclude, true, include)
+// files the repository keeps out of the hosted policies. reviewInclude, the
+// repository's [review] include, does the same for the paths exclude
+// reports, but leaves the size filter as it is.
+func FilterReviewTree(root, base, tree string, exclude Excluder, include, reviewInclude []string) (FilteredTree, error) {
+	return filterTree(root, base, tree, exclude, true, include, reviewInclude)
 }
 
-func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool, include []string) (FilteredTree, error) {
+func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool, include, reviewInclude []string) (FilteredTree, error) {
 	includedPaths, err := resolveIncludedPaths(root, base, tree, include)
+	if err != nil {
+		return FilteredTree{}, err
+	}
+	reviewIncludedPaths, err := resolveIncludedPaths(root, base, tree, reviewInclude)
 	if err != nil {
 		return FilteredTree{}, err
 	}
@@ -135,7 +142,7 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 	}
 	var reincluded []string
 	for name, ok := range excluded {
-		if ok && includedPaths[name] {
+		if ok && (includedPaths[name] || reviewIncludedPaths[name]) {
 			reincluded = append(reincluded, name)
 			if includeExcluded {
 				delete(excluded, name)
@@ -167,12 +174,17 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 	if err != nil {
 		return FilteredTree{}, err
 	}
+	// sizeOverride is the paths include, never reviewInclude, takes past the
+	// size filter: the ones it names and the other path of their renames.
+	sizeOverride := maps.Clone(includedPaths)
+	// sizeKept is the review's paths in a transition reviewInclude named but
+	// could not bring back past the size filter: they keep their size
+	// reason, as unread files in the review's scope.
+	sizeKept := map[string]bool{}
 	for _, pair := range renamePairs {
-		if includedPaths[pair[0]] || includedPaths[pair[1]] {
-			delete(reasons, pair[0])
-			delete(reasons, pair[1])
-			// Including either path of an excluded rename includes the
-			// complete rename.
+		// Including either path of an excluded rename includes the
+		// complete rename.
+		if includedPaths[pair[0]] || includedPaths[pair[1]] || reviewIncludedPaths[pair[0]] || reviewIncludedPaths[pair[1]] {
 			for _, name := range pair {
 				if excluded[name] && !slices.Contains(reincluded, name) {
 					reincluded = append(reincluded, name)
@@ -181,6 +193,11 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 					}
 				}
 			}
+		}
+		if includedPaths[pair[0]] || includedPaths[pair[1]] {
+			delete(reasons, pair[0])
+			delete(reasons, pair[1])
+			sizeOverride[pair[0]], sizeOverride[pair[1]] = true, true
 			continue
 		}
 		oldReason, newReason := reasons[pair[0]], reasons[pair[1]]
@@ -207,6 +224,20 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 				}
 			}
 		}
+		// reviewInclude leaves the size filter alone, so a transition only it
+		// would bring back past the filter stays out whole.
+		if !slices.ContainsFunc(group, func(name string) bool { return sizeOverride[name] }) &&
+			slices.ContainsFunc(group, func(name string) bool { return reasons[name] != "" }) {
+			for _, name := range group {
+				if i := slices.Index(reincluded, name); i >= 0 {
+					reincluded = slices.Delete(reincluded, i, i+1)
+					excluded[name] = true
+					if includeExcluded && reasons[name] != "" {
+						sizeKept[name] = true
+					}
+				}
+			}
+		}
 		// A transition the exclusions cover whole stays out whole; one they
 		// cover in part is sent whole, as restoring part of it cannot.
 		allExcluded := true
@@ -225,9 +256,9 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 			if reasons[name] != "" && omittedPath == "" {
 				omittedPath = name
 			}
-			// The review keeps a reincluded transition whole, large files
-			// and all.
-			if includedPaths[name] || (includeExcluded && slices.Contains(reincluded, name)) {
+			// The review keeps a transition include brought back whole,
+			// large files and all.
+			if includedPaths[name] || (includeExcluded && sizeOverride[name]) {
 				included = true
 			}
 		}
@@ -251,10 +282,15 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 	// lets include bring it back: the service reads the exclusions itself and
 	// would leave it out of the hosted check anyway.
 	for name, ok := range excluded {
-		if ok && changeByPath[name] != nil {
+		if ok && changeByPath[name] != nil && !sizeKept[name] {
 			reasons[name] = OmittedExcluded
 		}
 	}
+	// A reincluded path the size filter still leaves out is not read: it
+	// keeps its size reason, as an unread file in the review's scope.
+	reincluded = slices.DeleteFunc(reincluded, func(name string) bool {
+		return reasons[name] != "" && reasons[name] != OmittedExcluded
+	})
 	if len(reasons) == 0 {
 		return FilteredTree{Tree: tree, Reincluded: reincluded}, nil
 	}

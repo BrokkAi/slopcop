@@ -301,9 +301,12 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			reviewRunning = true
 			verdict = <-reviewDone
 		}
-		// Only a review that finished read the excluded files --include
-		// brought into it.
-		if verdict.Incomplete || (verdict.Status != review.StatusClean && verdict.Status != review.StatusFindings) {
+		// Only a review that finished read the excluded files --include or
+		// [review] include brought into it.
+		// A reviewer that could not read some changed file says so in a
+		// message, not by path, so then none of them counts as read.
+		unread := slices.ContainsFunc(verdict.Reviewers, func(r review.Reviewer) bool { return r.UnreadChange != "" })
+		if unread || verdict.Incomplete || (verdict.Status != review.StatusClean && verdict.Status != review.StatusFindings) {
 			reportOptions.OmittedFiles = prepared.omittedFor(modeStatic)
 		}
 	}
@@ -1110,7 +1113,8 @@ type preparedCheck struct {
 	// the patch; otherwise the patch's omittedFiles say it.
 	reviewSizeOmitted bool
 	// reviewIncluded are the files .bifrostignore or [check] exclude keeps
-	// out of checks that --include brought into the review tree.
+	// out of checks that --include or [review] include brought into the
+	// review tree.
 	reviewIncluded []string
 	// withoutInclude is the check as it was before the request carried
 	// --include, for a service from before include; nil when the request
@@ -1197,6 +1201,16 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	}
 	patchTree, reviewTree := snapshot.PatchTree, snapshot.Tree
 	exclude := excludeOutsideSelection(repoRoot, snapshot.PatchTree, selection.Files)
+	// The repository's [review] include is read from the tree the service
+	// receives, as its exclusions are. Only a check that reviews needs it: a
+	// static-only check, and the Stop hook (no mode), which says nothing of
+	// an error, leave a [review] table they cannot read alone.
+	var reviewInclude []string
+	if opts.mode != "" && opts.mode != modeStatic {
+		if reviewInclude, err = reposize.ReviewInclude(context.Background(), repoRoot, snapshot.PatchTree); err != nil {
+			return prepared, err
+		}
+	}
 	var omitted []report.OmittedFile
 	var reviewIncluded []string
 	reviewMergedClean, reviewSizeOmitted := false, false
@@ -1227,8 +1241,9 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			withInclude = includedUpload{tree: hosted.Tree, omitted: reportOmitted(hosted.OmittedFiles), change: change}
 		}
 		// The review reads the patch's own tree unless it reads another tree
-		// or baseline, or --include brings excluded files back into it.
-		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 {
+		// or baseline, or --include or [review] include brings excluded files
+		// back into it.
+		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 {
 			reviewTree = patchTree
 		} else {
 			// The review reads what the hosted check would with include:
@@ -1239,7 +1254,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			if err != nil {
 				return prepared, err
 			}
-			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), patterns...)
+			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), patterns, reviewInclude)
 			if err != nil {
 				return prepared, err
 			}
@@ -1561,7 +1576,7 @@ func omittedFilesNotice(files []report.OmittedFile) string {
 		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload and local review.", excludedFiles, excludedBytes))
 	}
 	if reviewedFiles > 0 {
-		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include asks the local review to read them, but no hosted policy checks them.", reviewedFiles, reviewedBytes))
+		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include or [review] include asks the local review to read them, but no hosted policy checks them.", reviewedFiles, reviewedBytes))
 	}
 	if largeFiles > 0 {
 		notices = append(notices, fmt.Sprintf("slopcop: omitted %d large JSON/binary file(s) (%d bytes) from upload and local review; their contents were not analyzed. The report lists paths, sizes and reasons. Use --include <path-or-glob> to check selected files.", largeFiles, largeBytes))
@@ -1570,8 +1585,8 @@ func omittedFilesNotice(files []report.OmittedFile) string {
 }
 
 // omittedFor is the patch's omitted files for a check in mode, with the
-// excluded files --include brought into the review marked Reviewed when the
-// review runs.
+// excluded files --include or [review] include brought into the review
+// marked Reviewed when the review runs.
 func (p preparedCheck) omittedFor(mode string) []report.OmittedFile {
 	if mode == modeStatic || len(p.reviewIncluded) == 0 {
 		return p.omittedFiles
@@ -2258,8 +2273,10 @@ func staticPasses(static staticOutcome, mode, level string) bool {
 // filter emptying a change is not the same: those files are in scope but
 // went unread, so it stays unapproved.
 func reviewPasses(mode string, verdict review.Verdict, prepared preparedCheck) bool {
+	// An empty review passes only when nothing in its scope went unread.
+	excludedOnly := prepared.onlyExcluded() && !prepared.reviewSizeOmitted
 	return mode == modeStatic || verdict.Status == review.StatusClean ||
-		((prepared.onlyExcluded() || prepared.reviewMergedClean) && verdict.Status == review.StatusEmpty)
+		((excludedOnly || prepared.reviewMergedClean) && verdict.Status == review.StatusEmpty)
 }
 
 // staticRunFailedOnly says the static half blocks the push only because an

@@ -105,7 +105,9 @@ Changed files that `.bifrostignore` or `[check] exclude` in
 `.slopcop/config.toml` keep out of every check stay out of the upload and the
 local review too, whatever their size: the service would not check them
 anyway. `--include` brings matching ones back into this one check (see
-below). The service then analyzes the
+below), and the repository's
+[`[review] include`](/checks/false-positives/#have-the-reviewers-read-excluded-files)
+brings them into the local review only. The service then analyzes the
 rest of the change against the base versions of those files, so keep files
 the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`

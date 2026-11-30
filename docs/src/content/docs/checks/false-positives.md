@@ -277,6 +277,41 @@ still applies first; `[check]` only removes more.
 - A `[check]` the service cannot read fails the check with
   `check_config_invalid` rather than check nothing.
 
+### Have the reviewers read excluded files
+
+An excluded folder can hold code and docs that deserve a review beside the
+inputs that should stay away from the rules, such as a research folder of
+probe inputs with the scripts that run them. `[review] include` has the local
+reviewers read the files it matches, although `[check] exclude` or
+`.bifrostignore` keeps them out of the hosted rules:
+
+```toml
+[check]
+exclude = ["research/**"]
+
+[review]
+# The reviewers read these; no hosted rule does.
+include = ["research/**/*.py", "research/**/*.md"]
+```
+
+- It applies wherever slopcop runs the local review: `slopcop check` in `both`
+  or `ai` mode, and the [GitHub Action](/checks/ci/) with `review: true`. The
+  hosted half, the Stop hook and the SlopCop pull request check do not review
+  locally, so it changes nothing there.
+- It only brings files back. It cannot exclude anything, so a change may set
+  it for itself.
+- Unlike `--include`, it does not override the 500,000-byte size filter:
+  large JSON and binaries it names stay unread, like any the filter leaves
+  out. Name one with `--include` to check it.
+- The report marks each file it brought back `reviewed: true` in
+  `omittedFiles`, once the review finishes.
+- In a check that reviews, a `[review]` table with a key other than
+  `include`, an `include` that is not a list of paths or globs, or a
+  `.slopcop/config.toml` that does not parse or is over 64 KiB stops the
+  check, so a mistake does not quietly review less.
+- `--include` brings excluded files back for one check, into the hosted rules
+  as well as the review. See [Run a check](/checks/run-a-check/).
+
 ## Alternatives
 
 - **A comment at the code** ignores a finding for everyone who checks the

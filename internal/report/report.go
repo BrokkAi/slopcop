@@ -66,7 +66,7 @@ type Options struct {
 	AddedTo *AddedWorkspace
 	// OmittedFiles lists files left out of both hosted upload and local review
 	// because of their size or the repository's exclusions, and the excluded
-	// files --include had the local review read. The report only describes
+	// files --include or [review] include had the local review read. The report only describes
 	// this scope; it does not affect the check's status or approval.
 	OmittedFiles []OmittedFile
 	// BinaryFiles lists the changed binary files that stayed in scope. Like
@@ -147,7 +147,7 @@ const (
 )
 
 // OmittedFile is a file left out of both hosted upload and local review,
-// except that an excluded file --include named is Reviewed: it is left out of
+// except that an excluded file --include or [review] include named is Reviewed: it is left out of
 // the upload, but the local reviewers read it.
 type OmittedFile struct {
 	Path     string `json:"path"`
@@ -373,7 +373,7 @@ func omittedFilesHuman(options Options) string {
 	}
 	if len(reviewed) > 0 {
 		fmt.Fprintf(&out,
-			"Files .bifrostignore or [check] exclude keeps out of the hosted check that --include had the local review read: %d file(s), %d bytes total. No hosted policy checked them.\n",
+			"Files .bifrostignore or [check] exclude keeps out of the hosted check that --include or [review] include had the local review read: %d file(s), %d bytes total. No hosted policy checked them.\n",
 			len(reviewed), reviewedBytes,
 		)
 		listExcludedFiles(&out, reviewed)
