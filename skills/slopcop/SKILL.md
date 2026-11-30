@@ -685,7 +685,10 @@ command that accepts it: `slopcop override --accept` (in Claude Code they type
 it, and the decision is theirs. Wait for them before you push. If you change
 the tree or check again before they accept, the proposal no longer applies;
 propose again. `slopcop override --pending` lists what waits for them, and the
-push gate's refusal names a pending proposal for HEAD's tree.
+push gate's refusal names a pending proposal for HEAD's tree. When no check
+has run in the checkout, `--reason` refuses and `--propose` records the tree
+unchecked: tell the user that no check ran, and why one cannot, when you ask
+them to accept it.
 
 Never override a real bug the user has not agreed to defer (see "Know when to
 stop" above), a reviewer timeout, a failed or incomplete review, or a different tree.
@@ -714,8 +717,11 @@ first. It refuses the override joined by `;` or a newline (the push would run
 even if the override failed), with a finding id, `--root`, or a `$`, backtick, brace or glob the shell
 would expand, or with any other command between the override and the push; then run the override as its own
 command first, and push after it. Gate approval does not authorize a push the user did not request. The
-gate checks HEAD in the directory the command runs from and does not follow
-`cd` or `git -C`, so do not use them to get around it.
+gate checks HEAD in each repository the push runs in, following `cd` and
+`git -C`. A `git push` that names its refspecs is judged on the commits it
+sends: a tag or branch whose commit the remote already has passes, as for a
+release tag of a merged commit, and any other commit needs its own tree
+checked.
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
 push gates for Claude Code, Codex, Grok, and Copilot CLI. A check updates existing skill

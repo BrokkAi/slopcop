@@ -63,9 +63,12 @@ check or valid override. After
 checking a dirty tree, commit exactly that state before pushing.
 
 The gate is a guard for the agent's workflow, not a security boundary. It
-checks HEAD in the directory Claude Code runs the command from: it does not
-follow `cd` or `git -C` in the command, read the pushed refspecs, or expand
-shell aliases. It matches commands by text, so it can also block an unquoted
+checks HEAD in each repository the push runs in, following `cd`, `git -C` and
+`--git-dir` on the command line; it does not expand shell aliases. A
+`git push` that names its refspecs is judged on the commits it sends instead:
+a tag or branch whose commit the remote already has passes (such as a release
+tag of a merged commit, pushed from a checkout whose HEAD is elsewhere), and
+any other commit needs a passing check of its own tree. It matches commands by text, so it can also block an unquoted
 mention such as `echo git push`; `git push` inside a quoted argument (a commit
 message, a `sed` script) or a heredoc of data does not count, while code the
 command runs (`bash -c`, `eval`, a heredoc fed to a shell) does. Pushes from

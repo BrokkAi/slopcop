@@ -1,0 +1,138 @@
+package cli
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestReadPushSends(t *testing.T) {
+	for _, tc := range []struct {
+		args   []string
+		remote string
+		srcs   []string
+		head   bool
+	}{
+		{args: []string{"push"}, head: true},
+		{args: []string{"push", "origin"}, head: true},
+		{args: []string{"push", "origin", "refs/tags/v1"}, remote: "origin", srcs: []string{"refs/tags/v1"}},
+		{args: []string{"push", "origin", "tag", "v1"}, remote: "origin", srcs: []string{"refs/tags/v1"}},
+		{args: []string{"push", "-u", "origin", "HEAD:refs/heads/x", "+main:main"}, remote: "origin", srcs: []string{"HEAD", "main"}},
+		{args: []string{"push", "origin", "@"}, remote: "origin", srcs: []string{"HEAD"}},
+		{args: []string{"push", "--follow-tags", "-o", "ci.skip", "origin", "v1"}, remote: "origin", srcs: []string{"v1"}},
+		{args: []string{"-C", "../x", "--no-pager", "push", "--", "origin", "v1"}, remote: "origin", srcs: []string{"v1"}},
+		{args: []string{"push", "origin", ":refs/heads/old"}, remote: "origin"},
+		{args: []string{"push", "origin", ":"}, head: true},
+		{args: []string{"push", "origin", "+:"}, head: true},
+		{args: []string{"push", "--delete", "origin", "old"}, remote: "origin"},
+		{args: []string{"push", "-fd", "origin", "tag", "v1"}, remote: "origin"},
+		{args: []string{"push", "--tags", "origin", "v1"}, head: true},
+		{args: []string{"push", "--all", "origin"}, head: true},
+		{args: []string{"push", "--mirror", "origin"}, head: true},
+		{args: []string{"push", "--recurse-submodules=on-demand", "origin", "v1"}, head: true},
+		{args: []string{"push", "origin", "refs/heads/*:refs/heads/*"}, head: true},
+		{args: []string{"push", "origin", "HEAD~1:main"}, head: true},
+		{args: []string{"-c", "push.default=matching", "push", "origin", "v1"}, head: true},
+		{args: []string{"push", "--repo=other", "v1"}, head: true},
+	} {
+		got := readPushSends(argv{vals: tc.args, dyn: make([]bool, len(tc.args))})
+		switch {
+		case tc.head && got != nil:
+			t.Errorf("%q: read %+v, want it judged on HEAD", tc.args, *got)
+		case tc.head:
+		case got == nil:
+			t.Errorf("%q: not read, want %s %q", tc.args, tc.remote, tc.srcs)
+		case got.remote != tc.remote || !slices.Equal(got.srcs, tc.srcs):
+			t.Errorf("%q: read %s %q, want %s %q", tc.args, got.remote, got.srcs, tc.remote, tc.srcs)
+		}
+	}
+	// A word the shell expands cannot be read.
+	if got := readPushSends(argv{vals: []string{"push", "origin", "x"}, dyn: []bool{false, false, true}}); got != nil {
+		t.Errorf("a variable refspec was read: %+v", *got)
+	}
+}
+
+// sendsRepo is an armed checkout with an origin that has commit c2, tagged
+// v1, and a local commit c3 on top that origin lacks, tagged v2. HEAD is
+// detached at c1, an older commit with no approval, as in a worktree left on
+// an older master commit.
+func sendsRepo(t *testing.T) (repo, c1, c3Tree string) {
+	t.Helper()
+	repo, _ = overrideGateRepo(t)
+	c1 = gitAt(t, repo, "rev-parse", "HEAD")
+	commit := func(name string) string {
+		writeFile(t, repo, name, name+"\n")
+		gitAt(t, repo, "add", name)
+		gitAt(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", name)
+		return gitAt(t, repo, "rev-parse", "HEAD")
+	}
+	c2 := commit("released.txt")
+	origin := t.TempDir()
+	gitAt(t, origin, "init", "-q", "--bare")
+	gitAt(t, repo, "remote", "add", "origin", origin)
+	gitAt(t, repo, "push", "-q", "origin", c2+":refs/heads/master")
+	gitAt(t, repo, "fetch", "-q", "origin")
+	gitAt(t, repo, "tag", "v1", c2)
+	c3 := commit("unreleased.txt")
+	gitAt(t, repo, "tag", "-a", "-m", "v2", "v2", c3)
+	gitAt(t, repo, "checkout", "-q", "--detach", c1)
+	return repo, c1, gitAt(t, repo, "rev-parse", c3+"^{tree}")
+}
+
+// A tag-only push is judged on what it sends, not on HEAD's tree: tagging a
+// commit the remote already has passes, and a tag of an unpushed commit
+// needs that commit's tree checked.
+func TestGateJudgesWhatAPushSends(t *testing.T) {
+	repo, _, c3Tree := sendsRepo(t)
+	headTree := gitAt(t, repo, "rev-parse", "HEAD^{tree}")
+	for _, tc := range []struct {
+		command string
+		blocked bool
+		says    []string
+	}{
+		{"git push origin refs/tags/v1", false, nil},
+		{"git push origin tag v1", false, nil},
+		{"git push origin v1", false, nil},
+		{"git push --follow-tags origin v1 && git push origin :refs/heads/old", false, nil},
+		{"git push origin HEAD:refs/heads/older", false, nil},
+		{"git push", true, []string{"HEAD's tree " + headTree}},
+		{"git push --tags origin", true, []string{"HEAD's tree " + headTree}},
+		{"git push origin v1 && git push", true, []string{"HEAD's tree " + headTree}},
+		{"git push origin refs/tags/v2", true, []string{"sends refs/tags/v2", "tree " + c3Tree, "not HEAD"}},
+		{"git push origin v1 v2", true, []string{"sends v2"}},
+		{"git push " + repo + " v1", true, []string{"sends v1"}},
+		// An override on the line approves HEAD's tree, not v2's.
+		{`slopcop override --reason x && git push origin v2`, true, []string{"sends v2"}},
+	} {
+		blocked, stderr := runGateHook(t, repo, tc.command)
+		if blocked != tc.blocked {
+			t.Errorf("%q: blocked %v, want %v: %s", tc.command, blocked, tc.blocked, stderr)
+			continue
+		}
+		for _, want := range tc.says {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%q: stderr lacks %q: %s", tc.command, want, stderr)
+			}
+		}
+	}
+
+	// A remote that pushes somewhere other than it fetches from: its
+	// tracking branches say nothing of where the push lands.
+	gitAt(t, repo, "remote", "set-url", "--push", "origin", t.TempDir())
+	if blocked, stderr := runGateHook(t, repo, "git push origin v1"); !blocked || !strings.Contains(stderr, "sends v1") {
+		t.Fatalf("a pushurl remote: blocked %v: %s", blocked, stderr)
+	}
+	gitAt(t, repo, "config", "--unset", "remote.origin.pushurl")
+
+	// Once the unpushed commit's own tree passed, its tag may go.
+	gitAt(t, repo, "update-ref", "refs/slopcop/reviewed/"+c3Tree, c3Tree)
+	if blocked, stderr := runGateHook(t, repo, "git push origin v2"); blocked {
+		t.Fatalf("a tag of an approved commit was blocked: %s", stderr)
+	}
+	// HEAD's own unpushed commit is judged as before.
+	gitAt(t, repo, "checkout", "-q", "--detach", "v2")
+	gitAt(t, repo, "update-ref", "-d", "refs/slopcop/reviewed/"+c3Tree)
+	if blocked, stderr := runGateHook(t, repo, "git push origin HEAD:refs/heads/next"); !blocked || !strings.Contains(stderr, "HEAD's tree "+c3Tree) {
+		t.Fatalf("an unpushed HEAD: blocked %v: %s", blocked, stderr)
+	}
+}

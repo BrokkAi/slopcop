@@ -451,7 +451,7 @@ func pushTargets(cwd, command string) ([]string, string) {
 
 // evalTargets reads a command line from cwd for pushTargets and visitedDirs.
 func evalTargets(cwd, command string) *targetEval {
-	e := &targetEval{seen: map[string]bool{}, writes: writesFiles(command) || pushText(command), cdpath: os.Getenv("CDPATH") != "", funcs: map[string][]funcBody{}}
+	e := &targetEval{seen: map[string]bool{}, head: map[string]bool{}, sends: map[string][]pushSends{}, writes: writesFiles(command) || pushText(command), cdpath: os.Getenv("CDPATH") != "", funcs: map[string][]funcBody{}}
 	e.exports = slices.ContainsFunc(startupVars, func(v string) bool { return os.Getenv(v) != "" })
 	start := []string{cwd}
 	if !e.read(command, start) {
@@ -626,7 +626,13 @@ type targetEval struct {
 	// steps the statements read.
 	reads, steps int
 	// placed counts the pushes given directories, new ones or not.
-	placed  int
+	placed int
+	// head marks the targets of a push judged on HEAD's tree, and sends
+	// lists what each readable git push to a target names to send (see
+	// readPushSends); sending is the push being placed, if readable.
+	head    map[string]bool
+	sends   map[string][]pushSends
+	sending *pushSends
 	c       *cmdCollector
 	targets []string
 	seen    map[string]bool
@@ -683,9 +689,16 @@ func (e *targetEval) add(dirs []string) {
 			if e.unsure == "" {
 				e.unsure = unsureMissing
 			}
-		case !e.seen[target]:
-			e.seen[target] = true
-			e.targets = append(e.targets, target)
+		default:
+			if !e.seen[target] {
+				e.seen[target] = true
+				e.targets = append(e.targets, target)
+			}
+			if e.sending != nil {
+				e.sends[target] = append(e.sends[target], *e.sending)
+			} else {
+				e.head[target] = true
+			}
 		}
 	}
 }
@@ -1165,7 +1178,12 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 			// sudo -i, su -), which this does not follow.
 			repos = append(repos, unknownDir)
 		}
+		if name == "git" && gitPushes && len(cmd.assigns) == 0 && !cmd.byUnknownPath() {
+			// What a plain git push names to send, if its words say.
+			e.sending = readPushSends(cmd.args())
+		}
 		e.add(repos)
+		e.sending = nil
 	case ghPRCreate.MatchString(cmd.masked) || ghPushes:
 		if wrappers[name] {
 			e.add([]string{unknownDir})

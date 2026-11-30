@@ -327,7 +327,11 @@ beside the override log, and approves nothing. A person accepts the latest
 proposal with `slopcop override --accept`, which approves the tree as
 `--reason` would with the proposal's reason, and records on the override that
 it was accepted from that proposal. It is refused when the working tree or the
-review changed since the proposal. `--pending [--format json]` lists the
+review changed since the proposal. When no check has run in the checkout, so
+nothing reviewed the working tree, `--reason` refuses and says so, and `--propose` records an unchecked proposal for the
+tree: accepting it approves the tree with no check, and the override log
+(`.git/slopcop/overrides.jsonl`) records it as unchecked, with the reason and
+the proposal. A check run after it retires it. `--pending [--format json]` lists the
 proposals that wait for a person. The push gate's hook blocks an agent's
 `slopcop override --accept`, so the agent cannot accept its own proposal; in
 Claude Code, type `! slopcop override --accept` to run it yourself. See
@@ -360,6 +364,20 @@ the directory depends on the shell (`cd $DIR`, `cd -`, `popd`) or does not
 exist yet, the gate cannot tell what would be pushed, so it blocks the push when SlopCop guards
 the session's repository, a repository the push runs in, or one the command
 names (such as the source of a `cp -r`).
+
+A `git push` that names its refspecs (`git push origin refs/tags/v1.2.3`,
+`git push origin tag v1.2.3`, `git push origin HEAD:main`) is judged on the
+commits it sends rather than on HEAD's tree. A source commit the remote's
+remote-tracking branches already contain sends no new code and passes, so
+tagging a merged commit for a release passes from a checkout whose HEAD is
+elsewhere. Any other source commit needs a passing check of its own tree; an
+override on the same line, which approves HEAD's tree, does not cover it. A
+deletion (`:branch`, `--delete`) sends nothing. A push whose words do not say
+what it sends (no refspec, `--all`, `--tags`, `--mirror`, a glob, a variable,
+a `-c` setting) is judged on HEAD's tree, as before. A remote given as a URL
+or path, or one that pushes somewhere other than it fetches from (a `pushurl`),
+is not looked up, so each source pushed to it needs a check. The
+remote-tracking branches are as of the last fetch.
 
 It also blocks a shell command that could write, remove or read
 `refs/slopcop/` or `.git/slopcop`, where approvals and gate state are kept:
