@@ -233,16 +233,29 @@ var sendsQuiet = map[string]bool{"cd": true, "pushd": true, "popd": true, "tail"
 // onlyPushes reports whether every command on a line is a plain push or one
 // of sendsQuiet. The gate reads refs before the line runs, so only then do
 // the sources it resolves stay what the pushes send: `git tag -f v1 HEAD &&
-// git push --force origin v1` moves v1 first.
+// git push --force origin v1` moves v1 first. It reads the line's syntax
+// tree, so a quote in a comment cannot hide a command.
 func onlyPushes(command string) bool {
-	for _, seg := range segments(command) {
-		words := shellWords(seg.text)
-		// A filter that redirects may write a ref file:
-		// cat .git/refs/heads/x > .git/refs/tags/v1.
-		if len(words) == 0 || plainPush(seg.text) || sendsQuiet[words[0]] && !strings.ContainsAny(seg.text, "<>") {
+	cmds, err := parseShell(command, false)
+	if err != nil {
+		return false
+	}
+	for _, c := range cmds {
+		if len(c.words) == 0 && len(c.assigns) == 0 {
 			continue
 		}
-		return false
+		if len(c.words) == 0 || len(c.assigns) > 0 || c.dyn[0] || c.byUnknownPath() {
+			return false
+		}
+		name := c.name()
+		switch {
+		case (name == "git" || name == "gh") && pushWords(name, c.args().vals):
+		case sendsQuiet[name] && len(c.redirs) == 0:
+			// A filter that redirects may write a ref file:
+			// cat .git/refs/heads/x > .git/refs/tags/v1.
+		default:
+			return false
+		}
 	}
 	return true
 }

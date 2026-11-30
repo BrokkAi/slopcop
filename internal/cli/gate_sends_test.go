@@ -111,6 +111,8 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		// push may move the ref it names, so HEAD is judged.
 		{"git tag -f v1 HEAD && git push --force origin v1", true, []string{"HEAD's tree " + headTree}},
 		{"cat .git/refs/heads/x > .git/refs/tags/v1 && git push --force origin v1", true, []string{"HEAD's tree " + headTree}},
+		// A quote in a comment does not hide the tag move after it.
+		{"git push origin v1 # don't forget v2\ngit tag -f v1 HEAD\ngit push origin v1:refs/tags/v2", true, []string{"HEAD's tree " + headTree}},
 		// An override on the line approves HEAD's tree, which is what is
 		// judged then.
 		{`slopcop override --reason x && git push origin v2`, true, []string{"HEAD's tree " + headTree}},
