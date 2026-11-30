@@ -58,6 +58,8 @@ var personCodes = map[string]bool{
 	"app_not_installed":                  true,
 	"app_no_repo_access":                 true,
 	"gitlab_not_connected":               true,
+	"bitbucket_not_connected":            true,
+	"bitbucket_not_added":                true,
 	"no_access":                          true,
 	"insufficient_credits":               true,
 	"repository_disabled":                true,

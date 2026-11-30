@@ -41,6 +41,7 @@ The check appears in the pull request's checks list as **SlopCop**, and its
 | Failure, "N new findings" | The pull request adds findings. Each one is annotated on its line in **Files changed**, with the rule, severity and message, up to 100 per check. |
 | Neutral, "Incomplete" | Some rule could not finish for the changed files. Not a pass: the check lists the rules that did not finish. |
 | Neutral, "Not checked: …" | SlopCop did not check this push, and says why (below). |
+| Skipped, "Nothing checked: every changed file is excluded" | Every file the pull request changes is excluded from checks by `.bifrostignore` or `[check] exclude`, so nothing was checked. A skipped check still lets the pull request merge, as a passing one does. |
 
 As in a [report](/checks/read-a-report/), only findings on the lines the pull
 request added or touched count. Findings already in the code are counted in

@@ -44,6 +44,30 @@ Self-hosted GitLab and Bitbucket Server are not supported.
 needs to be reconnected. Enabling or disabling a private GitLab or Bitbucket
 repository answers `browser_required`: only the web app can change it.
 
+### Bitbucket Cloud
+
+A check of a private Bitbucket repository, from `slopcop check` or the
+[MCP `check` tool](/agents/app-builders/), is read and cloned through the
+workspace's Bitbucket connection. SlopCop asks Bitbucket on every check that
+the connection still reaches the repository. Which repositories a login may
+check depends on how it was approved:
+
+- **A login approved with Bitbucket** (see [Sign in](/account/sign-in/))
+  checks the Bitbucket repositories its person can read. Its first check of a
+  private one adds it to the workspace, with no visit to the Repositories page.
+  If the workspace has no Bitbucket connection yet, the person's own is used
+  when they may manage the workspace.
+- **A login approved with GitHub or GitLab** carries no Bitbucket identity, so
+  it checks a private Bitbucket repository only once the workspace has added it
+  on the Repositories page, where the person adding it proves their own
+  Bitbucket access.
+
+| Code | Meaning |
+| --- | --- |
+| `bitbucket_not_added` | The repository is not public and the workspace has not added it. Add it on the Repositories page. |
+| `bitbucket_not_connected` | The workspace's Bitbucket connection is gone, was refused, or cannot read this repository. Connect Bitbucket again in the workspace's settings. |
+| `no_access` | The connection no longer reaches the repository, or a Bitbucket login's person cannot read it. |
+
 ## When a connection needs attention
 
 When a connection's token expires or its permissions change, the web app's

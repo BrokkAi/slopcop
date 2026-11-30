@@ -27,6 +27,14 @@ The login checks in, and bills, the workspace that was active in your browser
 when you approved it. `slopcop whoami` names it; see
 [Workspaces](/account/workspaces/).
 
+The approval page asks you to sign in with GitHub, GitLab, or Bitbucket, and
+the login checks with that account's access. A login approved with GitLab or
+Bitbucket lasts as long as that connection does: when the provider refuses it,
+or you revoke it, the logins and agent tokens made with it stop working. A
+login approved with Bitbucket checks the Bitbucket Cloud repositories you can
+read, private ones included; see
+[Private repositories](/account/private-repositories/#bitbucket-cloud).
+
 Login also installs the [agent skill](/agents/skill/) into every skills
 directory whose harness is installed here.
 
