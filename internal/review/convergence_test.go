@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/BrokkAi/slopcop/internal/gitx"
 )
 
 func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
@@ -167,6 +169,21 @@ func TestFreshReviewsAreRoundsAndReusedOnesAreNot(t *testing.T) {
 		if step.round == 2 && (v.Convergence.StillOpen != 1 || v.Convergence.New != 0) {
 			t.Fatalf("round 2 repeats round 1: %+v", v.Convergence)
 		}
+	}
+	// Reused on another branch, with no rounds of its own, the review keeps
+	// the convergence it had and adds no round there.
+	if _, err := gitx.Run(root, "checkout", "-b", "other"); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := NewCapture(root, capture.BaseCommit, capture.Tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := Options{Root: root, Intent: "second", Settings: Settings{Reviewers: []Family{Terra}, Adapters: map[string][]string{"codex": fakeAdapter("findings", "gpt-6.10-terra", "")}}}
+	v := Run(context.Background(), store, moved, o)
+	rounds, err := store.Rounds()
+	if !v.Reused || v.Convergence.Round != 2 || v.Convergence.StillOpen != 1 || err != nil || len(rounds) != 0 {
+		t.Fatalf("reused on another branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
 	}
 }
 

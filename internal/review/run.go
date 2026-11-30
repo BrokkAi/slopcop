@@ -95,7 +95,11 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		v.Reused = true
 		v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 		v.applyOverrides(overrides, accepted)
-		v.converge(opts.Root, rounds)
+		// Its round is of the branch it ran on; reused on another branch,
+		// it keeps the convergence it had.
+		if previous.Capture.Branch == branch {
+			v.converge(opts.Root, rounds)
+		}
 		v.settleOverrides(opts.Root)
 		save()
 		return v
