@@ -27,6 +27,23 @@ type Store struct {
 	lock      *os.File
 }
 
+// EnsureDir creates the checkout's review state directory without taking its
+// lock. Its presence arms the push gate, so a check that approves a tree
+// without opening the store still arms the gate for the trees after it.
+func EnsureDir(root string) error {
+	_, err := ensureDir(root)
+	return err
+}
+
+func ensureDir(root string) (string, error) {
+	gitDir, err := gitx.Run(root, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(gitDir, "slopcop")
+	return dir, os.MkdirAll(dir, 0700)
+}
+
 // OpenStore creates the checkout's state directory and takes its exclusive
 // lock, or returns ErrBusy at once if another process holds it.
 func OpenStore(root string) (*Store, error) {
@@ -39,12 +56,8 @@ func OpenStore(root string) (*Store, error) {
 // limit runs out and ctx's error when ctx ends first. waited says the lock was
 // not free at first, so anything read from the checkout before may be stale.
 func WaitStore(ctx context.Context, root string, limit time.Duration, waiting func()) (store *Store, waited bool, err error) {
-	gitDir, err := gitx.Run(root, "rev-parse", "--absolute-git-dir")
+	dir, err := ensureDir(root)
 	if err != nil {
-		return nil, false, err
-	}
-	dir := filepath.Join(gitDir, "slopcop")
-	if err = os.MkdirAll(dir, 0700); err != nil {
 		return nil, false, err
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)

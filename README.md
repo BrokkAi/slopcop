@@ -703,6 +703,11 @@ changed source files. Service payload limits still apply to the resulting patch.
 Changed files that `.bifrostignore` or `[check] exclude` keep out of every
 check are left out of the upload and local review too, listed in
 `omittedFiles` with reason `excluded`; `--include` does not bring them back.
+When every changed file is excluded, there is nothing to check: the CLI says
+so, sends no hosted check, starts no reviewer, and reports `status: skipped`
+with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits
+`0` and approves the tree for push, since nothing in it is in scope. A base
+on no `origin` remote-tracking ref is still sent, for the service to judge.
 A deleted file is sent without its old content, so removing a large folder
 does not cost its size.
 

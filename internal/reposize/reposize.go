@@ -260,6 +260,18 @@ func ExcludedPaths(ctx context.Context, root, tree string, paths []string) (map[
 	return excluded, nil
 }
 
+// ConfigExcludedPaths is the subset of ExcludedPaths that the [check]
+// exclude list of .slopcop/config.toml in tree keeps out on its own, so a
+// caller can name which file excluded a path: one ExcludedPaths returns but
+// this does not came from a .bifrostignore.
+func ConfigExcludedPaths(ctx context.Context, root, tree string, paths []string) (map[string]bool, error) {
+	config, _, err := treeExclusionFiles(ctx, root, tree)
+	if err != nil {
+		return nil, err
+	}
+	return excludedPaths(ctx, paths, strictExclude(config), nil)
+}
+
 // strictExclude is the [check] exclude list of a .slopcop/config.toml's
 // content, read only where the service would read the same list (see
 // strictCheck); otherwise nil, so the service, which sees the whole change,

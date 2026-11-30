@@ -130,12 +130,6 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if err != nil {
 		return err
 	}
-	// A CI job keeps its static-only output as before. Elsewhere, say once
-	// per check why the review did not run and how to turn it on or quiet
-	// this line.
-	if fallback == staticForNoReviewers {
-		fmt.Fprintln(cmd.ErrOrStderr(), noReviewersNotice)
-	}
 	var settings review.Settings
 	if mode != modeStatic {
 		if opts.reviewTimeout < 0 {
@@ -149,6 +143,27 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	effectiveOpts := *opts
 	effectiveOpts.mode = mode
 	prepared, err := prepareCheck(&effectiveOpts, cfg, serviceFlag, version, failOn)
+	// A change whose every file the repository's own exclusions keep out of
+	// checks leaves nothing to send or review, so it neither waits for the
+	// review store nor spends a hosted check. The first check 'enable' runs
+	// is still sent, since that is how the repository gets added.
+	nothingToCheck := func() (bool, error) {
+		if err != nil || opts.enable != nil {
+			return false, nil
+		}
+		return prepared.nothingInScope(mode)
+	}
+	if skip, skipErr := nothingToCheck(); skipErr != nil {
+		return skipErr
+	} else if skip {
+		return excludedOnlyCheck(cmd, opts, prepared, mode, fallback, format, reportOptions)
+	}
+	// A CI job keeps its static-only output as before. Elsewhere, say once
+	// per check why the review did not run and how to turn it on or quiet
+	// this line: after the skip above, which runs no static check either.
+	if fallback == staticForNoReviewers {
+		fmt.Fprintln(cmd.ErrOrStderr(), noReviewersNotice)
+	}
 	// The review store is taken before anything is sent, so a check that
 	// cannot review spends no hosted check. After a wait the checkout may have
 	// moved on, and the check covers what is there now.
@@ -162,6 +177,13 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		defer store.Close()
 		if waited && storeErr == nil {
 			prepared, err = prepareCheck(&effectiveOpts, cfg, serviceFlag, version, failOn)
+			// The checkout may have moved on to a change with nothing left
+			// in scope while this check waited.
+			if skip, skipErr := nothingToCheck(); skipErr != nil {
+				return skipErr
+			} else if skip {
+				return excludedOnlyCheck(cmd, opts, prepared, mode, fallback, format, reportOptions)
+			}
 		}
 	}
 	if cmd.Context().Err() != nil {
@@ -1026,6 +1048,10 @@ type preparedCheck struct {
 	reviewMergedIn     []string
 	reviewUnattributed string
 	reviewMergedClean  bool
+	// reviewSizeOmitted says the size filter left a file of the review's
+	// own diff unread when the review reads another tree or baseline than
+	// the patch; otherwise the patch's omittedFiles say it.
+	reviewSizeOmitted bool
 	// checkedTree is the tree the uploaded patch makes of the base: the
 	// files the service analyzed.
 	checkedTree  string
@@ -1108,7 +1134,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	patchTree, reviewTree := snapshot.PatchTree, snapshot.Tree
 	exclude := excludeOutsideSelection(repoRoot, snapshot.PatchTree, selection.Files)
 	var omitted []report.OmittedFile
-	reviewMergedClean := false
+	reviewMergedClean, reviewSizeOmitted := false, false
 	{
 		filtered, err := gitx.FilterCheckTree(repoRoot, base, patchTree, exclude, opts.include...)
 		if err != nil {
@@ -1126,6 +1152,12 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 				return prepared, err
 			}
 			reviewTree = filteredReview.Tree
+			for _, file := range filteredReview.OmittedFiles {
+				if file.Reason != gitx.OmittedExcluded {
+					reviewSizeOmitted = true
+					break
+				}
+			}
 			if len(reviewMergedIn) > 0 && reviewBaseTree != "" && reviewBaseTree == reviewTree {
 				sizeOmitted := false
 				for _, file := range filteredReview.OmittedFiles {
@@ -1190,7 +1222,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1309,6 +1341,146 @@ func (p preparedCheck) onlyExcluded() bool {
 		}
 	}
 	return true
+}
+
+// nothingInScope says the check has nothing to send or review: every changed
+// file of the patch is excluded, its base is on origin, and, in a mode with
+// a review, the review's
+// own diff is empty too, with no file the size filter left unread. The review can read from another baseline than the
+// patch (see localReviewBase), and changes it would read keep the check from
+// being skipped.
+func (p preparedCheck) nothingInScope(mode string) (bool, error) {
+	if !p.onlyExcluded() {
+		return false, nil
+	}
+	// The skip approves the whole tree, so its base must already be on
+	// origin, the repository the service checks: a base that is unpushed, or
+	// only on another remote such as a fork, as --base-exact can name, would
+	// carry unchecked commits into the approval. Such a check is sent, and
+	// the service judges the base.
+	pushed, err := gitx.Run(p.repoRoot, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", p.request.BaseCommit, "refs/remotes/origin/")
+	if err != nil || pushed == "" {
+		return false, err
+	}
+	if mode == modeStatic {
+		return true, nil
+	}
+	// A file the size filter left out of the review is in scope but unread.
+	if p.reviewSizeOmitted {
+		return false, nil
+	}
+	baseTree := p.reviewBaseTree
+	if baseTree == "" {
+		tree, err := gitx.Run(p.repoRoot, "rev-parse", "--verify", "--quiet", p.request.BaseCommit+"^{tree}")
+		if err != nil {
+			return false, err
+		}
+		baseTree = strings.TrimSpace(tree)
+	}
+	return p.reviewTree == baseTree, nil
+}
+
+// allFilesExcludedCode is the skip of a change whose every changed file
+// .bifrostignore or [check] exclude keeps out of checks.
+const allFilesExcludedCode = "all_files_excluded"
+
+// excludedOnlyCheck ends a check whose every changed file .bifrostignore or
+// [check] exclude keeps out of checks. Nothing in it is in scope, so nothing
+// is sent, no reviewer starts, and no check credit is spent. The report says
+// skipped, never clean, so it cannot pass for a check that ran, and it exits
+// 0. The tree is approved for push all the same, or excluding a path would
+// block every push that touches only it. A change cannot use this to exclude
+// itself: the exclusions are read from the checked tree, and its own
+// .slopcop/config.toml and .bifrostignore files are never excluded, so a
+// change to them is always checked.
+func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedCheck, mode, fallback, format string, reportOptions report.Options) error {
+	paths := make([]string, len(prepared.omittedFiles))
+	for i, file := range prepared.omittedFiles {
+		paths[i] = file.Path
+	}
+	byConfig, err := reposize.ConfigExcludedPaths(cmd.Context(), prepared.repoRoot, prepared.snapshot.PatchTree, paths)
+	if err != nil {
+		return err
+	}
+	source := exclusionSource(paths, byConfig)
+	summary := excludedOnlySummary(len(paths), source)
+	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+"; nothing to check.")
+	if prepared.base.warning != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), prepared.base.warning)
+	}
+	if opts.verbose {
+		for _, note := range prepared.base.notes {
+			fmt.Fprintln(cmd.ErrOrStderr(), note)
+		}
+	}
+	// The first check of a checkout arms the push gate, as one that opens
+	// the review store does.
+	if err := review.EnsureDir(prepared.repoRoot); err != nil {
+		return err
+	}
+	if err := review.MarkReviewed(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+		return err
+	}
+	reportOptions.OmittedFiles = prepared.omittedFiles
+	reportOptions.BinaryFiles = prepared.binaryFiles
+	reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
+	reportOptions.Status = "skipped"
+	reportOptions.EmptyChange = true
+	reportOptions.Approved = true
+	reportOptions.ReviewSkipped = report.ReviewSkippedOnlyExcluded
+	if mode == modeStatic {
+		reportOptions.ReviewSkipped = reviewSkippedReason(fallback)
+	}
+	skipped := report.Skipped{
+		Code: allFilesExcludedCode, State: "no-analyzable-change", Repository: prepared.request.RepoURL,
+		Message: strings.ToUpper(summary[:1]) + summary[1:] + ", so nothing was sent or reviewed; the tree is approved for push, since nothing in it is in scope.",
+		Exclusions: &service.Exclusions{
+			Config: source, Scopes: []service.ExclusionScope{}, Warnings: []service.ExclusionWarning{},
+			ExcludedFiles: len(paths), OnlyExcluded: true,
+		},
+	}
+	render := func(w io.Writer, format string) error {
+		return report.WriteSkipped(w, skipped, format, reportOptions)
+	}
+	if err := render(cmd.OutOrStdout(), format); err != nil {
+		return err
+	}
+	if err := writeSARIFFile(opts.sarifFile, render); err != nil {
+		return err
+	}
+	if format == report.FormatHuman && agenthooks.GateInstalled(prepared.repoRoot) {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: every changed file is excluded from checks.\n", shortSHA(prepared.snapshot.Tree))
+	}
+	return silentExit{service.ExitClean}
+}
+
+// exclusionSource names the files that excluded paths: .slopcop/config.toml
+// for those in byConfig, .bifrostignore for the rest.
+func exclusionSource(paths []string, byConfig map[string]bool) string {
+	fromConfig, fromIgnore := false, false
+	for _, path := range paths {
+		if byConfig[path] {
+			fromConfig = true
+		} else {
+			fromIgnore = true
+		}
+	}
+	switch {
+	case fromConfig && fromIgnore:
+		return ".bifrostignore and .slopcop/config.toml"
+	case fromConfig:
+		return ".slopcop/config.toml"
+	default:
+		return ".bifrostignore"
+	}
+}
+
+// excludedOnlySummary says that all n changed files are excluded by source.
+func excludedOnlySummary(n int, source string) string {
+	if n == 1 {
+		return fmt.Sprintf("all 1 changed file is excluded by %s", source)
+	}
+	return fmt.Sprintf("all %d changed files are excluded by %s", n, source)
 }
 
 func omittedOnlyOutcome(prepared preparedCheck) staticOutcome {
