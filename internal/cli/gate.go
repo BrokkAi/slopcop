@@ -280,12 +280,69 @@ var interpreterValueLong = map[string]bool{"--require": true, "--import": true}
 // JavaScript are matched with scriptSpawns, which leaves out the backticks,
 // qx and %x that start a process only in Perl and Ruby. An edit script's
 // data often holds those, as Go source and Markdown do.
+// Code that loads a module this cannot read, as a local file may be, may
+// start one too.
 func interpreterSpawns(name, code string) bool {
-	if name == "perl" || name == "ruby" {
-		return spawnsProcess.MatchString(code)
+	switch {
+	case name == "perl" || name == "ruby":
+		return spawnsProcess.MatchString(code) || perlRubyLoads.MatchString(code)
+	case name == "node":
+		return scriptSpawns.MatchString(code) || loadsUnknown(nodeImport, nodeModules, code)
 	}
-	return scriptSpawns.MatchString(code)
+	return scriptSpawns.MatchString(code) || loadsUnknown(pythonImport, pythonModules, code)
 }
+
+// loadsUnknown reports whether code imports a module outside known, a set of
+// standard modules that start no process themselves. pattern's groups hold
+// module names, several of them comma-separated for Python.
+func loadsUnknown(pattern *regexp.Regexp, known map[string]bool, code string) bool {
+	for _, m := range pattern.FindAllStringSubmatch(code, -1) {
+		for _, list := range m[1:] {
+			for _, mod := range strings.Split(list, ",") {
+				mod, _, _ = strings.Cut(strings.TrimSpace(mod), " ")
+				mod = strings.TrimPrefix(mod, "node:")
+				if strings.HasPrefix(mod, ".") || strings.HasPrefix(mod, "/") {
+					// A relative or absolute path: a local file.
+					return true
+				}
+				mod, _, _ = strings.Cut(mod, ".")
+				if mod, _, _ = strings.Cut(mod, "/"); mod != "" && !known[mod] {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// pythonImport matches a Python import's module names: import a, b as c or
+// from a.b import c. A relative import (from . import x) names a local
+// module, read as an unknown one.
+var pythonImport = regexp.MustCompile(`(?:^|[;"'\s])import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|(?:^|[;"'\s])from\s+(\.*[\w.]*)\s+import\b`)
+
+// nodeImport matches a module a JavaScript require or import names.
+var nodeImport = regexp.MustCompile(`\brequire\s*\(\s*['"]([^'"]*)['"]|\bfrom\s+['"]([^'"]*)['"]|\bimport\s*\(\s*['"]([^'"]*)['"]|\bimport\s+['"]([^'"]*)['"]`)
+
+// pythonModules and nodeModules are standard modules an edit script uses
+// that start no process; os's calls that do are matched by scriptSpawns.
+var (
+	pythonModules = map[string]bool{
+		"re": true, "os": true, "sys": true, "json": true, "pathlib": true, "io": true, "textwrap": true,
+		"glob": true, "fnmatch": true, "difflib": true, "string": true, "collections": true, "itertools": true,
+		"functools": true, "typing": true, "datetime": true, "time": true, "math": true, "csv": true,
+		"tempfile": true, "shutil": true, "fileinput": true, "codecs": true, "unicodedata": true,
+		"dataclasses": true, "enum": true, "hashlib": true, "base64": true, "struct": true, "copy": true,
+		"pprint": true, "random": true, "operator": true, "argparse": true, "ast": true, "tokenize": true,
+		"keyword": true, "html": true, "tomllib": true, "__future__": true,
+	}
+	nodeModules = map[string]bool{
+		"fs": true, "path": true, "os": true, "util": true, "url": true, "assert": true, "crypto": true,
+		"buffer": true, "events": true, "readline": true, "string_decoder": true, "zlib": true,
+	}
+)
+
+// perlRubyLoads matches Perl or Ruby code that loads code from a file.
+var perlRubyLoads = regexp.MustCompile(`\brequire(?:_relative)?\b|\bload\s*\(?\s*['"]|\buse\s+[A-Z]|\bdo\s*\(?\s*['"]`)
 
 // scriptSpawns matches Python or JavaScript code that starts another program:
 // a call to a process API, or code built where this cannot read it (eval,
@@ -325,8 +382,9 @@ func writtenScriptRuns(name string, args argv, line string) bool {
 	return err != nil || slices.ContainsFunc(cmds, func(c *shellCmd) bool { return c.heredocExpands || c.unsure })
 }
 
-// redirectsTo reports whether a line writes the file script with an output
-// redirection (> or >>) to the same path, as the shell names it.
+// redirectsTo reports whether a line writes the file script whole with an
+// output redirection (>, not >>, which keeps what the file held) to the same
+// path, as the shell names it.
 func redirectsTo(line, script string) bool {
 	file, err := shellParser().Parse(strings.NewReader(line), "")
 	if err != nil {
@@ -336,7 +394,7 @@ func redirectsTo(line, script string) bool {
 	want := path.Clean(filepath.ToSlash(script))
 	found := false
 	syntax.Walk(file, func(n syntax.Node) bool {
-		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.RdrOut || r.Op == syntax.AppOut || r.Op == syntax.RdrClob) {
+		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.RdrOut || r.Op == syntax.RdrClob) {
 			if target, dyn := c.word(r.Word); !dyn && path.Clean(filepath.ToSlash(target)) == want {
 				found = true
 			}
@@ -385,9 +443,9 @@ var (
 	acceptWord   = regexp.MustCompile("^\\$?--accept(?:$|=|[;&|()<>`])")
 )
 
-// reasonSubst matches a command substitution in a reason, $(...) or `...`,
-// up to its first closing ) or backtick.
-var reasonSubst = regexp.MustCompile("\\$\\(([^)]*)\\)?|`([^`]*)`?")
+// reasonSubst matches where a command substitution in a reason opens: $( or
+// a backtick.
+var reasonSubst = regexp.MustCompile("\\$\\(|`")
 
 // acceptsProposal reports whether a command accepts a proposed override. An
 // agent proposes an override with --propose and a person accepts it; the
@@ -408,10 +466,11 @@ func acceptsProposal(command string) bool {
 		case reason && strings.ContainsAny(word, " \t\n"):
 			// slopcop override's --reason is text it records, so a reason
 			// may quote `override --accept`. A command substitution in it
-			// runs, so each one is judged alone; in single quotes it would
-			// not, but the quotes are gone here.
-			for _, sub := range reasonSubst.FindAllStringSubmatch(word, -1) {
-				if acceptsProposal(sub[1] + sub[2]) {
+			// runs, so the text from each one to the reason's end is
+			// judged, nested ones included; in single quotes it would not
+			// run, but the quotes are gone here.
+			for _, at := range reasonSubst.FindAllStringIndex(word, -1) {
+				if acceptsProposal(word[at[1]:]) {
 					return true
 				}
 			}
