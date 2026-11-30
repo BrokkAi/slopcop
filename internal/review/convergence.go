@@ -41,22 +41,34 @@ type RepeatedFinding struct {
 	Fixed bool `json:"fixed,omitempty"`
 }
 
-// converge sets v.Convergence from the branch's rounds. A round of the
-// verdict's own tree is this review, recorded when it was saved, and is not
-// an earlier round. A finding repeats an earlier one when it is in the same
-// file, within nearLines of where the earlier one's lines are now, and makes
-// the same point as samePoint judges; the newest such round counts. A
-// finding without lines repeats one only with the same text.
+// converge sets v.Convergence from the branch's rounds. A review that runs
+// is set to nextRound before it, and keeps that round when it is reused or
+// read back: the earlier rounds are those numbered before it,
+// even once a clean review has cleared them or it was recorded as a round of
+// its own. A record from before Convergence counts a round of its own tree
+// as itself. A finding repeats an earlier one when it is in the same file,
+// within nearLines of where the earlier one's lines are now, and makes the
+// same point as samePoint judges; the newest such round counts. A finding
+// without lines repeats one only with the same text.
 func (v *Verdict) converge(root string, rounds []Round) {
-	c := &Convergence{Round: 1, Overridden: len(v.Overridden)}
+	c := &Convergence{Overridden: len(v.Overridden)}
+	if v.Convergence != nil {
+		c.Round = v.Convergence.Round
+	} else {
+		for _, r := range rounds {
+			if sameTree(r.Capture, v.Capture) {
+				c.Round = r.Number
+			}
+		}
+	}
+	if c.Round == 0 {
+		c.Round = nextRound(rounds)
+	}
 	var earlier []Round
 	for _, r := range rounds {
-		if sameTree(r.Capture, v.Capture) {
-			c.Round = r.Number
-			continue
+		if r.Number < c.Round {
+			earlier = append(earlier, r)
 		}
-		earlier = append(earlier, r)
-		c.Round = r.Number + 1
 	}
 	findings := v.Findings()
 	var placed [][]acceptedFinding
@@ -78,6 +90,14 @@ func (v *Verdict) converge(root string, rounds []Round) {
 		}
 	}
 	v.Convergence = c
+}
+
+// nextRound is the number of a review that runs after rounds.
+func nextRound(rounds []Round) int {
+	if n := len(rounds); n > 0 {
+		return rounds[n-1].Number + 1
+	}
+	return 1
 }
 
 // repeatOf finds the earlier finding f repeats. placed holds placedIn for

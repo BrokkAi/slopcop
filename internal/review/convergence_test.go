@@ -22,6 +22,17 @@ func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
 		v := findingsRecord(capture, text).Verdict
 		v.Reviewers[0].Status = StatusFindings
 		v.applyOverrides(nil, acceptedFindings(root, rounds, capture))
+		v.Convergence = &Convergence{Round: nextRound(rounds)}
+		v.converge(root, rounds)
+		return v
+	}
+	// reuse is the review v again, as a reuse or a read back computes it.
+	reuse := func(v Verdict) Verdict {
+		t.Helper()
+		rounds, err := store.Rounds()
+		if err != nil {
+			t.Fatal(err)
+		}
 		v.converge(root, rounds)
 		return v
 	}
@@ -38,12 +49,23 @@ func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
 		t.Fatalf("first round: %+v", c)
 	}
 	save(v)
-	// The same review read back is still round 1: its own round is not an
+	// The same review reused is still round 1: its own round is not an
 	// earlier one.
-	if again := review(first, raised); again.Convergence.Round != 1 || again.Convergence.New != 1 {
-		t.Fatalf("first round again: %+v", again.Convergence)
+	if again := reuse(v); again.Convergence.Round != 1 || again.Convergence.New != 2 {
+		t.Fatalf("first round reused: %+v", again.Convergence)
+	}
+	// So is one read back from a record from before Convergence.
+	legacy := v
+	legacy.Convergence = nil
+	if again := reuse(legacy); again.Convergence.Round != 1 || again.Convergence.New != 2 {
+		t.Fatalf("first round from an older record: %+v", again.Convergence)
 	}
 	firstID := v.Findings()[0].ID
+	// A fresh review of the same tree, as after the intent changed, is the
+	// next round, and its repeats of the first are still open.
+	if fresh := review(first, raised); fresh.Convergence.Round != 2 || fresh.Convergence.StillOpen != 1 || fresh.Convergence.New != 0 {
+		t.Fatalf("fresh review of the same tree: %+v", fresh.Convergence)
+	}
 
 	// A fix elsewhere leaves the cited lines alone: the reworded point is
 	// still open, the alias point is new, and the finding without lines
@@ -72,6 +94,23 @@ func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
 	if c = v.Convergence; c.New != 1 || c.Reraised+c.StillOpen != 0 {
 		t.Fatalf("a distinct point: %+v", c)
 	}
+
+	// A clean review ends the loop at its round and clears the rounds; it
+	// stays that round when reused.
+	clean := Verdict{Status: StatusClean, Capture: third, Reviewers: []Reviewer{{Text: CleanReply}}}
+	rounds, err := store.Rounds()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean.Convergence = &Convergence{Round: nextRound(rounds)}
+	clean.converge(root, rounds)
+	save(clean)
+	if rounds, _ = store.Rounds(); len(rounds) != 0 {
+		t.Fatalf("rounds after a clean review: %+v", rounds)
+	}
+	if again := reuse(clean); again.Convergence.Round != 3 || again.Convergence.New != 0 {
+		t.Fatalf("clean review reused: %+v", again.Convergence)
+	}
 }
 
 func TestConvergenceCountsOverriddenRepeats(t *testing.T) {
@@ -92,6 +131,7 @@ func TestConvergenceCountsOverriddenRepeats(t *testing.T) {
 	v := findingsRecord(second, strings.Replace(raised, "3-4", "4-5", 1)).Verdict
 	v.Reviewers[0].Status = StatusFindings
 	v.applyOverrides(nil, acceptedFindings(root, rounds, second))
+	v.Convergence = &Convergence{Round: nextRound(rounds)}
 	v.converge(root, rounds)
 	if c := v.Convergence; c.Round != 2 || c.Overridden != 1 || c.New+c.StillOpen+c.Reraised != 0 || v.Status != StatusClean {
 		t.Fatalf("overridden repeat: %+v, status %s", c, v.Status)

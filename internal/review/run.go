@@ -173,6 +173,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	v.DurationsMs = p.durations
 	v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 	v.applyOverrides(overrides, accepted)
+	v.Convergence = &Convergence{Round: nextRound(rounds)}
 	v.converge(opts.Root, rounds)
 	v.settleOverrides(opts.Root)
 	r := Record{Mode: opts.Mode, Verdict: v, ReuseKey: key, ContentKey: contentKey}
