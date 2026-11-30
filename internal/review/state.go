@@ -318,6 +318,14 @@ func (s *Store) overridable(currentTree string) (*Record, error) {
 		return nil, err
 	}
 	if r == nil {
+		checked, err := checkedIn(s.dir)
+		if err != nil {
+			return nil, err
+		}
+		if checked != nil {
+			// A static-only check keeps no review record.
+			return nil, fmt.Errorf("the latest check here, of tree %s, ran only the static half and kept no review to override, and no override accepts a blocking static finding. Fix what it reported and run `slopcop check` again", checked.Tree)
+		}
 		return nil, ErrUnchecked
 	}
 	if r.Capture.Tree != currentTree {
@@ -346,6 +354,42 @@ func (s *Store) overridable(currentTree string) (*Record, error) {
 		return nil, errors.New("a finding override this review relied on was undone since; run slopcop check again before overriding")
 	}
 	return r, nil
+}
+
+// checkedFile notes the tree the latest check judged, whatever its mode: a
+// static-only check keeps no review record, and an unchecked proposal needs
+// to know that no check of any kind has run.
+const checkedFile = "checked.json"
+
+// checkedNote is checkedFile's content.
+type checkedNote struct {
+	Tree string    `json:"tree"`
+	Time time.Time `json:"time"`
+}
+
+// NoteChecked records that a check judged tree in root's checkout.
+func NoteChecked(root, tree string) error {
+	dir, err := ensureDir(root)
+	if err != nil {
+		return err
+	}
+	return (&Store{root: root, dir: dir}).write(checkedFile, checkedNote{Tree: tree, Time: time.Now().UTC()})
+}
+
+// checkedIn reads the note of the latest check in dir, nil when none ran.
+func checkedIn(dir string) (*checkedNote, error) {
+	b, err := os.ReadFile(filepath.Join(dir, checkedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var note checkedNote
+	if err := json.Unmarshal(b, &note); err != nil {
+		return nil, err
+	}
+	return &note, nil
 }
 
 // ErrUnchecked refuses an override where no check has run in the checkout, so

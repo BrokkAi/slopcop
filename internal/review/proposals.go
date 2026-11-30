@@ -37,8 +37,8 @@ type Proposal struct {
 	// not inherit it either.
 	Record string `json:"record"`
 	Reason string `json:"reason"`
-	// Unchecked says no check had run in the checkout when the proposal was
-	// made, so nothing reviewed Tree. It answers no review, so it has no
+	// Unchecked says no check, of either half, had run in the checkout when
+	// the proposal was made, so nothing reviewed Tree. It answers no review, so it has no
 	// ReviewTime, Findings or Record, and the first check retires it, as the
 	// check's result then governs. Accepting it approves Tree with no check,
 	// and the override log records that.
@@ -106,10 +106,11 @@ func (p Proposal) open() bool { return p.AcceptedAt == nil && !p.Retired }
 
 // answers says the proposal is about the clone's latest check record r, nil
 // when no check has run: a proposal of a review answers that review, and an
-// unchecked one answers only a checkout where no check has run.
-func (p Proposal) answers(r *Record) bool {
+// unchecked one answers only a checkout where no check has run, of either
+// half: checked says one has.
+func (p Proposal) answers(r *Record, checked bool) bool {
 	if p.Unchecked {
-		return r == nil
+		return r == nil && !checked
 	}
 	return r != nil && p.accepted().matches(*r)
 }
@@ -166,6 +167,10 @@ func (s *Store) Accept(currentTree string) (Proposal, error) {
 	if err != nil {
 		return Proposal{}, err
 	}
+	checked, err := checkedIn(s.dir)
+	if err != nil {
+		return Proposal{}, err
+	}
 	// The newest open proposal for the latest check record: the one
 	// PendingProposals lists first.
 	var latest *Proposal
@@ -175,7 +180,7 @@ func (s *Store) Accept(currentTree string) (Proposal, error) {
 			continue
 		}
 		open = true
-		if proposals[i].answers(r) {
+		if proposals[i].answers(r, checked != nil) {
 			latest = &proposals[i]
 		}
 	}
@@ -224,11 +229,15 @@ func PendingProposals(root string) ([]Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
+	checked, err := checkedIn(dir)
+	if err != nil {
+		return nil, err
+	}
 	var pending []Proposal
 	for i := len(proposals) - 1; i >= 0; i-- {
 		p := proposals[i]
 		// A proposal of a review an override already accepted is moot.
-		if p.open() && p.answers(r) && (p.Unchecked || r.Accepted == nil) {
+		if p.open() && p.answers(r, checked != nil) && (p.Unchecked || r.Accepted == nil) {
 			pending = append(pending, p)
 		}
 	}

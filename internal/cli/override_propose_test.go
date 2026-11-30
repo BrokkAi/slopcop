@@ -250,6 +250,29 @@ func TestProposeAndAcceptAnUncheckedTree(t *testing.T) {
 
 // A check that runs after an unchecked proposal governs instead: the
 // proposal is no longer pending and cannot be accepted.
+// A static-only check keeps no review record, but it is a check: it retires
+// an unchecked proposal, and after it none is made.
+func TestAStaticCheckRetiresAndRefusesUncheckedProposals(t *testing.T) {
+	isolateUserConfig(t)
+	repo, tree := overrideGateRepo(t)
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "no check yet"); code != 0 {
+		t.Fatalf("propose: %s", stderr)
+	}
+	if err := review.NoteChecked(repo, tree); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no proposed override") {
+		t.Fatalf("pending after a static check: exit = %d, stdout = %q", code, stdout)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+		t.Fatalf("accept after a static check: exit = %d, stderr = %q", code, stderr)
+	}
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "again")
+	if code == 0 || !strings.Contains(stderr, "ran only the static half") {
+		t.Fatalf("propose after a static check: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
 func TestACheckRetiresAnUncheckedProposal(t *testing.T) {
 	isolateUserConfig(t)
 	repo, tree := overrideGateRepo(t)
