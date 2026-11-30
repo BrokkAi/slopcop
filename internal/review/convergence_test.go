@@ -57,11 +57,18 @@ func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
 	if again := reuse(v); again.Convergence.Round != 1 || again.Convergence.New != 2 {
 		t.Fatalf("first round reused: %+v", again.Convergence)
 	}
-	// So is one read back from a record from before Convergence.
+	// Recounted without the rounds, as when reused on another branch, it
+	// keeps what each finding repeats and drops what an override left out.
+	recounted := v
+	recounted.recount()
+	if c := recounted.Convergence; c.Round != 1 || c.New != 2 || c.Overridden != 0 {
+		t.Fatalf("recount: %+v", c)
+	}
+	// A review saved before Convergence gets none.
 	legacy := v
 	legacy.Convergence = nil
-	if again := reuse(legacy); again.Convergence.Round != 1 || again.Convergence.New != 2 {
-		t.Fatalf("first round from an older record: %+v", again.Convergence)
+	if again := reuse(legacy); again.Convergence != nil {
+		t.Fatalf("convergence for an older record: %+v", again.Convergence)
 	}
 	firstID := v.Findings()[0].ID
 	// A fresh review of the same tree, as after the intent changed, is the
@@ -139,61 +146,49 @@ func TestConvergenceCountsOverriddenRepeats(t *testing.T) {
 	if c := v.Convergence; c.Round != 2 || c.Overridden != 1 || c.New+c.StillOpen+c.Reraised != 0 || v.Status != StatusClean {
 		t.Fatalf("overridden repeat: %+v, status %s", c, v.Status)
 	}
-}
-
-func TestAFreshReviewWithTheSameFindingsIsARoundOfItsOwn(t *testing.T) {
-	_, store, commit := roundsRepo(t)
-	const raised = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity, so the resolver binds the selected declaration."
-	first := commit(numbered(40, 0))
-	record := func(round int) Record {
-		r := findingsRecord(first, raised)
-		r.Convergence = &Convergence{Round: round}
-		return r
-	}
-	for _, step := range []struct {
-		round, want int
-	}{
-		{1, 1}, // the first review
-		{1, 1}, // reused: still that round
-		{2, 2}, // fresh, as after the intent changed: the next round
-		{2, 2}, // reused again
-	} {
-		if err := store.Save(record(step.round)); err != nil {
-			t.Fatal(err)
-		}
-		rounds, err := store.Rounds()
-		if err != nil || len(rounds) != step.want || rounds[len(rounds)-1].Number != step.round {
-			t.Fatalf("after round %d: %+v, %v", step.round, rounds, err)
-		}
-	}
-	// A record from before Convergence with the same tree and findings is
-	// the newest round.
-	if err := store.Save(findingsRecord(first, raised)); err != nil {
-		t.Fatal(err)
-	}
-	if rounds, _ := store.Rounds(); len(rounds) != 2 {
-		t.Fatalf("legacy record: %+v", rounds)
+	// Recounting after an override left a finding out moves it from its
+	// count to overridden.
+	before := findingsRecord(second, strings.Replace(raised, "3-4", "4-5", 1)).Verdict
+	before.Reviewers[0].Status = StatusFindings
+	before.Convergence = &Convergence{Round: 2, New: 1}
+	before.applyOverrides(nil, acceptedFindings(root, rounds, second))
+	before.recount()
+	if c := before.Convergence; c.New != 0 || c.Overridden != 1 || c.Round != 2 {
+		t.Fatalf("recount after an override: %+v", c)
 	}
 }
 
-// A review is reused on another branch with the same tree, since the reuse
-// key leaves the branch out, but its round is the branch it ran on's: on the
-// other branch it is that branch's first round, and stays so when reused
-// again.
-func TestAReviewReusedOnAnotherBranchIsPlacedInThatBranchsRounds(t *testing.T) {
+// Every review that runs is a round of the branch, even one of an unchanged
+// tree with the same findings, as after the intent changed; a reused review
+// keeps its round and adds none.
+func TestFreshReviewsAreRoundsAndReusedOnesAreNot(t *testing.T) {
 	root, capture, store := reviewRepo(t)
-	run := func(c Capture, intent string) Verdict {
+	run := func(intent string) Verdict {
 		t.Helper()
 		o := Options{Root: root, Intent: intent, Settings: Settings{Reviewers: []Family{Terra}, Adapters: map[string][]string{"codex": fakeAdapter("findings", "gpt-6.10-terra", "")}}}
-		return Run(context.Background(), store, c, o)
+		return Run(context.Background(), store, capture, o)
 	}
-	if v := run(capture, "first"); v.Convergence == nil || v.Convergence.Round != 1 {
-		t.Fatalf("first review: %+v", v.Convergence)
+	for _, step := range []struct {
+		intent       string
+		reused       bool
+		round, total int
+	}{
+		{"first", false, 1, 1},
+		{"second", false, 2, 2},
+		{"second", true, 2, 2},
+		{"second", true, 2, 2},
+	} {
+		v := run(step.intent)
+		rounds, err := store.Rounds()
+		if v.Reused != step.reused || v.Convergence == nil || v.Convergence.Round != step.round || err != nil || len(rounds) != step.total {
+			t.Fatalf("%+v: reused %v, %+v, rounds %d, %v", step, v.Reused, v.Convergence, len(rounds), err)
+		}
+		if step.round == 2 && (v.Convergence.StillOpen != 1 || v.Convergence.New != 0) {
+			t.Fatalf("round 2 repeats round 1: %+v", v.Convergence)
+		}
 	}
-	// A fresh review of the same tree is the next round.
-	if v := run(capture, "second"); v.Reused || v.Convergence.Round != 2 || v.Convergence.StillOpen != 1 {
-		t.Fatalf("second review: %+v", v.Convergence)
-	}
+	// Reused on another branch, with no rounds of its own, the review keeps
+	// the convergence it had and adds no round there.
 	if _, err := gitx.Run(root, "checkout", "-b", "other"); err != nil {
 		t.Fatal(err)
 	}
@@ -201,178 +196,60 @@ func TestAReviewReusedOnAnotherBranchIsPlacedInThatBranchsRounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		v := run(moved, "second")
-		rounds, err := store.Rounds()
-		if !v.Reused || v.Convergence.Round != 1 || err != nil || len(rounds) != 1 || rounds[0].Number != 1 {
-			t.Fatalf("reused on another branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
-		}
-	}
-	// Back on the first branch, the review is its round 2 again, and adds
-	// no round.
-	if _, err = gitx.Run(root, "checkout", "-"); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		v := run(capture, "second")
-		rounds, err := store.Rounds()
-		if !v.Reused || v.Convergence.Round != 2 || err != nil || len(rounds) != 2 {
-			t.Fatalf("reused back on the first branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
-		}
-	}
-}
-
-// An override's reason goes on the round of the review it accepts: a round
-// of another branch with the same tree and number is not that review's.
-func TestAnOverrideReasonStaysOnItsOwnBranchsRound(t *testing.T) {
-	_, store, commit := roundsRepo(t)
-	const (
-		mine   = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity."
-		theirs = "- [P2] Alias lookup panics on an empty pack name `code.go:30-31`\nThe alias table is indexed by the first byte of the pack name."
-	)
-	first := commit(numbered(40, 0))
-	record := func(text string) Record {
-		r := findingsRecord(first, text)
-		r.Convergence = &Convergence{Round: 1}
-		return r
-	}
-	// This branch's round 1 has a finding of its own.
-	if err := store.Save(record(theirs)); err != nil {
-		t.Fatal(err)
-	}
-	// The review overridden ran on another branch, with another finding at
-	// round 1 of the same tree.
-	accepted := record(mine)
-	accepted.Capture.Branch = "elsewhere"
-	if err := store.overrideRound(accepted, "by design"); err != nil {
-		t.Fatal(err)
-	}
+	o := Options{Root: root, Intent: "second", Settings: Settings{Reviewers: []Family{Terra}, Adapters: map[string][]string{"codex": fakeAdapter("findings", "gpt-6.10-terra", "")}}}
+	v := Run(context.Background(), store, moved, o)
 	rounds, err := store.Rounds()
-	if err != nil || len(rounds) != 2 || rounds[0].Override != "" ||
-		rounds[1].Override != "by design" || !strings.Contains(rounds[1].Findings[0].Title, "provenance") {
-		t.Fatalf("rounds: %+v, %v", rounds, err)
+	if !v.Reused || v.Convergence.Round != 2 || v.Convergence.StillOpen != 1 || err != nil || len(rounds) != 0 {
+		t.Fatalf("reused on another branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
 	}
 }
 
-// A review reused on another branch takes none of that branch's rounds for
-// its own unless they are of the same tree and findings, so an override
-// reason given there never covers its findings.
-func TestAReviewReusedOnAnotherBranchTakesNoRoundOfOtherFindings(t *testing.T) {
-	_, store, commit := roundsRepo(t)
-	const (
-		accepted = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity."
-		other    = "- [P2] Alias lookup panics on an empty pack name `code.go:30-31`\nThe alias table is indexed by the first byte of the pack name."
-	)
-	tree := commit(numbered(40, 0))
-	branch := store.branch()
-	// This branch's round 1 of the tree, accepted with a reason.
-	if err := store.Save(findingsRecord(tree, accepted)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Override("by design", tree.Tree); err != nil {
+// A fix that inserts lines inside a cited range grows the range, so the
+// same point cited at the range's moved end is a repeat, not a new finding.
+func TestARangeAChangeGrewStillMatches(t *testing.T) {
+	root, store, commit := roundsRepo(t)
+	const raised = "- [P2] Pack provenance should count as certification `code.go:%s`\nA pack that declares complete provenance for the callable should certify the identity, so the resolver binds the selected declaration."
+	first := commit(numbered(200, 0))
+	if err := store.Save(findingsRecord(first, strings.Replace(raised, "%s", "100-104", 1))); err != nil {
 		t.Fatal(err)
 	}
 	rounds, err := store.Rounds()
 	if err != nil || len(rounds) != 1 {
 		t.Fatalf("rounds: %+v, %v", rounds, err)
 	}
-	reused := func(text string) Record {
-		t.Helper()
-		r := findingsRecord(tree, text)
-		r.Reviewers[0].Status = StatusFindings
-		r.Capture.Branch = "elsewhere"
-		r.Convergence = &Convergence{Round: 1}
-		r.Reused = true
-		store.placeOn(&r.Verdict, "elsewhere", branch, rounds)
-		return r
-	}
-	// Another finding of the same tree is this branch's next round.
-	r := reused(other)
-	if r.Capture.Branch != branch || r.Convergence.Round != 2 {
-		t.Fatalf("placed: branch %q, %+v", r.Capture.Branch, r.Convergence)
-	}
-	if err = store.Save(r); err != nil {
-		t.Fatal(err)
-	}
-	after, err := store.Rounds()
-	if err != nil || len(after) != 2 || after[0].Override != "by design" || !strings.Contains(after[0].Findings[0].Title, "provenance") ||
-		after[1].Override != "" || !strings.Contains(after[1].Findings[0].Title, "Alias") {
-		t.Fatalf("rounds after reuse: %+v, %v", after, err)
-	}
-	// The same findings are that round again.
-	if r = reused(accepted); r.Convergence.Round != 1 {
-		t.Fatalf("placed with the same findings: %+v", r.Convergence)
-	}
-	// A review of the branch it ran on keeps its round.
-	same := findingsRecord(tree, other)
-	same.Convergence = &Convergence{Round: 7}
-	if store.placeOn(&same.Verdict, branch, branch, rounds); same.Convergence.Round != 7 {
-		t.Fatalf("placed on its own branch: %+v", same.Convergence)
+	lines := strings.SplitAfter(numbered(200, 0), "\n")
+	grown := strings.Join(lines[:101], "") + strings.Repeat("inserted\n", 50) + strings.Join(lines[101:], "")
+	second := commit(grown)
+	v := findingsRecord(second, strings.Replace(raised, "%s", "151-154", 1)).Verdict
+	v.Reviewers[0].Status = StatusFindings
+	v.Convergence = &Convergence{Round: nextRound(rounds)}
+	v.converge(root, rounds)
+	if c := v.Convergence; c.Reraised != 1 || c.New != 0 {
+		t.Fatalf("a repeat at a grown range: %+v", c)
 	}
 }
 
-// A review that is already a round leaves that round's findings, and the
-// reason given for them, as they are.
-func TestARoundsFindingsAreNeverReplaced(t *testing.T) {
-	_, store, commit := roundsRepo(t)
-	tree := commit(numbered(40, 0))
-	first := findingsRecord(tree, "- [P2] One `code.go:3-4`\nFirst point.\n- [P2] Two `code.go:9-9`\nSecond point.")
-	first.Convergence = &Convergence{Round: 1}
-	if err := store.Save(first); err != nil {
+// A deletion that starts before a cited range and ends inside it moves the
+// range's surviving lines to where the deletion was.
+func TestARangeADeletionOverlapsStillMatches(t *testing.T) {
+	root, store, commit := roundsRepo(t)
+	const raised = "- [P2] Pack provenance should count as certification `code.go:%s`\nA pack that declares complete provenance for the callable should certify the identity, so the resolver binds the selected declaration."
+	first := commit(numbered(200, 0))
+	if err := store.Save(findingsRecord(first, strings.Replace(raised, "%s", "100-104", 1))); err != nil {
 		t.Fatal(err)
-	}
-	shorter := findingsRecord(tree, "- [P2] One `code.go:3-4`\nFirst point.")
-	shorter.Convergence = &Convergence{Round: 1}
-	if err := store.Save(shorter); err != nil {
-		t.Fatal(err)
-	}
-	if rounds, err := store.Rounds(); err != nil || len(rounds) != 1 || len(rounds[0].Findings) != 2 {
-		t.Fatalf("rounds: %+v, %v", rounds, err)
-	}
-}
-
-// A review reused from another branch as an older round of this one is that
-// round: saving it adds none, however often it is reused, and an override
-// puts its reason there.
-func TestAReviewPlacedAsAnOlderRoundAddsNone(t *testing.T) {
-	_, store, commit := roundsRepo(t)
-	const (
-		x = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity."
-		y = "- [P2] Alias lookup panics on an empty pack name `code.go:30-31`\nThe alias table is indexed by the first byte of the pack name."
-	)
-	tree := commit(numbered(40, 0))
-	branch := store.branch()
-	for i, text := range []string{x, y} {
-		r := findingsRecord(tree, text)
-		r.Convergence = &Convergence{Round: i + 1}
-		if err := store.Save(r); err != nil {
-			t.Fatal(err)
-		}
 	}
 	rounds, err := store.Rounds()
-	if err != nil || len(rounds) != 2 {
+	if err != nil || len(rounds) != 1 {
 		t.Fatalf("rounds: %+v, %v", rounds, err)
 	}
-	r := findingsRecord(tree, x)
-	r.Reviewers[0].Status = StatusFindings
-	r.Capture.Branch = "elsewhere"
-	r.Convergence = &Convergence{Round: 5}
-	store.placeOn(&r.Verdict, "elsewhere", branch, rounds)
-	if r.Convergence.Round != 1 {
-		t.Fatalf("placed: %+v", r.Convergence)
-	}
-	for range 2 {
-		if err = store.Save(r); err != nil {
-			t.Fatal(err)
-		}
-		if rounds, err = store.Rounds(); err != nil || len(rounds) != 2 {
-			t.Fatalf("rounds after reuse: %+v, %v", rounds, err)
-		}
-	}
-	if err = store.overrideRound(r, "by design"); err != nil {
-		t.Fatal(err)
-	}
-	if rounds, err = store.Rounds(); err != nil || len(rounds) != 2 || rounds[0].Override != "by design" || rounds[1].Override != "" {
-		t.Fatalf("rounds after the override: %+v, %v", rounds, err)
+	lines := strings.SplitAfter(numbered(200, 0), "\n")
+	// Delete old lines 50-103: old line 104 is now line 50.
+	second := commit(strings.Join(lines[:49], "") + strings.Join(lines[103:], ""))
+	v := findingsRecord(second, strings.Replace(raised, "%s", "50-50", 1)).Verdict
+	v.Reviewers[0].Status = StatusFindings
+	v.Convergence = &Convergence{Round: nextRound(rounds)}
+	v.converge(root, rounds)
+	if c := v.Convergence; c.Reraised != 1 || c.New != 0 {
+		t.Fatalf("a repeat after an overlapping deletion: %+v", c)
 	}
 }

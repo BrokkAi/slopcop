@@ -2438,15 +2438,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 	default:
 		fmt.Fprintf(w, "  %d findings reported\n", count)
 	}
-	repeats := map[string]review.RepeatedFinding{}
-	if v.Convergence != nil {
-		for _, r := range v.Convergence.Repeats {
-			repeats[r.ID] = r
-		}
-	}
 	for _, f := range findings {
 		line := ReviewFindingLine(f)
-		if r, ok := repeats[f.ID]; ok && r.Fixed {
+		if r, ok := v.Convergence.RepeatOf(f); ok && r.Fixed {
 			line += fmt.Sprintf(" (raised again: %s of round %d, at lines changed since)", printable(r.Of), r.Round)
 		} else if ok {
 			line += fmt.Sprintf(" (still open since round %d)", r.Round)

@@ -95,8 +95,13 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		v.Reused = true
 		v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 		v.applyOverrides(overrides, accepted)
-		store.placeOn(&v, previous.Capture.Branch, branch, rounds)
-		v.converge(opts.Root, rounds)
+		// Its round is of the branch it ran on; reused on another branch,
+		// it keeps what each finding repeated there.
+		if previous.Capture.Branch == branch {
+			v.converge(opts.Root, rounds)
+		} else {
+			v.recount()
+		}
 		v.settleOverrides(opts.Root)
 		save()
 		return v
@@ -111,8 +116,6 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		stillOverridden(previous.PromptOverrides, overrides) {
 		v = previous.Verdict
 		v.Reused = true
-		store.placeOn(&v, previous.Capture.Branch, branch, rounds)
-		v.converge(opts.Root, rounds)
 		v.settleOverrides(opts.Root)
 		save()
 		return v
