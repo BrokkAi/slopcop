@@ -88,7 +88,8 @@ func pushesOnlyPublished(dir, command string) bool {
 		if !ok || src == "" || dst == "" || strings.HasPrefix(src, "+") || strings.Contains(spec, "*") {
 			return false
 		}
-		commit, err := gitx.Run(dir, "rev-parse", "--verify", "--quiet", "--end-of-options", src+"^{commit}")
+		out, err := gitx.RunBytes(dir, asPushed(), "rev-parse", "--verify", "--quiet", "--end-of-options", src+"^{commit}")
+		commit := strings.TrimSpace(string(out))
 		if err != nil || commit == "" {
 			return false
 		}
@@ -126,11 +127,15 @@ func hasCommits(dir, url string, sources []string) bool {
 	for _, t := range tips {
 		in.WriteString("^" + t + "\n")
 	}
-	// Ancestry comes from the commits as push sends them: a local replace
-	// ref or graft could join an unpublished commit to a published one.
-	env := append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE="+os.DevNull)
-	out, err := gitx.RunInput(dir, env, []byte(in.String()), "rev-list", "-n1", "--ignore-missing", "--stdin")
+	out, err := gitx.RunInput(dir, asPushed(), []byte(in.String()), "rev-list", "-n1", "--ignore-missing", "--stdin")
 	return err == nil && strings.TrimSpace(string(out)) == ""
+}
+
+// asPushed is the environment for reading objects as push sends them: a
+// local replace ref or graft could swap a tag's target or join an
+// unpublished commit to a published one, and pack transfer ignores both.
+func asPushed() []string {
+	return append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE="+os.DevNull)
 }
 
 // remoteTips lists the commits at the branches and tags of the repository
