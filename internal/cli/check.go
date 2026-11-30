@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -198,12 +199,13 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	failOn = prepared.failOn
 	blockLevel = prepared.pushLevel
-	reportOptions.OmittedFiles = prepared.omittedFiles
+	reportOptions.OmittedFiles = prepared.omittedFor(mode)
 	reportOptions.BinaryFiles = prepared.binaryFiles
 	reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
-	if notice := omittedFilesNotice(prepared.omittedFiles); notice != "" {
+	if notice := omittedFilesNotice(reportOptions.OmittedFiles); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
+	unreviewedIncludeNotice(cmd.ErrOrStderr(), prepared, mode)
 	if unverified := report.UnverifiedBinaryFiles(prepared.binaryFiles); len(unverified) > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %d changed binary file(s) could not be verified as a known format, so their content has not been fully reviewed. The report lists them.\n", len(unverified))
 	}
@@ -241,6 +243,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: could not record the refusal in the local review state, so check again before `slopcop override`: %v\n", err)
 		}
 		mode = modeStatic
+		reportOptions.OmittedFiles = prepared.omittedFor(mode)
 	}
 	var verdict review.Verdict
 	var reviewDone chan review.Verdict
@@ -289,6 +292,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		default:
 			reviewRunning = true
 			verdict = <-reviewDone
+		}
+		// Only a review that finished read the excluded files --include
+		// brought into it.
+		if verdict.Incomplete || (verdict.Status != review.StatusClean && verdict.Status != review.StatusFindings) {
+			reportOptions.OmittedFiles = prepared.omittedFor(modeStatic)
 		}
 	}
 	// A review-only check approves nothing where the static half could have
@@ -1052,6 +1060,9 @@ type preparedCheck struct {
 	// own diff unread when the review reads another tree or baseline than
 	// the patch; otherwise the patch's omittedFiles say it.
 	reviewSizeOmitted bool
+	// reviewIncluded are the files .bifrostignore or [check] exclude keeps
+	// out of the upload that --include brought into the review tree.
+	reviewIncluded []string
 	// checkedTree is the tree the uploaded patch makes of the base: the
 	// files the service analyzed.
 	checkedTree  string
@@ -1134,6 +1145,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	patchTree, reviewTree := snapshot.PatchTree, snapshot.Tree
 	exclude := excludeOutsideSelection(repoRoot, snapshot.PatchTree, selection.Files)
 	var omitted []report.OmittedFile
+	var reviewIncluded []string
 	reviewMergedClean, reviewSizeOmitted := false, false
 	{
 		filtered, err := gitx.FilterCheckTree(repoRoot, base, patchTree, exclude, opts.include...)
@@ -1144,14 +1156,17 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		for _, file := range filtered.OmittedFiles {
 			omitted = append(omitted, report.OmittedFile{Path: file.Path, Bytes: file.Bytes, Reason: file.Reason})
 		}
-		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" {
+		// The review reads the patch's own tree unless it reads another tree
+		// or baseline, or --include brings excluded files back into it.
+		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(filtered.Reincluded) == 0 {
 			reviewTree = patchTree
 		} else {
-			filteredReview, err := gitx.FilterCheckTree(repoRoot, filterBase, snapshot.Tree, exclude, opts.include...)
+			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, exclude, opts.include...)
 			if err != nil {
 				return prepared, err
 			}
 			reviewTree = filteredReview.Tree
+			reviewIncluded = filteredReview.Reincluded
 			for _, file := range filteredReview.OmittedFiles {
 				if file.Reason != gitx.OmittedExcluded {
 					reviewSizeOmitted = true
@@ -1185,7 +1200,9 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		if err != nil {
 			return prepared, err
 		}
-		if opts.mode != modeStatic && reviewBaseTree != "" {
+		// The review can read another tree than the patch: from another
+		// baseline, or with excluded files --include brought back.
+		if opts.mode != modeStatic && (reviewBaseTree != "" || reviewTree != patchTree) {
 			localBinaries, err := gitx.InspectBinaryFiles(repoRoot, filterBase, reviewTree)
 			if err != nil {
 				return prepared, err
@@ -1222,7 +1239,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1294,13 +1311,17 @@ func excludeOutsideSelection(repoRoot, patchTree string, selected []string) gitx
 
 func omittedFilesNotice(files []report.OmittedFile) string {
 	var notices []string
-	var excludedFiles, largeFiles int
-	var excludedBytes, largeBytes int64
+	var excludedFiles, reviewedFiles, largeFiles int
+	var excludedBytes, reviewedBytes, largeBytes int64
 	for _, file := range files {
-		if file.Reason == gitx.OmittedExcluded {
+		switch {
+		case file.Reason == gitx.OmittedExcluded && file.Reviewed:
+			reviewedFiles++
+			reviewedBytes += file.Bytes
+		case file.Reason == gitx.OmittedExcluded:
 			excludedFiles++
 			excludedBytes += file.Bytes
-		} else {
+		default:
 			largeFiles++
 			largeBytes += file.Bytes
 		}
@@ -1308,10 +1329,35 @@ func omittedFilesNotice(files []report.OmittedFile) string {
 	if excludedFiles > 0 {
 		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload and local review.", excludedFiles, excludedBytes))
 	}
+	if reviewedFiles > 0 {
+		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include asks the local review to read them, but no hosted policy checks them.", reviewedFiles, reviewedBytes))
+	}
 	if largeFiles > 0 {
 		notices = append(notices, fmt.Sprintf("slopcop: omitted %d large JSON/binary file(s) (%d bytes) from upload and local review; their contents were not analyzed. The report lists paths, sizes and reasons. Use --include <path-or-glob> to check selected files.", largeFiles, largeBytes))
 	}
 	return strings.Join(notices, "\n")
+}
+
+// omittedFor is the patch's omitted files for a check in mode, with the
+// excluded files --include brought into the review marked Reviewed when the
+// review runs.
+func (p preparedCheck) omittedFor(mode string) []report.OmittedFile {
+	if mode == modeStatic || len(p.reviewIncluded) == 0 {
+		return p.omittedFiles
+	}
+	files := slices.Clone(p.omittedFiles)
+	for i := range files {
+		files[i].Reviewed = files[i].Reason == gitx.OmittedExcluded && slices.Contains(p.reviewIncluded, files[i].Path)
+	}
+	return files
+}
+
+// unreviewedIncludeNotice says that --include named excluded files a check
+// in mode, which runs no review, leaves unread.
+func unreviewedIncludeNotice(w io.Writer, prepared preparedCheck, mode string) {
+	if mode == modeStatic && len(prepared.reviewIncluded) > 0 {
+		fmt.Fprintf(w, "slopcop: --include named %d changed file(s) that .bifrostignore or [check] exclude keeps out of hosted checks; only the local review reads those, and this check runs no review.\n", len(prepared.reviewIncluded))
+	}
 }
 
 // onlyOmitted reports a check the size filter emptied. One the exclusions
@@ -1400,6 +1446,7 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 	}
 	summary := excludedOnlySummary(len(paths), source)
 	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+"; nothing to check.")
+	unreviewedIncludeNotice(cmd.ErrOrStderr(), prepared, mode)
 	if prepared.base.warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), prepared.base.warning)
 	}
