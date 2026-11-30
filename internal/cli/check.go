@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -38,6 +40,7 @@ const (
 	certaintyDefinite  = "definite"
 	certaintyAll       = "all"
 	invalidChange      = "invalid_change"
+	invalidRequest     = "invalid_request"
 	baseNotFound       = "base_not_found"
 	repositoryTooLarge = "repository_too_large"
 	// repositoryNotEnabledCode is --if-enabled's skip of a repository the
@@ -99,6 +102,9 @@ type staticOutcome struct {
 func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version string) error {
 	format, failOn, err := resolveEnums(opts)
 	if err != nil {
+		return err
+	}
+	if err := validateInclude(opts.include); err != nil {
 		return err
 	}
 	// Definite is the service's own default, so it is not sent: a service
@@ -281,7 +287,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		static = omittedOnlyOutcome(prepared)
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message)
 	case mode != modeAI:
-		static = runStaticCheck(cmd, opts, prepared, failOn)
+		static = runStaticCheck(cmd, opts, &prepared, failOn)
+		reportOptions.OmittedFiles = prepared.omittedFor(mode)
+		reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
 	default:
 		static = staticOutcome{exit: 0, status: "clean"}
 	}
@@ -724,7 +732,7 @@ func repositoryOverLimit(repository statusRepository) *service.Error {
 
 // runStaticCheck sends the hosted half, which gateCheck already let through,
 // and returns its outcome.
-func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedCheck, failOn string) staticOutcome {
+func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCheck, failOn string) staticOutcome {
 	client, request := prepared.client, prepared.request
 	if opts.verbose {
 		fmt.Fprintf(
@@ -746,6 +754,16 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedChe
 		verbose = cmd.ErrOrStderr()
 	}
 	response, err := sendCheck(ctx, client, &request, verbose)
+	if errors.As(err, new(errIncludeRefused)) && prepared.dropInclude() {
+		// Sent again as a service from before include takes it: without
+		// the patterns, and without the files they brought back. The
+		// caller's report then omits them again.
+		request.Include, request.Change = nil, prepared.request.Change
+		response, err = sendCheck(ctx, client, &request, verbose)
+		if err == nil {
+			fmt.Fprintln(cmd.ErrOrStderr(), includeRefusedNotice)
+		}
+	}
 	var rejected *service.Error
 	if errors.As(err, &rejected) && rejected.Body.Code == baseNotFound {
 		err = &localRefusal{refusal: rejected, text: baseNotFoundHint(cmd.Context(), prepared.repoRoot, request.BaseCommit)}
@@ -789,7 +807,7 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedChe
 	if !response.KnownStatus() {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: the service answered status %q, which this version of slopcop does not know, so the check fails. Update slopcop.\n", response.Status)
 	} else {
-		rememberCheck(prepared, response)
+		rememberCheck(*prepared, response)
 	}
 	exit := response.ExitCode()
 	var breakdown *reposize.Breakdown
@@ -1038,6 +1056,11 @@ func repositoryName(repoURL string) string {
 func sendCheck(ctx context.Context, client *service.Client, request *service.Request, verbose io.Writer) (service.Response, error) {
 	response, err := client.Check(ctx, *request)
 	var rejected *service.Error
+	if request.Include != nil && errors.As(err, &rejected) && refusedField(rejected) {
+		// A service from before include refuses the unknown field. The
+		// caller sends the check again without it.
+		return response, errIncludeRefused{err}
+	}
 	if request.Attribution != nil && errors.As(err, &rejected) && rejected.Body.Code == invalidChange {
 		if verbose != nil {
 			fmt.Fprintln(verbose, "slopcop: the service refused the attribution; sending the check without it")
@@ -1047,6 +1070,25 @@ func sendCheck(ctx context.Context, client *service.Client, request *service.Req
 	}
 	return response, err
 }
+
+// errIncludeRefused is a check request carrying include that the service
+// refused as it refuses a field it does not know.
+type errIncludeRefused struct{ refusal error }
+
+func (e errIncludeRefused) Error() string { return e.refusal.Error() }
+
+func (e errIncludeRefused) Unwrap() error { return e.refusal }
+
+// refusedField says the service refused the request as one it cannot read:
+// a service that does not know a field refuses it as invalid_change, and
+// one that reads the field but refuses its value as invalid_request.
+func refusedField(err *service.Error) bool {
+	return err.Body.Code == invalidChange || err.Body.Code == invalidRequest
+}
+
+// includeRefusedNotice says that the service cannot check the excluded files
+// --include brings back, so the hosted check ran without them.
+const includeRefusedNotice = "slopcop: this SlopCop service cannot check excluded files that --include brings back yet, so the hosted check ran without them; only the local review reads them."
 
 // preparedCheck is a check request ready to send, and the client to send it.
 // The caller adds the attribution.
@@ -1068,8 +1110,12 @@ type preparedCheck struct {
 	// the patch; otherwise the patch's omittedFiles say it.
 	reviewSizeOmitted bool
 	// reviewIncluded are the files .bifrostignore or [check] exclude keeps
-	// out of the upload that --include brought into the review tree.
+	// out of checks that --include brought into the review tree.
 	reviewIncluded []string
+	// withoutInclude is the check as it was before the request carried
+	// --include, for a service from before include; nil when the request
+	// carries none.
+	withoutInclude *includeFallback
 	// checkedTree is the tree the uploaded patch makes of the base: the
 	// files the service analyzed.
 	checkedTree  string
@@ -1154,26 +1200,57 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	var omitted []report.OmittedFile
 	var reviewIncluded []string
 	reviewMergedClean, reviewSizeOmitted := false, false
+	// withInclude is the upload when --include asks the hosted check for
+	// excluded files: until the request carries include, the patch below
+	// leaves them out, as a service from before include needs.
+	var withInclude includedUpload
 	{
 		filtered, err := gitx.FilterCheckTree(repoRoot, base, patchTree, exclude, opts.include...)
 		if err != nil {
 			return prepared, err
 		}
 		patchTree = filtered.Tree
-		for _, file := range filtered.OmittedFiles {
-			omitted = append(omitted, report.OmittedFile{Path: file.Path, Bytes: file.Bytes, Reason: file.Reason})
+		omitted = reportOmitted(filtered.OmittedFiles)
+		if len(opts.include) > 0 {
+			patterns, err := withIncludedPaths(repoRoot, base, snapshot.PatchTree, exclude, opts.include)
+			if err != nil {
+				return prepared, err
+			}
+			hosted, err := gitx.FilterCheckTree(repoRoot, base, snapshot.PatchTree, includeOverExclude(exclude, opts.include, nil), patterns...)
+			if err != nil {
+				return prepared, err
+			}
+			change, err := gitx.TreePatch(repoRoot, base, hosted.Tree)
+			if err != nil {
+				return prepared, err
+			}
+			withInclude = includedUpload{tree: hosted.Tree, omitted: reportOmitted(hosted.OmittedFiles), change: change}
 		}
 		// The review reads the patch's own tree unless it reads another tree
 		// or baseline, or --include brings excluded files back into it.
-		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(filtered.Reincluded) == 0 {
+		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 {
 			reviewTree = patchTree
 		} else {
-			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, exclude, opts.include...)
+			// The review reads what the hosted check would with include:
+			// the files the patterns match as gitignore lines, and, as
+			// before, the ones they match as paths or globs.
+			brought := map[string]bool{}
+			patterns, err := withIncludedPaths(repoRoot, filterBase, snapshot.Tree, exclude, opts.include)
+			if err != nil {
+				return prepared, err
+			}
+			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), patterns...)
 			if err != nil {
 				return prepared, err
 			}
 			reviewTree = filteredReview.Tree
 			reviewIncluded = filteredReview.Reincluded
+			for name := range brought {
+				if !slices.Contains(reviewIncluded, name) {
+					reviewIncluded = append(reviewIncluded, name)
+				}
+			}
+			sort.Strings(reviewIncluded)
 			for _, file := range filteredReview.OmittedFiles {
 				if file.Reason != gitx.OmittedExcluded {
 					reviewSizeOmitted = true
@@ -1203,7 +1280,13 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			return prepared, err
 		}
 	} else {
-		inspected, err = gitx.InspectBinaryFiles(repoRoot, base, patchTree)
+		// The upload with include holds every binary the one without it
+		// does, and the excluded ones the patterns bring back.
+		uploadTree := patchTree
+		if withInclude.tree != "" {
+			uploadTree = withInclude.tree
+		}
+		inspected, err = gitx.InspectBinaryFiles(repoRoot, base, uploadTree)
 		if err != nil {
 			return prepared, err
 		}
@@ -1289,6 +1372,17 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	if !selection.IsEmpty() {
 		request.Selection = &selection
 	}
+	if len(opts.include) > 0 {
+		// The request carries the patterns and the patch the files they
+		// bring back; the patch without them is kept for a service from
+		// before include.
+		prepared.withoutInclude = &includeFallback{change: request.Change, checkedTree: prepared.checkedTree, omitted: prepared.omittedFiles, files: prepared.files, bytes: prepared.bytes}
+		request.Include = slices.Clone(opts.include)
+		request.Change = base64.StdEncoding.EncodeToString(withInclude.change.Patch)
+		prepared.checkedTree = withInclude.tree
+		prepared.omittedFiles = withInclude.omitted
+		prepared.files, prepared.bytes = withInclude.change.Files, len(withInclude.change.Patch)
+	}
 	choice := chooseWorkspace(opts.workspace, cfg, target, repoURL)
 	workspace := choice.Value
 	prepared.client = client
@@ -1297,6 +1391,136 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	prepared.choice = choice
 	prepared.fingerprint = fingerprintCheck(target, token, workspace, request)
 	return prepared, nil
+}
+
+// includedUpload is the patch of a check whose request carries --include,
+// with the excluded files the patterns bring back.
+type includedUpload struct {
+	tree    string
+	omitted []report.OmittedFile
+	change  gitx.WorkingChange
+}
+
+// includeFallback is what a check sends, checks and omits without
+// --include in its request.
+type includeFallback struct {
+	change       string
+	checkedTree  string
+	omitted      []report.OmittedFile
+	files, bytes int
+}
+
+// dropInclude makes the check the one it was without include in its
+// request, for a service that refused the field. It reports whether the
+// request carried include.
+func (p *preparedCheck) dropInclude() bool {
+	fallback := p.withoutInclude
+	if fallback == nil {
+		return false
+	}
+	p.withoutInclude = nil
+	p.request.Include = nil
+	p.request.Change = fallback.change
+	p.checkedTree = fallback.checkedTree
+	p.omittedFiles = fallback.omitted
+	p.files, p.bytes = fallback.files, fallback.bytes
+	return true
+}
+
+func reportOmitted(files []gitx.OmittedFile) []report.OmittedFile {
+	var omitted []report.OmittedFile
+	for _, file := range files {
+		omitted = append(omitted, report.OmittedFile{Path: file.Path, Bytes: file.Bytes, Reason: file.Reason})
+	}
+	return omitted
+}
+
+// validateInclude refuses --include patterns the check request cannot
+// carry: the service's own bounds, and lines a gitignore file would read as
+// blank or a comment, or that would span lines.
+func validateInclude(patterns []string) error {
+	if len(patterns) > service.MaxIncludePatterns {
+		return fmt.Errorf("--include was given %d times; a check takes at most %d patterns", len(patterns), service.MaxIncludePatterns)
+	}
+	for _, pattern := range patterns {
+		switch {
+		case strings.TrimSpace(pattern) == "":
+			return fmt.Errorf("--include must not be blank")
+		case strings.HasPrefix(pattern, "#"):
+			return fmt.Errorf("--include %q starts with #, which a gitignore line reads as a comment; write \\# for a path that starts with #", pattern)
+		case len(pattern) > service.MaxIncludePatternBytes:
+			return fmt.Errorf("an --include pattern is %d bytes; a pattern may be at most %d", len(pattern), service.MaxIncludePatternBytes)
+		case strings.ContainsFunc(pattern, unicode.IsControl):
+			return fmt.Errorf("--include %q contains a control character", pattern)
+		}
+	}
+	return nil
+}
+
+// includeOverExclude wraps exclude so that it keeps no changed path that
+// include matches read as gitignore lines, the syntax of [check] exclude,
+// from the repository root: those are the files a request carrying include
+// has the service check. It adds each such path to brought, when set.
+func includeOverExclude(exclude gitx.Excluder, include []string, brought map[string]bool) gitx.Excluder {
+	if len(include) == 0 {
+		return exclude
+	}
+	return func(paths []string) (map[string]bool, error) {
+		excluded, err := exclude(paths)
+		if err != nil || len(excluded) == 0 {
+			return excluded, err
+		}
+		var candidates []string
+		for name, ok := range excluded {
+			if ok {
+				candidates = append(candidates, name)
+			}
+		}
+		sort.Strings(candidates)
+		matched, err := reposize.MatchPatterns(context.Background(), candidates, include)
+		if err != nil {
+			return nil, err
+		}
+		for name, ok := range matched {
+			if ok {
+				delete(excluded, name)
+				if brought != nil {
+					brought[name] = true
+				}
+			}
+		}
+		return excluded, nil
+	}
+}
+
+// withIncludedPaths is include with, as exact paths, the changed files
+// between base and tree that exclude keeps out of checks and include
+// matches as gitignore lines. gitx matches include as paths and globs only,
+// so naming these files lets them past the size filter too, as the hosted
+// check, which reads include as gitignore lines, takes them.
+func withIncludedPaths(repoRoot, base, tree string, exclude gitx.Excluder, include []string) ([]string, error) {
+	changed, err := gitx.RunBytes(repoRoot, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-only", "-z", "--no-renames", base, tree)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, name := range bytes.Split(changed, []byte{0}) {
+		if len(name) != 0 {
+			paths = append(paths, string(name))
+		}
+	}
+	patterns := slices.Clone(include)
+	if len(paths) == 0 {
+		return patterns, nil
+	}
+	brought := map[string]bool{}
+	if _, err := includeOverExclude(exclude, include, brought)(paths); err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(brought)) {
+		patterns = append(patterns, name)
+	}
+	return patterns, nil
 }
 
 // excludeOutsideSelection is the gitx.Excluder for a check: the paths the
@@ -1360,10 +1584,21 @@ func (p preparedCheck) omittedFor(mode string) []report.OmittedFile {
 }
 
 // unreviewedIncludeNotice says that --include named excluded files a check
-// in mode, which runs no review, leaves unread.
+// in mode, which runs no review, leaves unread: the ones it matches only as
+// paths or globs, which the hosted check, reading it as gitignore lines,
+// leaves out.
 func unreviewedIncludeNotice(w io.Writer, prepared preparedCheck, mode string) {
-	if mode == modeStatic && len(prepared.reviewIncluded) > 0 {
-		fmt.Fprintf(w, "slopcop: --include named %d changed file(s) that .bifrostignore or [check] exclude keeps out of hosted checks; only the local review reads those, and this check runs no review.\n", len(prepared.reviewIncluded))
+	if mode != modeStatic {
+		return
+	}
+	unread := 0
+	for _, file := range prepared.omittedFiles {
+		if file.Reason == gitx.OmittedExcluded && slices.Contains(prepared.reviewIncluded, file.Path) {
+			unread++
+		}
+	}
+	if unread > 0 {
+		fmt.Fprintf(w, "slopcop: --include named %d changed file(s) that .bifrostignore or [check] exclude keeps out of hosted checks and that the hosted check does not bring back; only the local review reads those, and this check runs no review.\n", unread)
 	}
 }
 

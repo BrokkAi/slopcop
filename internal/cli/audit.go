@@ -270,7 +270,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 				sub := &cobra.Command{}
 				sub.SetContext(cmd.Context())
 				sub.SetErr(&auditStderr{lock: &stderrLock, out: stderr, prefix: "[" + slice.Name + "] "})
-				outcomes[i] = runStaticCheck(sub, &checkOpts, one, failOn)
+				outcomes[i] = runStaticCheck(sub, &checkOpts, &one, failOn)
 			}
 		}()
 	}

@@ -104,7 +104,8 @@ of a rename, and leaves your files and index unchanged.
 Changed files that `.bifrostignore` or `[check] exclude` in
 `.slopcop/config.toml` keep out of every check stay out of the upload and the
 local review too, whatever their size: the service would not check them
-anyway. `--include` does not bring them back. The service then analyzes the
+anyway. `--include` brings matching ones back into this one check (see
+below). The service then analyzes the
 rest of the change against the base versions of those files, so keep files
 the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`
@@ -128,9 +129,30 @@ slopcop check --include config/settings.json --include 'models/**/*.json'
 
 Patterns are repository-relative. `*` matches within a directory and `**`
 matches across directories; quote globs to keep shell expansion out of the
-selection. An inclusion overrides only the size filter, so other changed source
-files still run through the check. Including either path of a rename includes
-the complete rename.
+selection. An inclusion never narrows the check, so other changed source
+files still run through it. Including either path of a rename includes the
+complete rename.
+
+`--include` also brings back a changed file that `.bifrostignore` or
+`[check] exclude` keeps out of checks, for this one check only:
+
+```console
+slopcop check --include 'research/**/*.py' --include 'research/**/*.md'
+```
+
+The CLI uploads the excluded files the patterns match and sends the patterns
+as the request's `include`, which the hosted check reads as gitignore lines,
+the syntax of `[check] exclude`, matched from the repository root and in order.
+Only the change's own files come back, and `[[check.exclude_rules]]` still
+apply to them. The report lists them in `exclusions.included` and no longer in
+`omittedFiles`. The local review reads them too. A check takes at most 64
+patterns of at most 256 bytes each; a blank one, one starting with `#`, or one
+holding a control character is refused before anything is sent.
+
+A SlopCop service from before `include` refuses the field. The CLI then sends
+the check again without it, says so on stderr, and only the local review reads
+those files: `omittedFiles` marks each `reviewed: true` once the review
+finished.
 
 A genuinely unchanged tree is still sent as an empty patch. The service's
 overall payload and file-count limits still apply; its `payload_too_large`

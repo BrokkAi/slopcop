@@ -211,7 +211,7 @@ func registerCheckFlags(command *cobra.Command, opts *checkOptions) {
 	flags.StringArrayVar(&opts.policies, "policy", nil, "repository-relative .rqlp policy file to evaluate (repeatable)")
 	flags.BoolVar(&opts.noDiscovery, "no-policy-discovery", false, "do not include .slopcop/policies rules automatically")
 	flags.BoolVar(&opts.verbose, "verbose", false, "print the resolved request to stderr")
-	flags.StringArrayVar(&opts.include, "include", nil, "repository-relative path or glob to include even above the 500,000-byte data-file limit, or, for the local review only, though .bifrostignore or [check] exclude keeps it out of checks (repeatable)")
+	flags.StringArrayVar(&opts.include, "include", nil, "repository-relative path or glob to check even above the 500,000-byte data-file limit, or though .bifrostignore or [check] exclude keeps it out of checks; the hosted check reads it as a gitignore line, as [check] exclude is written (repeatable, at most 64)")
 	flags.DurationVar(&opts.timeout, "timeout", 10*time.Minute, "how long to wait for the result; a check still running then exits 3")
 	addWorkspaceFlag(command, false, &opts.workspace)
 	// A check adds a repository the workspace has never added by itself, so

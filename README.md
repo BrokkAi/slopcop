@@ -727,18 +727,34 @@ changed source files. Service payload limits still apply to the resulting patch.
 
 Changed files that `.bifrostignore` or `[check] exclude` keep out of every
 check are left out of the upload and local review too, listed in
-`omittedFiles` with reason `excluded`. `--include` brings such a file back into
-the local review only: the service reads the exclusions itself, so no hosted
-policy checks it. This lets a reviewer read, say, the scripts and docs beside
-deliberately rule-breaking fixtures without changing the team's config:
+`omittedFiles` with reason `excluded`. `--include` brings such a file back
+into both halves of this one check, without changing the team's config. This
+lets you check, say, the scripts and docs beside deliberately rule-breaking
+fixtures:
 
 ```console
 slopcop check --include 'research/**/*.py' --include 'research/**/*.md'
 ```
 
-The report marks each such file `reviewed: true` in `omittedFiles`, and the
-human output lists them apart. A static-only check has no review to read them,
-and says so.
+The CLI uploads the changed excluded files the patterns match and sends the
+patterns as the request's `include`. The hosted check reads them as gitignore
+lines, the syntax of `[check] exclude`, matched from the repository root and in
+order, so a later `!` line wins. Only the change's own files come back, not the
+rest of the excluded folder, and `[[check.exclude_rules]]` still apply to them:
+a rule a scope keeps off a file stays off it. The report lists the files the
+service brought back in `exclusions.included` (`paths`, `files`, `fileCount`),
+and the human output names them as checked because of `--include`; they are no
+longer in `omittedFiles`. At most 64 patterns of at most 256 bytes each, none
+blank, starting with `#`, or holding a control character.
+
+The local review reads the same files, plus any the patterns match only as
+paths or globs. An excluded file the hosted check still leaves out is marked
+`reviewed: true` in `omittedFiles` when the review read it.
+
+A SlopCop service from before `include` refuses the field. The CLI then sends
+the check once more without it and without those files, says on stderr that
+this service cannot check them yet, and only the local review reads them, as
+above.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits

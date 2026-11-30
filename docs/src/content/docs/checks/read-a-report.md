@@ -187,7 +187,12 @@ result covers.
   gives the path, larger base/current size in bytes, and reason
   (`large-json`, `large-binary` or `excluded`). Those contents were not
   analyzed; a passing check covers the retained scope. Repeatable `--include`
-  paths or globs opt particular large files back in. See [Run a check](/checks/run-a-check/).
+  paths or globs opt particular files back in, excluded ones included. See [Run a check](/checks/run-a-check/).
+- **`exclusions.included`**: when `--include` brought excluded files back into
+  the hosted check, the patterns (`paths`), the changed files it brought back
+  (`files`, sorted, at most 300) and `fileCount`. `[[check.exclude_rules]]`
+  still apply to them. SARIF carries it in `slopcop.exclusions` and adds a
+  `note` notification.
 - **`binaryFiles`**: changed files Git treats as binary that stayed in scope,
   with `deleted: true` for one the change removes. `verified` is `true` when a
   parser for `format` (`png` or `jpeg`) decoded the image and found nothing

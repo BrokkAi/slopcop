@@ -547,10 +547,10 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 }
 
 // --include brings files the repository's [check] exclude keeps out of checks
-// back into the local review, and only there: the upload still leaves them
-// out, since the service reads the exclusions itself, and the report marks
-// them reviewed only when a review runs. A change of nothing but excluded
-// files is then still reviewed, while a static-only check of it is skipped.
+// back into the local review, and the report marks them reviewed only when a
+// review runs. A change of nothing but excluded files is then still reviewed,
+// and a static-only check of it is sent, since the hosted check reads them
+// too (TestIncludeBringsExcludedFilesIntoTheHostedCheck).
 func TestIncludeBringsExcludedFilesIntoTheReviewOnly(t *testing.T) {
 	isolateUserConfig(t)
 	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
@@ -603,15 +603,13 @@ func TestIncludeBringsExcludedFilesIntoTheReviewOnly(t *testing.T) {
 		}
 	}
 
-	// A static-only check skips the change and says --include had nothing
-	// to read it.
-	called := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; http.Error(w, "unexpected request", 500) }))
-	defer server.Close()
+	// A static-only check no longer skips the change: the hosted check
+	// reads what --include brings back, so nothing is left for a review.
+	server, requests := fakeIncludeService(t, base, 0, "", includedRun)
 	code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--mode", "static", "--include", "research/*.py", "--service", server.URL, "--format", "json")
-	if code != 0 || called || !strings.Contains(out, `"all_files_excluded"`) || strings.Contains(out, `"reviewed"`) ||
-		!strings.Contains(stderr, "--include named 1 changed file(s)") || !strings.Contains(stderr, "this check runs no review") {
-		t.Errorf("static: exit=%d called=%v\n%s\n%s", code, called, out, stderr)
+	if code != 0 || len(requests()) != 1 || strings.Contains(out, `"all_files_excluded"`) || strings.Contains(out, `"reviewed"`) ||
+		strings.Contains(stderr, "this check runs no review") {
+		t.Errorf("static: exit=%d requests=%d\n%s\n%s", code, len(requests()), out, stderr)
 	}
 
 	// Without --include the review reads nothing and the check is skipped.

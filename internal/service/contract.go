@@ -60,7 +60,21 @@ type Request struct {
 	// change's budget: 2,000 files and 4 MiB with the patch. `slopcop audit`
 	// sends it; a plain check leaves it out.
 	AuditPaths []string `json:"auditPaths,omitempty"`
+	// Include lists gitignore lines, the syntax of [check] exclude, matched
+	// from the repository root and kept in order, so a later `!` line wins.
+	// A changed file they match is checked by this one check even though
+	// .bifrostignore or [check] exclude keeps it out; [[check.exclude_rules]]
+	// still apply to it. At most MaxIncludePatterns entries of at most
+	// MaxIncludePatternBytes each. A service from before it refuses a
+	// request that carries it, so it is left out when empty.
+	Include []string `json:"include,omitempty"`
 }
+
+// Bounds of Request.Include, which the service enforces too.
+const (
+	MaxIncludePatterns     = 64
+	MaxIncludePatternBytes = 256
+)
 
 // Attribution mirrors the check request's attribution: which agent harness
 // and models wrote the change. All of it is asserted by the client.
@@ -239,6 +253,23 @@ type Exclusions struct {
 	// OnlyExcluded says the change wrote files and [check] left nothing to
 	// check, so a clean status means nothing ran.
 	OnlyExcluded bool `json:"onlyExcluded"`
+	// Included is what the request's include brought back into the check.
+	// Nil when the request sent no include, or from a service from before
+	// it.
+	Included *IncludedFiles `json:"included,omitempty"`
+}
+
+// IncludedFiles is the changed files a request's include brought back into
+// the check although .bifrostignore or [check] exclude keeps them out. They
+// no longer count in ExcludedFiles. Paths and files come from the analyzed
+// repository and are hostile.
+type IncludedFiles struct {
+	// Paths are the request's include patterns.
+	Paths []string `json:"paths"`
+	// Files are the changed files brought back, sorted, at most 300, which
+	// FileCount counts.
+	Files     []string `json:"files"`
+	FileCount int      `json:"fileCount"`
 }
 
 // RepositoryFailOn mirrors the service's repositoryFailOn: the threshold a
