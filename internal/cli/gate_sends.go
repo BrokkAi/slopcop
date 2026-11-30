@@ -205,11 +205,31 @@ func onRemote(root, remote, commit string) bool {
 		return false
 	}
 	push, err := gitx.Run(root, "remote", "get-url", "--push", "--all", "--", remote)
-	if err != nil || push != fetch {
+	if err != nil || push != fetch || strings.Contains(fetch, "\n") {
+		// Several URLs: git fetches from the first and pushes to each.
 		return false
 	}
 	out, err := gitx.Run(root, "rev-list", "-n", "1", commit, "--not", "--glob=refs/remotes/"+remote+"/*")
 	return err == nil && out == ""
+}
+
+// sendsQuiet are commands that may sit on a line beside its pushes without
+// moving a ref the pushes name: cd, and filters of their output.
+var sendsQuiet = map[string]bool{"cd": true, "pushd": true, "popd": true, "true": true, "tail": true, "head": true, "grep": true, "cat": true}
+
+// onlyPushes reports whether every command on a line is a plain push or one
+// of sendsQuiet. The gate reads refs before the line runs, so only then do
+// the sources it resolves stay what the pushes send: `git tag -f v1 HEAD &&
+// git push --force origin v1` moves v1 first.
+func onlyPushes(command string) bool {
+	for _, seg := range segments(command) {
+		words := shellWords(seg.text)
+		if len(words) == 0 || plainPush(seg.text) || sendsQuiet[words[0]] {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // errUnreviewedSource reports whether err blocks a commit other than HEAD.

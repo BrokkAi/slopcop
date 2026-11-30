@@ -370,14 +370,17 @@ A `git push` that names its refspecs (`git push origin refs/tags/v1.2.3`,
 commits it sends rather than on HEAD's tree. A source commit the remote's
 remote-tracking branches already contain sends no new code and passes, so
 tagging a merged commit for a release passes from a checkout whose HEAD is
-elsewhere. Any other source commit needs a passing check of its own tree; an
-override on the same line, which approves HEAD's tree, does not cover it. A
+elsewhere. Any other source commit needs a passing check of its own tree. A
 deletion (`:branch`, `--delete`) sends nothing. A push whose words do not say
-what it sends (no refspec, `--all`, `--tags`, `--mirror`, a glob, a variable,
-a `-c` setting) is judged on HEAD's tree, as before. A remote given as a URL
-or path, or one that pushes somewhere other than it fetches from (a `pushurl`),
-is not looked up, so each source pushed to it needs a check. The
-remote-tracking branches are as of the last fetch.
+what it sends (no refspec, `:`, `--all`, `--tags`, `--mirror`, a glob, a
+variable, a `-c` setting) is judged on HEAD's tree, as before. So is every
+push on a line with any command other than pushes, `cd` and filters of their
+output such as `tail`: the gate reads refs before the line runs, and a command
+beside the push (`git tag -f v1 HEAD && git push origin v1`) may move them. A
+remote given as a URL or path, or one that pushes somewhere other than it
+fetches from (a `pushurl`, several URLs), is not looked up, so each source
+pushed to it needs a check. The remote-tracking branches are as of the last
+fetch.
 
 It also blocks a shell command that could write, remove or read
 `refs/slopcop/` or `.git/slopcop`, where approvals and gate state are kept:

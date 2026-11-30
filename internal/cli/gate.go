@@ -533,7 +533,7 @@ rather than allowing an unchecked push.`,
 					// A shell push is judged on what it sends, where its
 					// words say; anything else on HEAD's tree.
 					var err error
-					if plan != nil && len(plan.targets) > 0 {
+					if plan != nil && len(plan.targets) > 0 && onlyPushes(input.ToolInput.Command) {
 						err = gateSends(target, plan.head[target], plan.sends[target])
 					} else {
 						err = gateTree(target)

@@ -101,8 +101,13 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		{"git push origin refs/tags/v2", true, []string{"sends refs/tags/v2", "tree " + c3Tree, "not HEAD"}},
 		{"git push origin v1 v2", true, []string{"sends v2"}},
 		{"git push " + repo + " v1", true, []string{"sends v1"}},
-		// An override on the line approves HEAD's tree, not v2's.
-		{`slopcop override --reason x && git push origin v2`, true, []string{"sends v2"}},
+		{"cd " + repo + " && git push origin v1 2>&1 | tail -3", false, nil},
+		// The gate reads refs before the line runs: a command beside the
+		// push may move the ref it names, so HEAD is judged.
+		{"git tag -f v1 HEAD && git push --force origin v1", true, []string{"HEAD's tree " + headTree}},
+		// An override on the line approves HEAD's tree, which is what is
+		// judged then.
+		{`slopcop override --reason x && git push origin v2`, true, []string{"HEAD's tree " + headTree}},
 	} {
 		blocked, stderr := runGateHook(t, repo, tc.command)
 		if blocked != tc.blocked {
@@ -123,6 +128,16 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		t.Fatalf("a pushurl remote: blocked %v: %s", blocked, stderr)
 	}
 	gitAt(t, repo, "config", "--unset", "remote.origin.pushurl")
+	// Several URLs: git fetches from the first and pushes to each.
+	mirror := t.TempDir()
+	gitAt(t, repo, "remote", "set-url", "--add", "origin", mirror)
+	if blocked, stderr := runGateHook(t, repo, "git push origin v1"); !blocked || !strings.Contains(stderr, "sends v1") {
+		t.Fatalf("a remote with several URLs: blocked %v: %s", blocked, stderr)
+	}
+	gitAt(t, repo, "remote", "set-url", "--delete", "origin", mirror)
+	if blocked, stderr := runGateHook(t, repo, "git push origin v1"); blocked {
+		t.Fatalf("v1 after the remote's URLs were restored: %s", stderr)
+	}
 
 	// Once the unpushed commit's own tree passed, its tag may go.
 	gitAt(t, repo, "update-ref", "refs/slopcop/reviewed/"+c3Tree, c3Tree)
