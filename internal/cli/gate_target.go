@@ -1387,6 +1387,9 @@ func (e *targetEval) quietInterpreter(s *syntax.Stmt, cmd *shellCmd) bool {
 	code, _, inline, script, codeDyn := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
 	stdin := append(slices.Clone(cmd.heredocs), cmd.hereStrings...)
 	switch {
+	case preloadsCode(name, args.vals):
+		// node -r ./x.js -e ...: code on disk runs first.
+		return false
 	case codeDyn || cmd.heredocExpands || cmd.unsure:
 		// "$code", or a heredoc the shell expands: not the code it runs.
 		return false

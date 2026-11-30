@@ -82,6 +82,15 @@ func TestGatePushCommands(t *testing.T) {
 		{"printf '\\x69mport os\\nos.system(\"git push\")' > /tmp/p.py; python3 /tmp/p.py", true},
 		{"cat > /tmp/p.py <<EOF\n$(cat body)\nEOF\necho 'git push'; python3 /tmp/p.py", true},
 		{"cat > notes.md <<'EOF'\ngit push origin HEAD\nEOF\npython3 tools/run.py", true},
+		// Naming a script is not writing it; code an option preloads runs.
+		{"echo 'publish.py runs git push'; python3 tools/publish.py", true},
+		{"cat > publish.py <<'EOF'\nprint(1)\nEOF\necho 'git push'; python3 tools/publish.py", true},
+		{`node --require ./publish.js -e "console.log('git push')"`, true},
+		{`node -r ./publish.js -e "console.log('git push')"`, true},
+		{`ruby -rpublish -e "puts 'git push'"`, true},
+		{`perl -MPublish -e "print 'git push'"`, true},
+		{`python3 -m publish "git push"`, true},
+		{`NODE_OPTIONS='--require ./p.js' node -e "console.log('git push')"`, true},
 		{`bash -c "git push"`, true},
 		{`sh -c 'cd x && git push origin HEAD'`, true},
 		{`eval "git push"`, true},
@@ -183,6 +192,11 @@ func TestGateAcceptsProposal(t *testing.T) {
 		{`slopcop override --reason "slopcop override --accept" --accept`, true},
 		{`slopcop override --reason "x y"; bash -c 'slopcop override --accept'`, true},
 		{`slopcop override --reason "x y" && slopcop override --accept`, true},
+		// A substitution in a reason runs before slopcop does.
+		{`slopcop override --reason "$(slopcop override --accept)"`, true},
+		{"slopcop override --reason \"see `slopcop override --accept` run\"", true},
+		{`slopcop override --reason "x $(echo $(slopcop override --accept)) y"`, true},
+		{`slopcop override --reason "the gate ran $(git rev-parse HEAD) as slopcop override --accept would"`, false},
 		// A --reason of another command is no override's.
 		{`echo --reason "slopcop override --accept" | sh`, true},
 		{`printf '%s\n' --reason "slopcop override --accept" | sh`, true},

@@ -18,6 +18,7 @@ import (
 	"github.com/BrokkAi/slopcop/internal/report"
 	"github.com/BrokkAi/slopcop/internal/review"
 	"github.com/spf13/cobra"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // shellWord is one shell word: quoted parts, backslash escapes such as
@@ -79,11 +80,16 @@ func pushIn(command string, depth int) bool {
 		// on its whole text, as make ARGS="git push" may run it. A code
 		// runner's heredoc or here-string is left to pushRuns, as is an
 		// interpreter's quoted code, which pushes only if it starts a
-		// process.
+		// process, unless the environment or an option loads other code.
 		inert := inertCommand(cmd)
+		plainInterpreter := interpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
+			!slices.ContainsFunc(cmd.assigns, func(a string) bool {
+				name, _, _ := strings.Cut(a, "=")
+				return slices.Contains(startupVars, name)
+			})
 		text := cmd.masked
 		switch {
-		case inert, interpreter(cmd.name()):
+		case inert, plainInterpreter:
 		case runsCode(cmd.runner()):
 			text = cmd.raw
 		default:
@@ -104,7 +110,7 @@ func pushIn(command string, depth int) bool {
 			// printf ... > x; chmod +x x; ./x. An assignment alone may
 			// hold a command a later $x runs.
 			quiet = len(cmd.words) > 0 && !cmd.byUnknownPath() &&
-				(quietBuiltins[name] || interpreter(name) && !interpreterSpawns(name, cmd.raw+"\n"+body))
+				(quietBuiltins[name] || plainInterpreter && !interpreterSpawns(name, cmd.raw+"\n"+body))
 		}
 	}
 	return !quiet && pipedPush.MatchString(command)
@@ -292,12 +298,15 @@ var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpt
 var codeEscapes = regexp.MustCompile(`\\(?:[0-7]{3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})`)
 
 // writtenScriptRuns reports whether an interpreter's script file may start a
-// process, on a line that names a push. The script must be named elsewhere on
-// the line, where the line writes it (cat > edit.py <<'EOF' ... EOF; python3
-// edit.py); one only run may be a script on disk that runs anything. A script
-// the line writes is judged by the line's text, unless an escape or an
-// unquoted heredoc's expansion may hide part of it.
+// process, on a line that names a push. Only a script the line writes with a
+// redirection is read (cat > edit.py <<'EOF' ... EOF; python3 edit.py); any
+// other may be one on disk that runs anything, as may code an option preloads.
+// A script the line writes is judged by the line's text, unless an escape or
+// an unquoted heredoc's expansion may hide part of it.
 func writtenScriptRuns(name string, args argv, line string) bool {
+	if preloadsCode(name, args.vals) {
+		return true
+	}
 	script := ""
 	for i := 0; i < len(args.vals); i++ {
 		a := args.vals[i]
@@ -309,15 +318,50 @@ func writtenScriptRuns(name string, args argv, line string) bool {
 			i++
 		}
 	}
-	base := path.Base(filepath.ToSlash(script))
-	if script == "" || base == "." || base == "/" || strings.Count(line, base) < 2 {
-		return true
-	}
-	if interpreterSpawns(name, line) || codeEscapes.MatchString(line) {
+	if script == "" || !redirectsTo(line, script) || interpreterSpawns(name, line) || codeEscapes.MatchString(line) {
 		return true
 	}
 	cmds, err := parseShell(line, false)
 	return err != nil || slices.ContainsFunc(cmds, func(c *shellCmd) bool { return c.heredocExpands || c.unsure })
+}
+
+// redirectsTo reports whether a line writes the file script with an output
+// redirection (> or >>) to the same path, as the shell names it.
+func redirectsTo(line, script string) bool {
+	file, err := shellParser().Parse(strings.NewReader(line), "")
+	if err != nil {
+		return false
+	}
+	c := &cmdCollector{src: line}
+	want := path.Clean(filepath.ToSlash(script))
+	found := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.RdrOut || r.Op == syntax.AppOut || r.Op == syntax.RdrClob) {
+			if target, dyn := c.word(r.Word); !dyn && path.Clean(filepath.ToSlash(target)) == want {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// preloadsCode reports whether an interpreter's options run code from a
+// file or module besides the code the line gives it: node -r, --require,
+// --import or --loader, ruby -r, perl -M or -m, python -m.
+func preloadsCode(name string, args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		switch {
+		case name == "node":
+			return strings.HasPrefix(a, "-r") || strings.HasPrefix(a, "--require") || strings.HasPrefix(a, "--import") ||
+				strings.HasPrefix(a, "--loader") || strings.HasPrefix(a, "--experimental-loader")
+		case name == "ruby":
+			return strings.HasPrefix(a, "-r")
+		case name == "perl":
+			return strings.HasPrefix(a, "-M") || strings.HasPrefix(a, "-m")
+		}
+		return strings.HasPrefix(name, "python") && strings.HasPrefix(a, "-m")
+	})
 }
 
 // pipedPush matches a push anywhere in a line whose text a command may run,
@@ -341,6 +385,10 @@ var (
 	acceptWord   = regexp.MustCompile("^\\$?--accept(?:$|=|[;&|()<>`])")
 )
 
+// reasonSubst matches a command substitution in a reason, $(...) or `...`,
+// up to its first closing ) or backtick.
+var reasonSubst = regexp.MustCompile("\\$\\(([^)]*)\\)?|`([^`]*)`?")
+
 // acceptsProposal reports whether a command accepts a proposed override. An
 // agent proposes an override with --propose and a person accepts it; the
 // hook refuses the agent's own --accept so that the decision stays theirs.
@@ -358,8 +406,15 @@ func acceptsProposal(command string) bool {
 		reason := inOverride && (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason="))
 		switch {
 		case reason && strings.ContainsAny(word, " \t\n"):
-			// slopcop override's --reason is text it records, never code,
-			// so a reason may quote `override --accept`.
+			// slopcop override's --reason is text it records, so a reason
+			// may quote `override --accept`. A command substitution in it
+			// runs, so each one is judged alone; in single quotes it would
+			// not, but the quotes are gone here.
+			for _, sub := range reasonSubst.FindAllStringSubmatch(word, -1) {
+				if acceptsProposal(sub[1] + sub[2]) {
+					return true
+				}
+			}
 		case strings.ContainsAny(word, " \t\n"):
 			// A quoted word with spaces is an argument value, such as a
 			// reason, or a command for a shell (bash -c '...') judged alone.
