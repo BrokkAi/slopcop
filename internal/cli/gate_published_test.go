@@ -43,6 +43,10 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 	gitAt(t, repo, "remote", "add", "mirror", remote)
 	gitAt(t, repo, "config", "--add", "remote.mirror.pushurl", remote)
 	gitAt(t, repo, "config", "--add", "remote.mirror.pushurl", empty)
+	// A replace ref that grafts a new commit onto the published one does
+	// not make the new commit published.
+	grafted := gitAt(t, repo, "commit-tree", "-m", "grafted", unpublished+"^{tree}")
+	gitAt(t, repo, "replace", "--graft", grafted, published)
 	// Chained rewrites: the push goes to the empty repository, which a
 	// second insteadOf would turn back into origin's.
 	middle := t.TempDir()
@@ -80,6 +84,7 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 		// Every push URL must hold the commit.
 		{"git push mirror " + published + ":staging", true},
 		{"git push chain " + published + ":staging", true},
+		{"git push origin " + grafted + ":staging", true},
 		// A literal URL may be rewritten by pushInsteadOf; only a
 		// configured remote is read.
 		{"git push " + remote + " " + published + ":staging", true},

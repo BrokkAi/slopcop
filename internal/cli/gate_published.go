@@ -126,7 +126,10 @@ func hasCommits(dir, url string, sources []string) bool {
 	for _, t := range tips {
 		in.WriteString("^" + t + "\n")
 	}
-	out, err := gitx.RunInput(dir, nil, []byte(in.String()), "rev-list", "-n1", "--ignore-missing", "--stdin")
+	// Ancestry comes from the commits as push sends them: a local replace
+	// ref or graft could join an unpublished commit to a published one.
+	env := append(os.Environ(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_GRAFT_FILE="+os.DevNull)
+	out, err := gitx.RunInput(dir, env, []byte(in.String()), "rev-list", "-n1", "--ignore-missing", "--stdin")
 	return err == nil && strings.TrimSpace(string(out)) == ""
 }
 
