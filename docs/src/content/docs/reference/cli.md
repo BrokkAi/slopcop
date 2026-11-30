@@ -347,7 +347,8 @@ Grok), `slopcop gate --hook codex` in Codex and `slopcop gate --hook copilot`
 in Copilot CLI. It blocks `git push`, `gh pr create`, and the GitHub MCP tools that push files or
 open a pull request until HEAD's tree has a passing check or valid override,
 and names a proposed override for that tree when one waits for a person. It
-also blocks `slopcop override --accept` from the agent. An
+also blocks `slopcop override --accept` from the agent; a `--reason` that
+quotes it is text and passes. An
 approval from a review-only check (`--mode ai`) lets the tree through only
 while the static half cannot run (no origin, no login, or origin has no
 branches yet). A
@@ -367,7 +368,8 @@ It also blocks a shell command that could write, remove or read
 `tee` and other commands given a path under `.git`, and any redirection to or
 from one. A command that only carries the name as text passes: a `grep`,
 `rg` or `git grep` pattern, `echo` and `printf`, `gh` arguments such as a
-pull request body, a `git commit` message, a `git log --grep` or `-S` value,
+pull request body, a `slopcop override --reason`, a `git commit` message, a
+`git log --grep` or `-S` value,
 a `sed` script that runs and writes nothing, and readers such as `cat` and
 `head` of other files. Code given to a shell (`bash -c`, `eval`, a heredoc)
 is judged by the same rules, and code given to Python, Node, Ruby or Perl

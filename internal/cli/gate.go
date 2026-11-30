@@ -77,11 +77,13 @@ func pushIn(command string, depth int) bool {
 		// Quoted text and a heredoc of data are skipped only for commands
 		// known not to run their arguments; any other command is matched
 		// on its whole text, as make ARGS="git push" may run it. A code
-		// runner's heredoc or here-string is left to pushRuns.
+		// runner's heredoc or here-string is left to pushRuns, as is an
+		// interpreter's quoted code, which pushes only if it starts a
+		// process.
 		inert := inertCommand(cmd)
 		text := cmd.masked
 		switch {
-		case inert:
+		case inert, interpreter(cmd.name()):
 		case runsCode(cmd.runner()):
 			text = cmd.raw
 		default:
@@ -102,7 +104,7 @@ func pushIn(command string, depth int) bool {
 			// printf ... > x; chmod +x x; ./x. An assignment alone may
 			// hold a command a later $x runs.
 			quiet = len(cmd.words) > 0 && !cmd.byUnknownPath() &&
-				(quietBuiltins[name] || interpreter(name) && !spawnsProcess.MatchString(cmd.raw+"\n"+body))
+				(quietBuiltins[name] || interpreter(name) && !interpreterSpawns(name, cmd.raw+"\n"+body))
 		}
 	}
 	return !quiet && pipedPush.MatchString(command)
@@ -142,8 +144,9 @@ func bare(word string) string {
 	return strings.ReplaceAll(word, `\`, "")
 }
 
-// quietBuiltins change no file a later command could run.
-var quietBuiltins = map[string]bool{"cd": true, "pushd": true, "popd": true, "true": true, "false": true, "test": true, "[": true, "pwd": true}
+// quietBuiltins change no file a later command could run. rm only removes
+// one, as an edit script's cleanup does.
+var quietBuiltins = map[string]bool{"cd": true, "pushd": true, "popd": true, "true": true, "false": true, "test": true, "[": true, "pwd": true, "rm": true}
 
 // inertCommands never run their arguments or stdin as code, so a push in
 // their quoted arguments or heredoc is only text.
@@ -250,15 +253,71 @@ func pushRuns(cmd *shellCmd, body, line string, depth int) bool {
 		// The whole command, not only the -c value, so glued code such
 		// as -c"..." counts too.
 		code := cmd.raw + "\n" + body
-		_, _, _, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), map[string]bool{"--require": true, "--import": true}, true)
-		if script && raw(line) {
-			// A script file may be one the line wrote.
+		_, _, _, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
+		if script && (raw(line) || interpreterPush.MatchString(line)) && writtenScriptRuns(name, args, line) {
+			// A script file may be one the line wrote, with a push as a
+			// command string or a list of arguments.
 			return true
 		}
 		// Code that runs a process may run what a pipe carries.
-		return spawnsProcess.MatchString(code) && (interpreterPush.MatchString(code) || cmd.pipe && raw(line))
+		return interpreterSpawns(name, code) && (interpreterPush.MatchString(code) || cmd.pipe && raw(line))
 	}
 	return false
+}
+
+// interpreterValueLong are the long options of an interpreter that take the
+// next word as their value.
+var interpreterValueLong = map[string]bool{"--require": true, "--import": true}
+
+// interpreterSpawns reports whether code an interpreter runs may start
+// another program. Perl and Ruby are matched with spawnsProcess. Python and
+// JavaScript are matched with scriptSpawns, which leaves out the backticks,
+// qx and %x that start a process only in Perl and Ruby. An edit script's
+// data often holds those, as Go source and Markdown do.
+func interpreterSpawns(name, code string) bool {
+	if name == "perl" || name == "ruby" {
+		return spawnsProcess.MatchString(code)
+	}
+	return scriptSpawns.MatchString(code)
+}
+
+// scriptSpawns matches Python or JavaScript code that starts another program:
+// a call to a process API, or code built where this cannot read it (eval,
+// getattr, an import by a variable's name).
+var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b[^\n]*\bsystem\b|\bos\s*\.\s*(?:system|exec|spawn|fork)|getattr\s*\(|__import__|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
+
+// codeEscapes matches a backslash escape that printf, echo -e or $'...' turn
+// into a character: a script written through one may hold a call to start a
+// process that the line does not show.
+var codeEscapes = regexp.MustCompile(`\\(?:[0-7]{3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})`)
+
+// writtenScriptRuns reports whether an interpreter's script file may start a
+// process, on a line that names a push. The script must be named elsewhere on
+// the line, where the line writes it (cat > edit.py <<'EOF' ... EOF; python3
+// edit.py); one only run may be a script on disk that runs anything. A script
+// the line writes is judged by the line's text, unless an escape or an
+// unquoted heredoc's expansion may hide part of it.
+func writtenScriptRuns(name string, args argv, line string) bool {
+	script := ""
+	for i := 0; i < len(args.vals); i++ {
+		a := args.vals[i]
+		if !strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "+") {
+			script = a
+			break
+		}
+		if takesOperand(strings.Replace(a, "+", "-", 1), interpreterValueShort(name), interpreterValueLong) {
+			i++
+		}
+	}
+	base := path.Base(filepath.ToSlash(script))
+	if script == "" || base == "." || base == "/" || strings.Count(line, base) < 2 {
+		return true
+	}
+	if interpreterSpawns(name, line) || codeEscapes.MatchString(line) {
+		return true
+	}
+	cmds, err := parseShell(line, false)
+	return err != nil || slices.ContainsFunc(cmds, func(c *shellCmd) bool { return c.heredocExpands || c.unsure })
 }
 
 // pipedPush matches a push anywhere in a line whose text a command may run,
@@ -291,8 +350,16 @@ func acceptsProposal(command string) bool {
 	// line is read whole, not split at separators that may sit in quotes: an
 	// unrelated command beside it that names all three is blocked too.
 	var slopcop, override, accept bool
-	for _, word := range shellWords(strings.ReplaceAll(command, "\\\n", "")) {
+	// inOverride says the words are a slopcop override command's, up to a
+	// word that ends at a shell operator.
+	inOverride := false
+	words := shellWords(strings.ReplaceAll(command, "\\\n", ""))
+	for i, word := range words {
+		reason := inOverride && (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason="))
 		switch {
+		case reason && strings.ContainsAny(word, " \t\n"):
+			// slopcop override's --reason is text it records, never code,
+			// so a reason may quote `override --accept`.
 		case strings.ContainsAny(word, " \t\n"):
 			// A quoted word with spaces is an argument value, such as a
 			// reason, or a command for a shell (bash -c '...') judged alone.
@@ -306,9 +373,13 @@ func acceptsProposal(command string) bool {
 			accept = true
 		case overrideWord.MatchString(word):
 			override = true
+			inOverride = slopcop
 		case strings.Contains(strings.ToLower(word), "slopcop"):
 			// slopcop, ./bin/slopcop, slopcop.exe, brokk_slopcop
 			slopcop = true
+		}
+		if word != "" && strings.ContainsAny(word[len(word)-1:], ";&|()<>`") {
+			inOverride = false
 		}
 	}
 	return slopcop && override && accept

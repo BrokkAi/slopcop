@@ -67,8 +67,11 @@ checks HEAD in the directory Claude Code runs the command from: it does not
 follow `cd` or `git -C` in the command, read the pushed refspecs, or expand
 shell aliases. It matches commands by text, so it can also block an unquoted
 mention such as `echo git push`; `git push` inside a quoted argument (a commit
-message, a `sed` script) or a heredoc of data does not count, while code the
-command runs (`bash -c`, `eval`, a heredoc fed to a shell) does. Pushes from
+message, a `sed` script) or a heredoc of data does not count. Neither does
+Python or Node code that starts no process, such as an edit script from a
+heredoc or one the command writes and then runs. Code that can run a command
+does count: `bash -c`, `eval`, a heredoc fed to a shell, or interpreter code
+that starts a process. Pushes from
 your own terminal are not affected.
 It also blocks any command that could write, remove or read `refs/slopcop/` or
 `.git/slopcop`, where approvals and gate state are kept, so the agent cannot

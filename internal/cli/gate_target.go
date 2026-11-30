@@ -1086,7 +1086,7 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 		return anywhere(union(r.any, r.after))
 	}
 	name := cmd.name()
-	if !inertCommand(cmd) && !shellMoves[name] {
+	if !inertCommand(cmd) && !shellMoves[name] && !e.quietInterpreter(s, cmd) {
 		// A command that may run what a file holds (awk, make, a
 		// script).
 		e.runner = true
@@ -1347,8 +1347,13 @@ func (e *targetEval) runsUnfollowedCode(s *syntax.Stmt, cmd *shellCmd, dirs []st
 				return true
 			}
 		case interpreter(name):
-			_, _, inline, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), map[string]bool{"--require": true, "--import": true}, true)
-			if !script || inline || j > 0 || e.environs(s, cmd) || e.writes || dynamicScript(args, interpreterValueShort(name), map[string]bool{"--require": true, "--import": true}, false, true) {
+			if j == 0 && e.quietInterpreter(s, cmd) {
+				// Code that starts no process neither pushes nor moves
+				// the shell.
+				return false
+			}
+			_, _, inline, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
+			if !script || inline || j > 0 || e.environs(s, cmd) || e.writes || dynamicScript(args, interpreterValueShort(name), interpreterValueLong, false, true) {
 				return true
 			}
 		case cmd.byUnknownPath():
@@ -1356,6 +1361,44 @@ func (e *targetEval) runsUnfollowedCode(s *syntax.Stmt, cmd *shellCmd, dirs []st
 		}
 	}
 	return false
+}
+
+// quietInterpreter reports whether an interpreter, run by its own name, runs
+// only code the line holds that starts no process: code from -c or -e, a
+// heredoc or here-string, or a script the line writes (see
+// writtenScriptRuns). Such code is data to the gate, as an edit script's is,
+// whatever pushes it names. Startup code an assignment or export may name
+// (PYTHONSTARTUP, NODE_OPTIONS), a descriptor past stderr, a process
+// substitution and code from a pipe are out of sight.
+func (e *targetEval) quietInterpreter(s *syntax.Stmt, cmd *shellCmd) bool {
+	name := cmd.name()
+	if !interpreter(name) || len(cmd.words) == 0 || cmd.dyn[0] || cmd.byUnknownPath() || len(cmd.assigns) > 0 || e.exports {
+		return false
+	}
+	for _, r := range s.Redirs {
+		if r.N != nil && r.N.Value != "0" && r.N.Value != "1" && r.N.Value != "2" || r.Word != nil && slices.ContainsFunc(r.Word.Parts, func(p syntax.WordPart) bool {
+			_, ok := p.(*syntax.ProcSubst)
+			return ok
+		}) {
+			return false
+		}
+	}
+	args := cmd.args()
+	code, _, inline, script, codeDyn := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
+	stdin := append(slices.Clone(cmd.heredocs), cmd.hereStrings...)
+	switch {
+	case codeDyn || cmd.heredocExpands || cmd.unsure:
+		// "$code", or a heredoc the shell expands: not the code it runs.
+		return false
+	case script && !inline:
+		// A script from a stream or a process substitution is out of
+		// sight.
+		return !dynamicScript(args, interpreterValueShort(name), interpreterValueLong, false, true) && !writtenScriptRuns(name, args, e.c.src)
+	case !inline && (len(stdin) == 0 || e.piped):
+		// Code from a pipe or the terminal.
+		return false
+	}
+	return !interpreterSpawns(name, code+"\n"+cmd.raw+"\n"+strings.Join(stdin, "\n"))
 }
 
 // environs reports whether a command may run with variables or descriptors

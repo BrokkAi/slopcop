@@ -705,7 +705,9 @@ until HEAD has exactly that tree. Copilot CLI does not pass on the gate's
 reason: there, a push "Denied by preToolUse hook" is the gate. Never write, read, or delete `refs/slopcop/`
 or `.git/slopcop` yourself; the gate blocks any command that could, and blocks
 `slopcop override --accept`, which only the user runs. Naming them as text is
-fine: a `grep` pattern, `echo`, a `gh` body, a commit message.
+fine: a `grep` pattern, `echo`, a `gh` body, a commit message, an override's
+`--reason`. So is `git push` in a Python or Node edit script that starts no
+process, whether it comes from a heredoc or a file the command writes.
 After checking a dirty tree, commit exactly that state,
 including untracked files, before pushing. The gate judges a whole command
 line before any of it runs. It lets `slopcop override --reason "..." && git push`
