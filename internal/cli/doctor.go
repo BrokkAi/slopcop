@@ -186,8 +186,9 @@ func userSkillAvailable(name string) bool {
 // been removed, and comes back only through init. Neither makes the setup
 // incomplete: the first is on its way and the second is the user's choice.
 //
-// A check installs nothing next to a copy the checkout at repoRoot tracks
-// (see syncSkillsIn), so there too only init installs.
+// A check installs nothing next to a copy the checkout at repoRoot tracks, or
+// into a folder of the skill's name that it tracks (see syncSkillsIn), so
+// there too only init installs.
 func missingSkillNotes(repoRoot, version string) []string {
 	roots, err := skillRoots()
 	if err != nil {
@@ -209,7 +210,7 @@ func missingSkillNotes(repoRoot, version string) []string {
 		for _, name := range bundledSkillNames {
 			switch {
 			case name == skillName || state.present[name]:
-			case state.offered[name] || !checkInstalls:
+			case state.offered[name] || !checkInstalls || trackedByCheckout(repoRoot, filepath.Join(root.dir, name)):
 				notes = append(notes, fmt.Sprintf("the %s skill is not in %s, and an update leaves it out; `slopcop init` installs it", name, root.dir))
 			default:
 				notes = append(notes, fmt.Sprintf("the %s skill is not in %s yet; the next `slopcop check` installs it, and so does `slopcop init`", name, root.dir))

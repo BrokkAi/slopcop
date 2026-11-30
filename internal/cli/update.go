@@ -149,6 +149,10 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 	if channel == update.NPX && !check {
 		// --check still compares, since an npx run can name an older release.
 		fmt.Fprintln(out, "slopcop: npx @brokkai/slopcop@latest always runs the latest release, so there is nothing to update")
+		// The installed skills may still be an earlier release's.
+		if source.syncSkills != nil {
+			source.syncSkills(out, errOut)
+		}
 		return nil
 	}
 	selfManaged := update.SelfManaged(source.executable)

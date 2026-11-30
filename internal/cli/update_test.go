@@ -299,6 +299,15 @@ func TestUpdateBringsTheInstalledSkillsToTheNewRelease(t *testing.T) {
 		t.Fatalf("--check: err %v, synced %d", err, synced)
 	}
 
+	// An npx run has no binary to update, and its skills may still be an
+	// earlier release's.
+	npx := source("v0.0.28", &ran, nil)
+	npx.executable = filepath.Join(t.TempDir(), "_npx", "0123", "node_modules", "@brokkai", "slopcop", "native", "x", "slopcop")
+	if err := runUpdate(context.Background(), io.Discard, io.Discard, "v0.0.28", false, npx); err != nil || synced != 2 {
+		t.Fatalf("npx: err %v, synced %d", err, synced)
+	}
+	synced = 1
+
 	out.Reset()
 	if err := runUpdate(context.Background(), &out, &errOut, "v0.0.27", false, source("v0.0.28", &ran, nil)); err != nil {
 		t.Fatal(err)

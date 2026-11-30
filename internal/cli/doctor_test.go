@@ -258,8 +258,20 @@ func TestDoctorPromisesNoInstallNextToATrackedCopy(t *testing.T) {
 	if got := notes(); !strings.Contains(got, "the slopcop-build-or-adopt skill is not in "+skillsDir+" yet; the next `slopcop check` installs it") {
 		t.Fatalf("untracked: %s", got)
 	}
+	initOnly := "the slopcop-build-or-adopt skill is not in " + skillsDir + ", and an update leaves it out; `slopcop init` installs it"
 	gitAt(t, repo, "add", "-f", ".agents/skills/slopcop/SKILL.md")
-	if got := notes(); !strings.Contains(got, "the slopcop-build-or-adopt skill is not in "+skillsDir+", and an update leaves it out; `slopcop init` installs it") {
+	if got := notes(); !strings.Contains(got, initOnly) {
 		t.Fatalf("tracked: %s", got)
+	}
+	// The same for a tracked folder where the skill would go.
+	gitAt(t, repo, "rm", "-f", "--cached", "-q", ".agents/skills/slopcop/SKILL.md")
+	mine := filepath.Join(skillsDir, buildOrAdoptSkillName, "notes.md")
+	makeHarness(t, filepath.Dir(mine))
+	if err := os.WriteFile(mine, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitAt(t, repo, "add", "-f", ".agents/skills/slopcop-build-or-adopt/notes.md")
+	if got := notes(); !strings.Contains(got, initOnly) {
+		t.Fatalf("tracked folder: %s", got)
 	}
 }
