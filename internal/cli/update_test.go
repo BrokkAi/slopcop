@@ -51,7 +51,9 @@ type fakeRunner struct {
 func (f *fakeRunner) run(_ context.Context, stdout, _ io.Writer, _, argv []string) error {
 	f.ran = append(f.ran, argv)
 	if argv[0] == f.binary {
-		fmt.Fprintf(stdout, "slopcop version %s\n", f.installed)
+		if argv[1] == "--version" {
+			fmt.Fprintf(stdout, "slopcop version %s\n", f.installed)
+		}
 		return nil
 	}
 	fmt.Fprintln(stdout, "added 1 package")
@@ -68,6 +70,8 @@ func TestUpdateRunsThePackageManagerAndConfirmsTheNewVersion(t *testing.T) {
 	want := [][]string{
 		{"npm", "install", "--global", "--prefix", prefix, "@brokkai/slopcop@0.0.28"},
 		{npmBinary, "--version"},
+		// Only the new binary carries the new release's skills.
+		{npmBinary, syncSkillsCommandName},
 	}
 	if !reflect.DeepEqual(runner.ran, want) {
 		t.Fatalf("ran %q, want %q", runner.ran, want)
@@ -258,5 +262,66 @@ func TestUpdateCheckComparesAnNpxRunToo(t *testing.T) {
 	err = runUpdate(context.Background(), &out, io.Discard, "v0.0.27", false, fakeSource(binary, "v0.0.28", &applied))
 	if err != nil || !strings.Contains(out.String(), "nothing to update") || len(applied) != 0 {
 		t.Fatalf("err = %v, stdout = %q, applied = %v", err, out.String(), applied)
+	}
+}
+
+// TestUpdateBringsTheInstalledSkillsToTheNewRelease covers both ends of
+// `slopcop update`. A binary that is already the latest release syncs the
+// skills itself, since it may not have run a check yet. One that replaces
+// itself hands the sync to the new binary, the only one with the new
+// release's skills, and a failure there never fails the update.
+func TestUpdateBringsTheInstalledSkillsToTheNewRelease(t *testing.T) {
+	const selfManaged = "/home/me/.local/bin/slopcop"
+	synced := 0
+	source := func(latest string, ran *[]string, runErr error) updateSource {
+		source := fakeSource(selfManaged, latest, ran)
+		source.run = func(_ context.Context, _, _ io.Writer, _, argv []string) error {
+			*ran = append(*ran, strings.Join(argv, " "))
+			return runErr
+		}
+		source.syncSkills = func(out, _ io.Writer) {
+			synced++
+			fmt.Fprintln(out, "slopcop: installed the new skill")
+		}
+		return source
+	}
+
+	var out, errOut bytes.Buffer
+	var ran []string
+	if err := runUpdate(context.Background(), &out, &errOut, "v0.0.28", false, source("v0.0.28", &ran, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if synced != 1 || len(ran) != 0 || out.String() != "slopcop: v0.0.28 is up to date (latest release v0.0.28)\nslopcop: installed the new skill\n" {
+		t.Fatalf("up to date: synced %d, ran %v, stdout %q", synced, ran, out.String())
+	}
+	// --check never installs, a skill included.
+	if err := runUpdate(context.Background(), io.Discard, io.Discard, "v0.0.28", true, source("v0.0.28", &ran, nil)); err != nil || synced != 1 {
+		t.Fatalf("--check: err %v, synced %d", err, synced)
+	}
+
+	// An npx run has no binary to update, and its skills may still be an
+	// earlier release's.
+	npx := source("v0.0.28", &ran, nil)
+	npx.executable = filepath.Join(t.TempDir(), "_npx", "0123", "node_modules", "@brokkai", "slopcop", "native", "x", "slopcop")
+	if err := runUpdate(context.Background(), io.Discard, io.Discard, "v0.0.28", false, npx); err != nil || synced != 2 {
+		t.Fatalf("npx: err %v, synced %d", err, synced)
+	}
+	synced = 1
+
+	out.Reset()
+	if err := runUpdate(context.Background(), &out, &errOut, "v0.0.27", false, source("v0.0.28", &ran, nil)); err != nil {
+		t.Fatal(err)
+	}
+	// The old binary's own skills are the old release's, so it syncs none.
+	if want := []string{"v0.0.28", selfManaged + " " + syncSkillsCommandName}; !reflect.DeepEqual(ran, want) || synced != 1 || errOut.Len() != 0 {
+		t.Fatalf("updated: ran %v, want %v; synced %d; stderr %q", ran, want, synced, errOut.String())
+	}
+
+	ran = nil
+	if err := runUpdate(context.Background(), &out, &errOut, "v0.0.27", false, source("v0.0.28", &ran, errors.New("exit status 1"))); err != nil {
+		t.Fatalf("a failed skill sync failed the update: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "the installed skills were not brought up to date (exit status 1); the next slopcop check does that") {
+		t.Fatalf("stderr %q", errOut.String())
 	}
 }

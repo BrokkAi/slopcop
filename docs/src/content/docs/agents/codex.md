@@ -29,7 +29,8 @@ Use $slopcop to check this change and fix what it reports.
 ```
 
 A check updates an existing skill copy when it differs from the bundled
-skill, but creates none. Login does not install the skill. [The agent
+skill, and installs a skill new in its release next to the ones already there.
+Where none is installed it creates none. Login does not install the skill. [The agent
 skill](/agents/skill/) explains the update and backup rules.
 
 ## Check every change

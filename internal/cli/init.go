@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -118,20 +119,26 @@ type skillInstall struct {
 // builds: a developer who runs `slopcop init` from a build of their own asked
 // for that build's skill. The copy is stamped with the build's version, so
 // the next release's check replaces it (see syncSkillAt).
+//
+// It then records the whole bundle as offered to each directory, since init
+// leaves every bundled skill there: one the user removes afterwards is left
+// out by the sync (see syncSkillsIn). The record is written last, once every
+// skill is in place: after a failed init the sync still takes a missing skill
+// for new.
 func installBundledSkill(version string) (skillInstall, error) {
 	var result skillInstall
 	targets, err := skillTargets()
 	if err != nil {
 		return result, err
 	}
-	for _, name := range bundledSkillNames {
-		files, err := bundledSkillFiles(name)
-		if err != nil {
-			return result, err
-		}
+	bundle, err := bundledSkills()
+	if err != nil {
+		return result, err
+	}
+	for _, skill := range bundle {
 		for _, root := range targets {
-			dir := filepath.Join(root.dir, name)
-			written, err := installSkillAt(root.dir, name, files, version)
+			dir := filepath.Join(root.dir, skill.name)
+			written, err := installSkillAt(root.dir, skill.name, skill.files, version)
 			if err != nil {
 				return result, err
 			}
@@ -142,7 +149,34 @@ func installBundledSkill(version string) (skillInstall, error) {
 			result.present = append(result.present, dir)
 		}
 	}
+	for _, root := range targets {
+		state, err := readInstalledSkills(root.dir)
+		if err != nil {
+			return result, err
+		}
+		if err := recordOffered(root.dir, state, bundledSkillNames); err != nil {
+			return result, err
+		}
+	}
 	return result, nil
+}
+
+// recordOffered adds names to what skillsDir has been offered, and writes
+// the record when that changes it. The record is read again first, so that
+// what another run of slopcop recorded since state was read is kept.
+func recordOffered(skillsDir string, state installedSkills, names []string) error {
+	current, _, err := readSkillRecord(skillsDir)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Concat(names, current) {
+		state.offered[name] = true
+	}
+	offered := sortedNames(state.offered)
+	if slices.Equal(current, offered) {
+		return nil
+	}
+	return writeSkillRecord(skillsDir, offered)
 }
 
 // installSkillAt writes the bundled skill name into a skills directory unless
@@ -185,11 +219,16 @@ func skillRepoRoot(path string) string {
 	return root
 }
 
-// syncBundledSkill updates only copies that already exist in user-level
-// locations or, while migrating an older checkout, its repository-local
-// directories. Missing copies are left for init to install, and tracked
-// repository copies stay under the user's control. Local edits are backed up
-// before replacement.
+// syncBundledSkill brings the installed skills to this binary's. It updates
+// the copies that exist in user-level locations or, while migrating an older
+// checkout, its repository-local directories, and backs up local edits before
+// it replaces them. Tracked repository copies stay under the user's control.
+//
+// It also installs a bundled skill that is new to a user-level directory
+// `slopcop init` writes and that already holds the skills: a release that
+// adds a skill then reaches a machine set up before it, without init run
+// again. A directory that holds none of the skills gets nothing, so a machine
+// that never ran init, or ran it with --no-skill, stays as it is.
 //
 // Only a release build syncs. A build with any other version, such as the
 // "dev" of a plain `go build` or a `git describe` string, carries a skill no
@@ -206,19 +245,24 @@ func syncBundledSkill(repoRoot, version string) ([]report.SkillUpdate, error) {
 	if err != nil {
 		return updates, err
 	}
-	for _, name := range bundledSkillNames {
-		files, err := bundledSkillFiles(name)
-		if err != nil {
-			return updates, err
+	bundle, err := bundledSkills()
+	if err != nil {
+		return updates, err
+	}
+	if repoRoot != "" {
+		// Copies the per-repository releases wrote are only kept current
+		// until init removes them.
+		for _, harness := range []string{".claude", ".agents"} {
+			updates, err = syncSkillsIn(updates, repoRoot, filepath.Join(repoRoot, harness, "skills"), bundle, version, false)
+			if err != nil {
+				return updates, err
+			}
 		}
-		var dirs []string
-		if repoRoot != "" {
-			dirs = append(dirs, filepath.Join(repoRoot, ".claude", "skills", name), filepath.Join(repoRoot, ".agents", "skills", name))
-		}
-		for _, root := range roots {
-			dirs = append(dirs, filepath.Join(root.dir, name))
-		}
-		updates, err = syncSkillDirs(updates, repoRoot, dirs, files, version)
+	}
+	for _, root := range roots {
+		// init writes no Codex-specific copy (see skillTargets), so the sync
+		// adds none either: Codex would list the new skill twice.
+		updates, err = syncSkillsIn(updates, repoRoot, root.dir, bundle, version, !root.codex)
 		if err != nil {
 			return updates, err
 		}
@@ -226,19 +270,65 @@ func syncBundledSkill(repoRoot, version string) ([]report.SkillUpdate, error) {
 	return updates, nil
 }
 
-// syncSkillDirs syncs each existing, untracked copy in dirs to files and
-// appends what it wrote to updates.
-func syncSkillDirs(updates []report.SkillUpdate, repoRoot string, dirs []string, files []skillFile, version string) ([]report.SkillUpdate, error) {
-	for _, dir := range dirs {
-		if _, err := os.Stat(filepath.Join(dir, skillFileName)); errors.Is(err, fs.ErrNotExist) {
+// syncSkillsIn syncs the bundled skills in one skills directory and appends
+// what it wrote to updates. Each existing, untracked copy is brought to the
+// bundle's. With install, a bundled skill that is neither there nor on the
+// directory's record of what it has been offered is new to it and is written
+// too; one that is on the record was removed by the user and stays removed.
+// The record then takes in the whole bundle.
+//
+// Nothing is installed into a directory that holds none of the bundled
+// skills, or one with a copy the checked repository tracks, which the user
+// keeps under their own control there, as for an update.
+func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bundle []bundledSkill, version string, install bool) ([]report.SkillUpdate, error) {
+	state, err := readInstalledSkills(skillsDir)
+	if err != nil {
+		return updates, err
+	}
+	var present []bundledSkill
+	for _, skill := range bundle {
+		if !state.present[skill.name] {
 			continue
-		} else if err != nil {
+		}
+		if trackedByCheckout(repoRoot, filepath.Join(skillsDir, skill.name)) {
+			install = false
+			continue
+		}
+		present = append(present, skill)
+	}
+	if len(present) == 0 {
+		return updates, nil
+	}
+	if install {
+		// A skill that is there has been offered, however it got there.
+		offered := sortedNames(state.present)
+		for _, skill := range bundle {
+			if state.present[skill.name] || state.offered[skill.name] {
+				continue
+			}
+			dir := filepath.Join(skillsDir, skill.name)
+			// A folder of the skill's name that the checkout tracks is the
+			// user's, with or without a skill in it.
+			if trackedByCheckout(repoRoot, dir) {
+				continue
+			}
+			update, installed, err := installNewSkill(dir, skill.files, version)
+			if installed {
+				updates = append(updates, update)
+			}
+			if err != nil {
+				// The record is left as it was, so the next run takes the
+				// skill for new again.
+				return updates, err
+			}
+			offered = append(offered, skill.name)
+		}
+		if err := recordOffered(skillsDir, state, offered); err != nil {
 			return updates, err
 		}
-		if repoRoot != "" && strings.HasPrefix(dir, repoRoot+string(filepath.Separator)) && gitTracked(repoRoot, dir) {
-			continue
-		}
-		update, wrote, err := syncSkillAt(dir, files, version)
+	}
+	for _, skill := range present {
+		update, wrote, err := syncSkillAt(filepath.Join(skillsDir, skill.name), skill.files, version)
 		if wrote {
 			updates = append(updates, update)
 		}
@@ -247,6 +337,52 @@ func syncSkillDirs(updates []report.SkillUpdate, repoRoot string, dirs []string,
 		}
 	}
 	return updates, nil
+}
+
+// trackedByCheckout reports whether dir is inside the checked repository and
+// holds a file its Git tracks.
+//
+// Whether it is inside is asked of the paths, not of their text: on Windows
+// Git names the checkout with forward slashes and dir has backslashes, so a
+// prefix of one is never a prefix of the other.
+func trackedByCheckout(repoRoot, dir string) bool {
+	if repoRoot == "" {
+		return false
+	}
+	relative, err := filepath.Rel(repoRoot, dir)
+	return err == nil && relative != "." && filepath.IsLocal(relative) && gitTracked(repoRoot, dir)
+}
+
+// installNewSkill writes a skill into dir, which holds none, and reports
+// what it wrote and whether it did. The skill is written in a staging folder
+// beside dir and moved into place whole, because checks run side by side, as
+// an audit's do: a second one must find either no skill or all of it, never a
+// half-written one that it would take for a skill with local edits. When
+// another run puts the skill there first, this one has installed nothing.
+//
+// The staged skill sits one folder down, so that a run killed before the
+// move leaves nothing a harness would list as a second skill.
+func installNewSkill(dir string, files []skillFile, version string) (report.SkillUpdate, bool, error) {
+	update := report.SkillUpdate{Dir: dir, To: version, Changed: changedSkillFiles(nil, files)}
+	staging, err := os.MkdirTemp(filepath.Dir(dir), ".slopcop-install-")
+	if err != nil {
+		return update, false, fmt.Errorf("install %s: %w", dir, err)
+	}
+	defer os.RemoveAll(staging)
+	staged := filepath.Join(staging, filepath.Base(dir))
+	if err := writeSkill(staged, files, version); err != nil {
+		return update, false, err
+	}
+	if os.Rename(staged, dir) == nil {
+		return update, true, nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, skillFileName)); err == nil {
+		return update, false, nil
+	}
+	// A folder of that name without the skill is in the way of the move. It
+	// gets the skill as an installed copy with local edits would: what it
+	// holds is copied to the backup directory first.
+	return syncSkillAt(dir, files, version)
 }
 
 // syncSkillAt brings the skill in dir to the bundled one. The boolean
@@ -300,13 +436,44 @@ func syncSkillAndReport(out, errOut io.Writer, repoRoot, version string) []repor
 	return updates
 }
 
+// syncSkillsCommandName is the hidden command `slopcop update` runs in the
+// binary it has just installed.
+const syncSkillsCommandName = "sync-skills"
+
+// newSyncSkillsCommand is the sync a check does, by itself. The binary that
+// downloads a release does not carry that release's skills, so
+// `slopcop update` has the new binary run this once it is in place.
+func newSyncSkillsCommand(version string) *cobra.Command {
+	return &cobra.Command{
+		Use:    syncSkillsCommandName,
+		Short:  "Bring the installed agent skills to this release's",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// As in a check run here, the copies this checkout tracks are
+			// left alone.
+			syncSkillAndReport(cmd.OutOrStdout(), cmd.ErrOrStderr(), skillRepoRoot("."), version)
+			return nil
+		},
+	}
+}
+
 // skillNotice says what one sync wrote: the versions, the files, and where a
 // copy of local edits went, so an agent that loaded the old skill knows to
-// reread it.
+// reread it. For a skill that was not there before, it says where to read
+// what the skill is for.
 func skillNotice(update report.SkillUpdate) string {
 	name := filepath.Base(update.Dir)
 	if update.From == "" {
-		return fmt.Sprintf("slopcop: installed the %s skill at %s", name, update.Dir)
+		text := fmt.Sprintf("slopcop: installed the %s skill at %s: slopcop has added it since the skills here were installed. Read its %s to see when to use it.",
+			name, update.Dir, skillFileName)
+		if releaseTag.MatchString(update.To) {
+			text += " Release notes: " + releaseNotesURL + update.To
+		}
+		if update.Backup != "" {
+			text += fmt.Sprintf("\nslopcop: a folder of that name held other files; a copy is at %s", update.Backup)
+		}
+		return text
 	}
 	from := update.From
 	if from == skillVersionUnknown {
@@ -328,6 +495,26 @@ func skillNotice(update report.SkillUpdate) string {
 type skillFile struct {
 	relative string
 	data     []byte
+}
+
+// bundledSkill is one skill this binary carries.
+type bundledSkill struct {
+	name  string
+	files []skillFile
+}
+
+// bundledSkills are the skills compiled into this binary, in the order of
+// bundledSkillNames.
+func bundledSkills() ([]bundledSkill, error) {
+	bundle := make([]bundledSkill, 0, len(bundledSkillNames))
+	for _, name := range bundledSkillNames {
+		files, err := bundledSkillFiles(name)
+		if err != nil {
+			return nil, err
+		}
+		bundle = append(bundle, bundledSkill{name: name, files: files})
+	}
+	return bundle, nil
 }
 
 // bundledSkillFiles is the skill name as compiled into this binary.

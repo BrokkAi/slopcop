@@ -434,6 +434,10 @@ func TestInitWithOnlyClaudeInstallsSharedAndClaudeSkills(t *testing.T) {
 	}
 }
 
+// writeStampedSkill lays out one skill as version wrote it, in a skills
+// directory recorded as offered the whole bundle, so that a sync has only
+// this skill to bring up to date. The tests about a skill that is new to a
+// directory are in skill_install_test.go.
 func writeStampedSkill(t *testing.T, dir, version string, contents map[string]string) {
 	t.Helper()
 	var files []skillFile
@@ -441,6 +445,15 @@ func writeStampedSkill(t *testing.T, dir, version string, contents map[string]st
 		files = append(files, skillFile{relative: filepath.FromSlash(name), data: []byte(content)})
 	}
 	if err := writeSkill(dir, files, version); err != nil {
+		t.Fatal(err)
+	}
+	offeredTheWholeBundle(t, filepath.Dir(dir))
+}
+
+// offeredTheWholeBundle records skillsDir as offered every bundled skill.
+func offeredTheWholeBundle(t *testing.T, skillsDir string) {
+	t.Helper()
+	if err := writeSkillRecord(skillsDir, wholeBundleOffered()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -581,6 +594,7 @@ func TestReleaseReplacesASkillADevBuildStamped(t *testing.T) {
 	if err := writeSkill(matching, files, "v0.0.23-4-gabc1234"); err != nil {
 		t.Fatal(err)
 	}
+	offeredTheWholeBundle(t, filepath.Dir(matching))
 	var out, errOut bytes.Buffer
 	updates := syncSkillAndReport(&out, &errOut, repo, "v0.0.99")
 	if len(updates) != 1 || updates[0].Dir != stale || updates[0].From != "dev" || updates[0].Backup != "" {

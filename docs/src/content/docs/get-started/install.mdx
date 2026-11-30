@@ -193,6 +193,11 @@ after a command, because that tool owns the file; it gets the notice above.
 itself when `SLOPCOP_NO_AUTO_UPDATE` or `CI` is set, so a job keeps the version
 it installed.
 
+The [agent skills](/agents/skill/#how-it-stays-current) follow the binary. The
+first check a new release runs updates the skills `slopcop init` installed and
+installs a skill that release adds. `slopcop update` does that straight after
+it updates, and when slopcop is already up to date.
+
 A service that no longer accepts a version answers `client_outdated`, which
 exits `2`: upgrade through the channel you installed from and run the check
 again.

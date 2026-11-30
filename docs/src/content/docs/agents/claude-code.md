@@ -28,8 +28,9 @@ when you ask it to check its change, and you can run it yourself with
 slopcop init
 ```
 
-A check updates an existing copy when it differs from the bundled skill, but
-creates none. Login does not install it. Existing copies follow the instructions
+A check updates an existing copy when it differs from the bundled skill, and
+installs a skill new in its release next to the ones already there. Where none
+is installed it creates none. Login does not install it. Existing copies follow the instructions
 of the slopcop version that ran the check. [The agent skill](/agents/skill/)
 explains the update and backup rules.
 

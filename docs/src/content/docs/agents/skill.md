@@ -1,6 +1,6 @@
 ---
 title: The agent skill
-description: "The bundled SlopCop skills, their repository install, updates to existing copies, and local edit backups."
+description: "The bundled SlopCop skills, where init installs them, how a release updates them and installs a new one, and local edit backups."
 sidebar:
   order: 6
 ---
@@ -103,22 +103,50 @@ releases. Other checkouts migrate themselves the first time their existing hook
 runs the upgraded binary. An existing skill is left alone when init runs again.
 `slopcop init --no-skill` skips the install and any update of it.
 
-A skill added in a later release is not on a machine that ran init before it
-shipped: a check updates the copies that exist and creates none. Run
-`slopcop init` again to install it; the skills already there are left alone.
+A skill added in a later release reaches a machine that ran init before it
+shipped without init run again: the first check of that release installs it
+next to the skills already there. See
+[How it stays current](#how-it-stays-current).
 
 ## How it stays current
 
 A check updates skill copies already present, rewriting one that differs from
-the skill bundled into the binary. It creates no new
-copy, and `slopcop login` does not install the skill. This keeps existing
-copies aligned with the version of slopcop that runs. Each install records
-the version that wrote it, and what each file held, in `.slopcop-skill.json` in
-the skill folder.
+the skill bundled into the binary. This keeps existing copies aligned with the
+version of slopcop that runs. Each install records the version that wrote it,
+and what each file held, in `.slopcop-skill.json` in the skill folder.
 
-Only a release build (`vX.Y.Z`) updates on a check. A development build or a
-pre-release leaves installed copies alone, so only `slopcop init` installs its
-skill, and the next release's check replaces that copy like any older one.
+A check also installs a skill that is new in its release. It does so in each
+user-level directory above that already holds one of the skills, so a machine
+set up before the skill shipped gets it on the first check after the upgrade:
+
+```text
+slopcop: installed the slopcop-build-or-adopt skill at ~/.claude/skills/slopcop-build-or-adopt: slopcop has added it since the skills here were installed. Read its SKILL.md to see when to use it. Release notes: https://github.com/BrokkAi/slopcop/releases/tag/v0.0.30
+```
+
+`slopcop update` does the same as soon as it has updated, and when slopcop is
+already up to date.
+
+A check installs nothing else:
+
+- A directory with none of the skills stays empty. That covers a machine where
+  init never ran or ran with `--no-skill`. `slopcop login` installs no skill.
+- A skill you removed stays removed. Each skills directory has a
+  `.slopcop-skills.json` that records the skills it has been offered, so a
+  skill missing from a directory that was offered it is taken as removed, not
+  as new. `slopcop init` puts it back.
+- Copies in a checkout from the per-repository releases are updated, and none
+  is added. A user-level copy that the checked repository tracks, as in a home
+  directory kept in Git, is left as it is, and no skill is added next to it.
+- Codex reads `~/.agents/skills`, so a Codex-specific copy under
+  `CODEX_HOME/skills` is updated and no skill is added there.
+
+[`slopcop doctor`](/agents/setup-check/) names a skill that is missing next to
+the others, and whether a check will install it.
+
+Only a release build (`vX.Y.Z`) updates or installs on a check. A development
+build or a pre-release leaves installed copies alone, so only `slopcop init`
+installs its skill, and the next release's check replaces that copy like any
+older one.
 
 An update names the version it replaces, the new one, and the files that
 changed:
@@ -130,7 +158,9 @@ slopcop: updated the slopcop skill at .claude/skills/slopcop from v0.0.9 to v0.0
 It removes the files the new skill no longer has. A check's `json` and `sarif`
 reports carry the same update under `skillUpdated`, so an agent that ran the
 check knows its loaded copy of the instructions is out of date and rereads
-`SKILL.md` before acting on the report.
+`SKILL.md` before acting on the report. A newly installed skill is listed
+there too, as an entry with no `from`, so the agent learns the skill exists
+and where to read it.
 
 ## Local edits are kept
 

@@ -95,6 +95,11 @@ pipx home or uv tool directory other than the one configured), it is not
 run: the command exits non-zero and names the one that upgrades this copy.
 An npx run always fetches the latest release, so it has nothing to update.
 
+Either way the agent skills slopcop init installed are then brought to the
+release that is now installed: changed skills are updated, and a skill the
+release adds is installed next to them. A machine with none of the skills
+gets none. When slopcop is already up to date, update does only this.
+
 With --check it only reports and never installs: it exits 0 when up to date,
 1 when a newer release is available, and 2 when the latest release could not
 be read or this is not a release build.`,
@@ -109,6 +114,9 @@ be read or this is not a release build.`,
 				latest:     update.Latest,
 				apply:      update.Apply,
 				run:        runProgram,
+				// As in a check run here, the copies this checkout tracks are
+				// left alone.
+				syncSkills: func(out, errOut io.Writer) { syncSkillAndReport(out, errOut, skillRepoRoot("."), version) },
 			})
 		},
 	}
@@ -123,6 +131,9 @@ type updateSource struct {
 	latest     func(ctx context.Context) (string, error)
 	apply      func(ctx context.Context, tag, executable string) error
 	run        programRunner
+	// syncSkills brings the installed skills to this binary's, when this
+	// binary is already the latest release. Nil syncs nothing.
+	syncSkills func(out, errOut io.Writer)
 }
 
 func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check bool, source updateSource) error {
@@ -138,6 +149,10 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 	if channel == update.NPX && !check {
 		// --check still compares, since an npx run can name an older release.
 		fmt.Fprintln(out, "slopcop: npx @brokkai/slopcop@latest always runs the latest release, so there is nothing to update")
+		// The installed skills may still be an earlier release's.
+		if source.syncSkills != nil {
+			source.syncSkills(out, errOut)
+		}
 		return nil
 	}
 	selfManaged := update.SelfManaged(source.executable)
@@ -156,6 +171,12 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 	}
 	if !update.Newer(latest, version) {
 		fmt.Fprintf(out, "slopcop: %s is up to date (latest release %s)\n", version, latest)
+		// A release that arrived another way, such as by the update after a
+		// command or by the package manager run by hand, has not run a check
+		// yet, so its skills may not be installed.
+		if !check && source.syncSkills != nil {
+			source.syncSkills(out, errOut)
+		}
 		return nil
 	}
 	// A project's npm dependency is pinned by the project, so changing it is
@@ -176,7 +197,18 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 		return errors.New("updating to " + latest + " failed: " + err.Error())
 	}
 	fmt.Fprintf(out, "slopcop: updated from %s to %s\n", version, latest)
+	syncUpdatedSkills(ctx, out, errOut, source.executable, source.run)
 	return nil
+}
+
+// syncUpdatedSkills has the slopcop just installed at executable bring the
+// installed skills to its own. This binary cannot: it carries the skills of
+// the release it was, not of the one it downloaded. A failure costs nothing
+// but time, since the new binary's first check syncs them as well.
+func syncUpdatedSkills(ctx context.Context, out, errOut io.Writer, executable string, run programRunner) {
+	if err := run(ctx, out, errOut, nil, []string{executable, syncSkillsCommandName}); err != nil && ctx.Err() == nil {
+		fmt.Fprintf(errOut, "slopcop: the installed skills were not brought up to date (%v); the next slopcop check does that\n", err)
+	}
 }
 
 // programRunner runs argv to completion, with env added to its environment,
@@ -233,5 +265,6 @@ func updateThroughPackageManager(ctx context.Context, out, errOut io.Writer, exe
 	}
 	updated = true
 	fmt.Fprintf(out, "slopcop: updated from %s to %s\n", version, installed)
+	syncUpdatedSkills(ctx, out, errOut, executable, run)
 	return nil
 }

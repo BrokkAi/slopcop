@@ -42,6 +42,13 @@ the probe when no reviewers are configured yet.
 With no harness installed, doctor checks only the shared `~/.agents/skills`
 skill that opencode, Cursor and other agents read.
 
+The state counts the `slopcop` skill only. A note names any other bundled
+skill, such as `slopcop-audit`, that is not in a skills directory holding the
+rest. A skill added by a release since init ran is installed by the next
+`slopcop check`, and the note says so. One that was removed is left out by
+updates, and `slopcop init` installs it again. Neither makes the setup
+`incomplete`.
+
 ## Codex trust
 
 Codex runs a new or changed user-level hook only after you trust it with
