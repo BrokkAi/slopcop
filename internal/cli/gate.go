@@ -106,7 +106,7 @@ func pushIn(command string, depth int) bool {
 			// printf ... > x; chmod +x x; ./x. An assignment alone may
 			// hold a command a later $x runs.
 			quiet = len(cmd.words) > 0 && !cmd.byUnknownPath() &&
-				(quietBuiltins[name] || plain && !interpreterSpawns(name, cmd.raw+"\n"+body))
+				(quietBuiltins[name] || (plain || interpreter(name) && !editInterpreter(name) && !preloadsCode(name, cmd.args().vals)) && !interpreterSpawns(name, cmd.raw+"\n"+body))
 		}
 	}
 	return !quiet && pipedPush.MatchString(command)
@@ -116,12 +116,20 @@ func pushIn(command string, depth int) bool {
 // which may preload code (NODE_OPTIONS=--require ./x.js).
 var interpreterStartupVar = map[string]string{"node": "NODE_OPTIONS", "perl": "PERL5OPT", "ruby": "RUBYOPT"}
 
+// editInterpreter reports whether an interpreter is one whose code the gate
+// reads for a process call: Python or Node, which edit scripts use. Perl and
+// Ruby start processes in too many forms (backticks, open with a pipe), so
+// their code is matched as text.
+func editInterpreter(name string) bool {
+	return interpreter(name) && (strings.HasPrefix(name, "python") || name == "node")
+}
+
 // plainInterpreter reports whether a command is an interpreter whose code the
 // line shows whole: no option or startup variable, set on the command or
 // inherited, loads other code, and no word or heredoc holds an expansion
 // ("$code", "$1").
 func plainInterpreter(cmd *shellCmd) bool {
-	return interpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
+	return editInterpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
 		os.Getenv(interpreterStartupVar[cmd.name()]) == "" &&
 		!slices.Contains(cmd.dyn, true) && !cmd.heredocExpands && !cmd.unsure &&
 		!slices.ContainsFunc(cmd.assigns, func(a string) bool {
@@ -399,6 +407,9 @@ func writtenScriptRuns(name string, args argv, line string, at int) bool {
 	return err != nil || slices.ContainsFunc(cmds, func(c *shellCmd) bool { return c.heredocExpands || c.unsure })
 }
 
+// movesDir are the words that may run a command that changes directory.
+var movesDir = map[string]bool{"cd": true, "pushd": true, "popd": true, "eval": true, "source": true, ".": true}
+
 // heredocWrites reports whether, before offset before, a line surely writes
 // the file script whole from a heredoc or here-string with cat > script, and
 // nothing else before then names it, writes a file the shell names only as it
@@ -429,6 +440,10 @@ func heredocWrites(line, script string, before int) bool {
 	}
 	written, other := false, false
 	syntax.Walk(file, func(n syntax.Node) bool {
+		if _, ok := n.(*syntax.FuncDecl); ok && int(n.Pos().Offset()) < before {
+			// A call may change directory.
+			other = true
+		}
 		s, ok := n.(*syntax.Stmt)
 		if !ok || int(s.Pos().Offset()) >= before {
 			return true
@@ -443,8 +458,9 @@ func heredocWrites(line, script string, before int) bool {
 			text, _ := c.word(w)
 			words = append(words, text)
 		}
-		if len(words) > 0 && (words[0] == "cd" || words[0] == "pushd" || words[0] == "popd") && !path.IsAbs(want) {
-			// The run may read the script from another directory.
+		if slices.ContainsFunc(words, func(w string) bool { return movesDir[w] }) && !path.IsAbs(want) {
+			// The run may read the script from another directory
+			// (command cd tools, eval cd tools).
 			other = true
 		}
 		fed, names, stdin := false, false, false

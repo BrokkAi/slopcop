@@ -70,7 +70,11 @@ func TestGatePushCommands(t *testing.T) {
 		{"cat > edit.py <<'EOF'\nopen('a.md', 'w').write('`git push`')\nEOF\npython3 ./edit.py && rm edit.py", false},
 		{`python3 -c "open('notes.md', 'w').write('git push origin HEAD')"`, false},
 		{`node -e "require('fs').writeFileSync('notes.md', 'run git push')"`, false},
-		{`perl -0pi -e 's/git push/git push -u/' README.md`, false},
+		// Perl and Ruby code is matched as text, as before.
+		{`perl -0pi -e 's/git push/git push -u/' README.md`, true},
+		{`ruby -e "open('|git push origin HEAD').read"`, true},
+		{"cat > publish.py <<< '# git push'; command cd tools; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push'; f() { :; }; python3 publish.py", true},
 		{`sed -i '' 's/git push/git push --force-with-lease/g' docs/cli.md`, false},
 		// Code the line runs.
 		{"perl -e 'print `git push`'", true},

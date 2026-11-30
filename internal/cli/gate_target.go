@@ -1372,7 +1372,7 @@ func (e *targetEval) runsUnfollowedCode(s *syntax.Stmt, cmd *shellCmd, dirs []st
 // substitution and code from a pipe are out of sight.
 func (e *targetEval) quietInterpreter(s *syntax.Stmt, cmd *shellCmd) bool {
 	name := cmd.name()
-	if !interpreter(name) || len(cmd.words) == 0 || cmd.dyn[0] || cmd.byUnknownPath() || len(cmd.assigns) > 0 || e.exports {
+	if !editInterpreter(name) || len(cmd.words) == 0 || cmd.dyn[0] || cmd.byUnknownPath() || len(cmd.assigns) > 0 || e.exports {
 		return false
 	}
 	for _, r := range s.Redirs {
