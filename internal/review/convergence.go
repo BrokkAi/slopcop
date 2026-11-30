@@ -34,8 +34,10 @@ type Convergence struct {
 
 // RepeatedFinding is a reported finding that repeats an earlier round's.
 type RepeatedFinding struct {
-	// ID is the reported finding's id.
-	ID string `json:"id"`
+	// ID and Reviewer name the reported finding: two reviewers can report
+	// the same text, which has one id.
+	ID       string `json:"id"`
+	Reviewer string `json:"reviewer"`
 	// Round and Of name the earlier round and the id of its finding.
 	Round int    `json:"round"`
 	Of    string `json:"of"`
@@ -85,6 +87,19 @@ func (v *Verdict) converge(root string, rounds []Round) {
 	v.Convergence = c
 }
 
+// RepeatOf returns the repeat that is reported finding f, if f is one.
+func (c *Convergence) RepeatOf(f Finding) (RepeatedFinding, bool) {
+	if c == nil {
+		return RepeatedFinding{}, false
+	}
+	for _, r := range c.Repeats {
+		if r.ID == f.ID && r.Reviewer == f.Reviewer {
+			return r, true
+		}
+	}
+	return RepeatedFinding{}, false
+}
+
 // nextRound is the number of a review that runs after rounds.
 func nextRound(rounds []Round) int {
 	if n := len(rounds); n > 0 {
@@ -104,7 +119,7 @@ func repeatOf(earlier []Round, placed [][]acceptedFinding, f Finding) (RepeatedF
 		for i := len(earlier) - 1; i >= 0; i-- {
 			for _, e := range earlier[i].Findings {
 				if findingID(e, 0) == text {
-					return RepeatedFinding{ID: f.ID, Round: earlier[i].Number, Of: e.ID}, true
+					return RepeatedFinding{ID: f.ID, Reviewer: f.Reviewer, Round: earlier[i].Number, Of: e.ID}, true
 				}
 			}
 		}
@@ -122,7 +137,7 @@ func repeatOf(earlier []Round, placed [][]acceptedFinding, f Finding) (RepeatedF
 			}
 		}
 		if best != nil {
-			return RepeatedFinding{ID: f.ID, Round: best.round, Of: best.finding.ID, Fixed: best.changed}, true
+			return RepeatedFinding{ID: f.ID, Reviewer: f.Reviewer, Round: best.round, Of: best.finding.ID, Fixed: best.changed}, true
 		}
 	}
 	return RepeatedFinding{}, false
