@@ -91,6 +91,15 @@ func TestGatePushCommands(t *testing.T) {
 		{`perl -MPublish -e "print 'git push'"`, true},
 		{`python3 -m publish "git push"`, true},
 		{`NODE_OPTIONS='--require ./p.js' node -e "console.log('git push')"`, true},
+		// A script from a file, or written after it runs, is unseen; so is
+		// code from an expansion or a process function under an alias.
+		{"echo 'git push'; cat source.py > publish.py; python3 publish.py", true},
+		{"cat tools/publish.py > /tmp/publish.py; python3 /tmp/publish.py 'git push'", true},
+		{"python3 publish.py; cat > publish.py <<'EOF'\n# git push\nEOF", true},
+		{"cat > p.py <<'EOF'\nprint(1)\nEOF\ncp tools/publish.py p.py; python3 p.py 'git push'", true},
+		{"tee p.py <<'EOF'\nprint('git push')\nEOF\npython3 p.py", true},
+		{`python3 -c "$code" 'git push'`, true},
+		{`python3 -c 'from os import execvp as run; run("git", ["git", "push"])'`, true},
 		// An append keeps what the script held; a module may be local code.
 		{"echo '# git push' >> publish.py; python3 publish.py", true},
 		{`node -e "require('./publish.js')('git push origin HEAD')"`, true},
@@ -207,6 +216,8 @@ func TestGateAcceptsProposal(t *testing.T) {
 		{`slopcop override --reason "$(printf x; (true); slopcop override --accept)"`, true},
 		{`slopcop override --reason "$(echo $(date); slopcop override --accept)"`, true},
 		{`slopcop override --reason "the gate reads slopcop override --accept as a command, see $(git rev-parse HEAD)"`, false},
+		// eval reads the reason as code again.
+		{`eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
 		// A --reason of another command is no override's.
 		{`echo --reason "slopcop override --accept" | sh`, true},
 		{`printf '%s\n' --reason "slopcop override --accept" | sh`, true},

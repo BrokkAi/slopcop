@@ -82,14 +82,10 @@ func pushIn(command string, depth int) bool {
 		// interpreter's quoted code, which pushes only if it starts a
 		// process, unless the environment or an option loads other code.
 		inert := inertCommand(cmd)
-		plainInterpreter := interpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
-			!slices.ContainsFunc(cmd.assigns, func(a string) bool {
-				name, _, _ := strings.Cut(a, "=")
-				return slices.Contains(startupVars, name)
-			})
+		plain := plainInterpreter(cmd)
 		text := cmd.masked
 		switch {
-		case inert, plainInterpreter:
+		case inert, plain:
 		case runsCode(cmd.runner()):
 			text = cmd.raw
 		default:
@@ -110,10 +106,22 @@ func pushIn(command string, depth int) bool {
 			// printf ... > x; chmod +x x; ./x. An assignment alone may
 			// hold a command a later $x runs.
 			quiet = len(cmd.words) > 0 && !cmd.byUnknownPath() &&
-				(quietBuiltins[name] || plainInterpreter && !interpreterSpawns(name, cmd.raw+"\n"+body))
+				(quietBuiltins[name] || plain && !interpreterSpawns(name, cmd.raw+"\n"+body))
 		}
 	}
 	return !quiet && pipedPush.MatchString(command)
+}
+
+// plainInterpreter reports whether a command is an interpreter whose code the
+// line shows whole: no option or startup variable loads other code, and no
+// word or heredoc holds an expansion ("$code", "$1").
+func plainInterpreter(cmd *shellCmd) bool {
+	return interpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
+		!slices.Contains(cmd.dyn, true) && !cmd.heredocExpands && !cmd.unsure &&
+		!slices.ContainsFunc(cmd.assigns, func(a string) bool {
+			name, _, _ := strings.Cut(a, "=")
+			return slices.Contains(startupVars, name)
+		})
 }
 
 // quotedPush reports whether a git or gh command pushes once the shell
@@ -260,7 +268,7 @@ func pushRuns(cmd *shellCmd, body, line string, depth int) bool {
 		// as -c"..." counts too.
 		code := cmd.raw + "\n" + body
 		_, _, _, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
-		if script && (raw(line) || interpreterPush.MatchString(line)) && writtenScriptRuns(name, args, line) {
+		if script && (raw(line) || interpreterPush.MatchString(line)) && writtenScriptRuns(name, args, line, cmd.at) {
 			// A script file may be one the line wrote, with a push as a
 			// command string or a list of arguments.
 			return true
@@ -346,21 +354,24 @@ var perlRubyLoads = regexp.MustCompile(`\brequire(?:_relative)?\b|\bload\s*\(?\s
 
 // scriptSpawns matches Python or JavaScript code that starts another program:
 // a call to a process API, or code built where this cannot read it (eval,
-// getattr, an import by a variable's name).
-var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b[^\n]*\bsystem\b|\bos\s*\.\s*(?:system|exec|spawn|fork)|getattr\s*\(|__import__|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
+// getattr, an import by a variable's name). A process function imported by
+// name may be called under an alias (from os import execvp as run), so the
+// import itself counts.
+var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b[^\n;]*(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\bos\s*\.\s*(?:system|exec|spawn|fork|startfile)|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
 
 // codeEscapes matches a backslash escape that printf, echo -e or $'...' turn
 // into a character: a script written through one may hold a call to start a
 // process that the line does not show.
 var codeEscapes = regexp.MustCompile(`\\(?:[0-7]{3}|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})`)
 
-// writtenScriptRuns reports whether an interpreter's script file may start a
-// process, on a line that names a push. Only a script the line writes with a
-// redirection is read (cat > edit.py <<'EOF' ... EOF; python3 edit.py); any
-// other may be one on disk that runs anything, as may code an option preloads.
-// A script the line writes is judged by the line's text, unless an escape or
-// an unquoted heredoc's expansion may hide part of it.
-func writtenScriptRuns(name string, args argv, line string) bool {
+// writtenScriptRuns reports whether an interpreter's script file, run at
+// offset at in line, may start a process. Only a script the line writes from a
+// heredoc before it runs is read (cat > edit.py <<'EOF' ... EOF; python3
+// edit.py; see heredocWrites); any other may be one on disk that runs
+// anything, as may code an option preloads. A script the line writes is
+// judged by the line's text, unless an escape or an unquoted heredoc's
+// expansion may hide part of it.
+func writtenScriptRuns(name string, args argv, line string, at int) bool {
 	if preloadsCode(name, args.vals) {
 		return true
 	}
@@ -375,33 +386,73 @@ func writtenScriptRuns(name string, args argv, line string) bool {
 			i++
 		}
 	}
-	if script == "" || !redirectsTo(line, script) || interpreterSpawns(name, line) || codeEscapes.MatchString(line) {
+	if script == "" || !heredocWrites(line, script, at) || interpreterSpawns(name, line) || codeEscapes.MatchString(line) {
 		return true
 	}
 	cmds, err := parseShell(line, false)
 	return err != nil || slices.ContainsFunc(cmds, func(c *shellCmd) bool { return c.heredocExpands || c.unsure })
 }
 
-// redirectsTo reports whether a line writes the file script whole with an
-// output redirection (>, not >>, which keeps what the file held) to the same
-// path, as the shell names it.
-func redirectsTo(line, script string) bool {
+// heredocWrites reports whether, before offset before, a line writes the file
+// script whole from a heredoc or here-string with cat > script,
+// and nothing else before then names it or writes a file the shell names only
+// as it runs. Text from a file (cat other.py > script), an append (>>), a
+// copy or a write after the run may hold code the line does not show.
+func heredocWrites(line, script string, before int) bool {
 	file, err := shellParser().Parse(strings.NewReader(line), "")
 	if err != nil {
 		return false
 	}
 	c := &cmdCollector{src: line}
 	want := path.Clean(filepath.ToSlash(script))
-	found := false
+	base := path.Base(want)
+	written, other := false, false
 	syntax.Walk(file, func(n syntax.Node) bool {
-		if r, ok := n.(*syntax.Redirect); ok && (r.Op == syntax.RdrOut || r.Op == syntax.RdrClob) {
-			if target, dyn := c.word(r.Word); !dyn && path.Clean(filepath.ToSlash(target)) == want {
-				found = true
+		s, ok := n.(*syntax.Stmt)
+		if !ok || int(s.Pos().Offset()) >= before {
+			return true
+		}
+		x, ok := s.Cmd.(*syntax.CallExpr)
+		if !ok {
+			// A compound command: the statements in it are read.
+			return true
+		}
+		var words, outs []string
+		for _, w := range x.Args {
+			text, _ := c.word(w)
+			words = append(words, text)
+		}
+		fed, names := false, false
+		for _, r := range s.Redirs {
+			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc || r.Op == syntax.WordHdoc {
+				fed = true
+				continue
+			}
+			text, dyn := c.word(r.Word)
+			switch {
+			case dyn && r.Op != syntax.RdrIn:
+				// > "$f" may write the script.
+				other = true
+			case r.Op == syntax.RdrOut || r.Op == syntax.RdrClob:
+				outs = append(outs, path.Clean(filepath.ToSlash(text)))
+			default:
+				names = names || strings.Contains(text, base)
 			}
 		}
-		return !found
+		for _, w := range append(slices.Clone(words), outs...) {
+			names = names || strings.Contains(w, base)
+		}
+		if !names {
+			return true
+		}
+		if fed && len(x.Assigns) == 0 && slices.Equal(words, []string{"cat"}) && slices.Equal(outs, []string{want}) {
+			written = true
+		} else {
+			other = true
+		}
+		return true
 	})
-	return found
+	return written && !other
 }
 
 // preloadsCode reports whether an interpreter's options run code from a
@@ -457,11 +508,13 @@ func acceptsProposal(command string) bool {
 	// unrelated command beside it that names all three is blocked too.
 	var slopcop, override, accept bool
 	// inOverride says the words are a slopcop override command's, up to a
-	// word that ends at a shell operator.
+	// word that ends at a shell operator. Behind eval, which reads its
+	// arguments as code again, a reason is code too.
 	inOverride := false
 	words := shellWords(strings.ReplaceAll(command, "\\\n", ""))
+	evals := slices.ContainsFunc(words, func(w string) bool { return path.Base(w) == "eval" })
 	for i, word := range words {
-		reason := inOverride && (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason="))
+		reason := inOverride && !evals && (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason="))
 		switch {
 		case reason && strings.ContainsAny(word, " \t\n"):
 			// slopcop override's --reason is text it records, so a reason

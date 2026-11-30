@@ -61,6 +61,8 @@ type shellCmd struct {
 	// its heredocs ends: a delimiter that is not a plain word, or an
 	// unquoted body that continues a line with a backslash.
 	unsure bool
+	// at is where the command's statement starts in the source.
+	at int
 }
 
 // stdin is the text the command reads on stdin from its heredocs and
@@ -229,7 +231,7 @@ func (c *cmdCollector) stmt(s *syntax.Stmt, pipe bool) {
 // (nil when it has none); and whether the commands inside it read a pipe
 // or the compound command's heredoc or here-string.
 func (c *cmdCollector) simple(s *syntax.Stmt, pipe bool) (*shellCmd, bool) {
-	cmd := &shellCmd{pipe: pipe}
+	cmd := &shellCmd{pipe: pipe, at: int(s.Pos().Offset())}
 	var raw []string
 	for _, r := range s.Redirs {
 		raw = append(raw, c.redirect(cmd, r))
