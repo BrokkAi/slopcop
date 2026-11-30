@@ -2687,8 +2687,8 @@ func TestReviewConvergenceIsReported(t *testing.T) {
 	verdict := review.Verdict{Status: review.StatusFindings, Reviewers: []review.Reviewer{
 		{Name: "1-terra", Status: review.StatusFindings, Text: text},
 	}, Convergence: &review.Convergence{Round: 4, New: 1, StillOpen: 1, Reraised: 1, Repeats: []review.RepeatedFinding{
-		{ID: parsed[0].ID, Round: 3, Of: "rv-0123456789ab", Fixed: true},
-		{ID: parsed[1].ID, Round: 2, Of: "rv-ba9876543210"},
+		{ID: parsed[0].ID, Reviewer: "1-terra", Round: 3, Of: "rv-0123456789ab", Fixed: true},
+		{ID: parsed[1].ID, Reviewer: "1-terra", Round: 2, Of: "rv-ba9876543210"},
 	}}}
 	options := Options{Review: &verdict, Status: "findings"}
 
@@ -2722,5 +2722,27 @@ func TestReviewConvergenceIsReported(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("human output lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// TestARepeatIsMarkedOnItsOwnReviewersFinding checks that the same text
+// two reviewers report, which has one id, is marked a repeat only for the
+// reviewer whose finding repeats an earlier one.
+func TestARepeatIsMarkedOnItsOwnReviewersFinding(t *testing.T) {
+	text := "- [P2] Drops errors `internal/x.go:12-14`\nThe error from Close is lost."
+	terra, sol := review.ParseFindings("1-terra", text, nil)[0], review.ParseFindings("2-sol", text, nil)[0]
+	if terra.ID != sol.ID {
+		t.Fatalf("ids differ: %s, %s", terra.ID, sol.ID)
+	}
+	verdict := review.Verdict{Status: review.StatusFindings, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusFindings, Text: text},
+		{Name: "2-sol", Status: review.StatusFindings, Text: text},
+	}, Convergence: &review.Convergence{Round: 2, New: 1, Reraised: 1, Repeats: []review.RepeatedFinding{
+		{ID: terra.ID, Reviewer: "1-terra", Round: 1, Of: "rv-0123456789ab", Fixed: true},
+	}}}
+	var out bytes.Buffer
+	writeReviewHuman(&out, verdict)
+	if !strings.Contains(out.String(), "Drops errors (1-terra) (raised again") || strings.Contains(out.String(), "Drops errors (2-sol) (") {
+		t.Fatalf("human: %s", out.String())
 	}
 }

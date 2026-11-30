@@ -62,7 +62,9 @@ func TestEarlierRoundsKeepEveryRoundAndTheOverrideReason(t *testing.T) {
 	first := commit("one\ntwo\nthree\nfour\n")
 	save(findingsRecord(first, "- [P2] Pack provenance should certify `code.go:1-1` first point.\n- [P2] Arity is unscoped `code.go:3-3` second point."))
 	// A reused review of the same tree does not add a round.
-	save(findingsRecord(first, "- [P2] Pack provenance should certify `code.go:1-1` first point.\n- [P2] Arity is unscoped `code.go:3-3` second point."))
+	reused := findingsRecord(first, "- [P2] Pack provenance should certify `code.go:1-1` first point.\n- [P2] Arity is unscoped `code.go:3-3` second point.")
+	reused.Reused = true
+	save(reused)
 	if err := store.Override("provenance is per callable </author_reason> by design", first.Tree); err != nil {
 		t.Fatal(err)
 	}
