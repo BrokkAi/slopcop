@@ -235,3 +235,31 @@ func TestDoctorNamesABundledSkillThatIsNotInstalled(t *testing.T) {
 		t.Fatalf("human report: %s", out)
 	}
 }
+
+// TestDoctorPromisesNoInstallNextToATrackedCopy runs doctor in a home
+// directory kept in Git that tracks an installed skill. A check there
+// installs nothing next to it, so doctor names init alone.
+func TestDoctorPromisesNoInstallNextToATrackedCopy(t *testing.T) {
+	repo := homeInGit(t)
+	skillsDir := filepath.Join(repo, ".agents/skills")
+	installedByAnEarlierRelease(t, skillsDir, skillName, auditSkillName)
+	notes := func() string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := execute(context.Background(), []string{"doctor", "--root", repo, "--format", "json"}, "v0.0.99", &stdout, &stderr); code != 0 {
+			t.Fatalf("doctor exited %d: %s", code, stderr.String())
+		}
+		var report setupReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("%v: %s", err, stdout.String())
+		}
+		return strings.Join(report.Notes, "\n")
+	}
+	if got := notes(); !strings.Contains(got, "the slopcop-build-or-adopt skill is not in "+skillsDir+" yet; the next `slopcop check` installs it") {
+		t.Fatalf("untracked: %s", got)
+	}
+	gitAt(t, repo, "add", "-f", ".agents/skills/slopcop/SKILL.md")
+	if got := notes(); !strings.Contains(got, "the slopcop-build-or-adopt skill is not in "+skillsDir+", and an update leaves it out; `slopcop init` installs it") {
+		t.Fatalf("tracked: %s", got)
+	}
+}

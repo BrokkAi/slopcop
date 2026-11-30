@@ -162,13 +162,18 @@ func installBundledSkill(version string) (skillInstall, error) {
 }
 
 // recordOffered adds names to what skillsDir has been offered, and writes
-// the record when that changes it.
+// the record when that changes it. The record is read again first, so that
+// what another run of slopcop recorded since state was read is kept.
 func recordOffered(skillsDir string, state installedSkills, names []string) error {
-	for _, name := range names {
+	current, _, err := readSkillRecord(skillsDir)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Concat(names, current) {
 		state.offered[name] = true
 	}
 	offered := sortedNames(state.offered)
-	if slices.Equal(state.recorded, offered) {
+	if slices.Equal(current, offered) {
 		return nil
 	}
 	return writeSkillRecord(skillsDir, offered)

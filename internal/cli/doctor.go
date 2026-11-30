@@ -69,7 +69,7 @@ see.`,
 				return err
 			}
 			report := diagnoseSetup(root)
-			report.Notes = append(report.Notes, missingSkillNotes(version)...)
+			report.Notes = append(report.Notes, missingSkillNotes(skillRepoRoot(root), version)...)
 			if format == "json" {
 				return writeJSON(cmd.OutOrStdout(), report)
 			}
@@ -185,7 +185,10 @@ func userSkillAvailable(name string) bool {
 // never offered is one a release's check installs; one it was offered has
 // been removed, and comes back only through init. Neither makes the setup
 // incomplete: the first is on its way and the second is the user's choice.
-func missingSkillNotes(version string) []string {
+//
+// A check installs nothing next to a copy the checkout at repoRoot tracks
+// (see syncSkillsIn), so there too only init installs.
+func missingSkillNotes(repoRoot, version string) []string {
 	roots, err := skillRoots()
 	if err != nil {
 		return nil
@@ -199,10 +202,14 @@ func missingSkillNotes(version string) []string {
 		if err != nil || len(state.present) == 0 {
 			continue
 		}
+		checkInstalls := releaseTag.MatchString(version)
+		for name := range state.present {
+			checkInstalls = checkInstalls && !trackedByCheckout(repoRoot, filepath.Join(root.dir, name))
+		}
 		for _, name := range bundledSkillNames {
 			switch {
 			case name == skillName || state.present[name]:
-			case state.offered[name] || !releaseTag.MatchString(version):
+			case state.offered[name] || !checkInstalls:
 				notes = append(notes, fmt.Sprintf("the %s skill is not in %s, and an update leaves it out; `slopcop init` installs it", name, root.dir))
 			default:
 				notes = append(notes, fmt.Sprintf("the %s skill is not in %s yet; the next `slopcop check` installs it, and so does `slopcop init`", name, root.dir))

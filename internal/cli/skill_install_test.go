@@ -114,7 +114,7 @@ func TestReleaseInstallsASkillAddedSinceInit(t *testing.T) {
 			t.Errorf("%s: stamp %+v, %v", dir, stamp, stamped)
 		}
 		// The directory now records the whole bundle.
-		if offered, recorded := readSkillRecord(skillsDir); !recorded || !reflect.DeepEqual(offered, wholeBundleOffered()) {
+		if offered, recorded, _ := readSkillRecord(skillsDir); !recorded || !reflect.DeepEqual(offered, wholeBundleOffered()) {
 			t.Errorf("%s: record %v, %v", skillsDir, offered, recorded)
 		}
 	}
@@ -126,7 +126,7 @@ func TestReleaseInstallsASkillAddedSinceInit(t *testing.T) {
 	if stamp, _ := readSkillStamp(filepath.Join(codex, skillName)); stamp.Version != "v0.0.99" {
 		t.Errorf("Codex-specific stamp: %+v", stamp)
 	}
-	if _, recorded := readSkillRecord(codex); recorded {
+	if _, recorded, _ := readSkillRecord(codex); recorded {
 		t.Error("a record was written where nothing is installed")
 	}
 
@@ -178,6 +178,49 @@ func TestARemovedSkillStaysRemoved(t *testing.T) {
 	}
 }
 
+// TestARecordThatCannotBeReadIsNotTakenForNone damages the record of a
+// directory a skill was removed from. Read as no record, it would make that
+// skill new again; the sync instead says the record cannot be read, installs
+// nothing and leaves the file for the user.
+func TestARecordThatCannotBeReadIsNotTakenForNone(t *testing.T) {
+	home := isolateAgentHome(t)
+	repo := testInitRepo(t)
+	skillsDir := filepath.Join(home, ".agents/skills")
+	installedByAnEarlierRelease(t, skillsDir, skillName, auditSkillName)
+	record := filepath.Join(skillsDir, skillRecordName)
+	if err := os.WriteFile(record, []byte("{not json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if updates := syncSkillAndReport(&out, &errOut, repo, "v0.0.99"); len(updates) != 0 || !strings.Contains(errOut.String(), "could not install the slopcop skills: read "+record) {
+		t.Fatalf("updates %+v, err %q", updates, errOut.String())
+	}
+	if data, _ := os.ReadFile(record); string(data) != "{not json" || skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
+		t.Errorf("the sync wrote past a record it could not read: %q", data)
+	}
+}
+
+// TestRecordOfferedKeepsWhatAnotherRunRecorded has another run of slopcop
+// write the record between this one's read of the directory and its own
+// write: the names that run recorded are kept.
+func TestRecordOfferedKeepsWhatAnotherRunRecorded(t *testing.T) {
+	skillsDir := t.TempDir()
+	state, err := readInstalledSkills(skillsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSkillRecord(skillsDir, []string{"slopcop", "slopcop-later"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordOffered(skillsDir, state, []string{buildOrAdoptSkillName}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"slopcop", "slopcop-audit", "slopcop-build-or-adopt", "slopcop-later"}
+	if offered, _, _ := readSkillRecord(skillsDir); !reflect.DeepEqual(offered, want) {
+		t.Errorf("record %v, want %v", offered, want)
+	}
+}
+
 // TestASkillRemovedBeforeTheRecordStaysRemoved reads a directory without a
 // record as offered the two skills of the releases that kept none: the audit
 // skill missing there was removed, and only the skill those releases did not
@@ -205,7 +248,7 @@ func TestInitRecordsWhatItOffered(t *testing.T) {
 	repo := testInitRepo(t)
 	skillsDirs := []string{filepath.Join(home, ".agents/skills"), filepath.Join(home, ".claude/skills")}
 	for _, skillsDir := range skillsDirs {
-		if offered, _ := readSkillRecord(skillsDir); !reflect.DeepEqual(offered, wholeBundleOffered()) {
+		if offered, _, _ := readSkillRecord(skillsDir); !reflect.DeepEqual(offered, wholeBundleOffered()) {
 			t.Errorf("%s: record %v", skillsDir, offered)
 		}
 		if err := os.RemoveAll(filepath.Join(skillsDir, buildOrAdoptSkillName)); err != nil {
@@ -248,7 +291,7 @@ func TestInitAfterAnUpgradeRecordsWhatItOffered(t *testing.T) {
 		t.Errorf("init wrote into a skill written by hand: %v", entries)
 	}
 	for _, skillsDir := range []string{agents, claude} {
-		if offered, _ := readSkillRecord(skillsDir); !reflect.DeepEqual(offered, wholeBundleOffered()) {
+		if offered, _, _ := readSkillRecord(skillsDir); !reflect.DeepEqual(offered, wholeBundleOffered()) {
 			t.Errorf("%s: record %v", skillsDir, offered)
 		}
 		for _, name := range []string{auditSkillName, buildOrAdoptSkillName} {
@@ -292,7 +335,7 @@ func TestAFailedInitRecordsNothing(t *testing.T) {
 	if err := os.Chmod(skillsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if offered, recorded := readSkillRecord(skillsDir); recorded {
+	if offered, recorded, _ := readSkillRecord(skillsDir); recorded {
 		t.Errorf("a failed init recorded %v", offered)
 	}
 	if updates, _ := syncAs(t, testInitRepo(t), "v0.0.99"); !reflect.DeepEqual(updates, []string{filepath.Join(skillsDir, buildOrAdoptSkillName)}) {
@@ -317,7 +360,7 @@ func TestSyncCreatesNoSkillWhereNoneIsInstalled(t *testing.T) {
 					t.Fatalf("%s: %s is in %s", when, name, skillsDir)
 				}
 			}
-			if _, recorded := readSkillRecord(skillsDir); recorded {
+			if _, recorded, _ := readSkillRecord(skillsDir); recorded {
 				t.Fatalf("%s: a record was written in %s", when, skillsDir)
 			}
 		}
@@ -382,7 +425,7 @@ func TestSyncAddsNoSkillToARepository(t *testing.T) {
 	}
 	for _, harness := range []string{".agents", ".claude"} {
 		skillsDir := filepath.Join(repo, harness, "skills")
-		if _, recorded := readSkillRecord(skillsDir); recorded || skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
+		if _, recorded, _ := readSkillRecord(skillsDir); recorded || skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
 			t.Errorf("the sync added to the checkout's %s", harness)
 		}
 	}
@@ -416,7 +459,7 @@ func TestSyncAddsNoSkillNextToATrackedCopy(t *testing.T) {
 	if updates, said := syncAs(t, repo, "v0.0.99"); len(updates) != 0 || said != "" {
 		t.Fatalf("the sync wrote %v and said %q", updates, said)
 	}
-	if _, recorded := readSkillRecord(skillsDir); recorded || skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
+	if _, recorded, _ := readSkillRecord(skillsDir); recorded || skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
 		t.Error("the sync added to a directory with a tracked copy")
 	}
 	if stamp, _ := readSkillStamp(filepath.Join(skillsDir, skillName)); stamp.Version != "v0.0.29" {
@@ -492,7 +535,7 @@ func TestAWriteCutShortLeavesNoTrace(t *testing.T) {
 	if stamp, stamped := readSkillStamp(filepath.Join(skillsDir, auditSkillName)); !stamped || stamp.Version != "v0.0.99" {
 		t.Errorf("stamp: %+v, %v", stamp, stamped)
 	}
-	if _, recorded := readSkillRecord(skillsDir); !recorded {
+	if _, recorded, _ := readSkillRecord(skillsDir); !recorded {
 		t.Error("no record was written")
 	}
 	for _, dir := range []string{skillsDir, filepath.Join(skillsDir, auditSkillName)} {

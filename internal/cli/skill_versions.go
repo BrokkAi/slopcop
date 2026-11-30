@@ -86,15 +86,24 @@ type skillRecord struct {
 // it. This list never grows: a release that adds a skill records it.
 var skillsBeforeRecord = []string{skillName, auditSkillName}
 
-// readSkillRecord reads the skills directory's record. A missing or
-// unreadable one is reported as none.
-func readSkillRecord(skillsDir string) ([]string, bool) {
-	var record skillRecord
-	data, err := os.ReadFile(filepath.Join(skillsDir, skillRecordName))
-	if err != nil || json.Unmarshal(data, &record) != nil {
-		return nil, false
+// readSkillRecord reads the skills directory's record, and reports whether
+// there is one. A record that is there but cannot be read is an error, not a
+// directory without one: read as that, the skills the user removed would come
+// back.
+func readSkillRecord(skillsDir string) ([]string, bool, error) {
+	path := filepath.Join(skillsDir, skillRecordName)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
 	}
-	return record.Offered, true
+	var record skillRecord
+	if err == nil {
+		err = json.Unmarshal(data, &record)
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read %s: %w", path, err)
+	}
+	return record.Offered, true, nil
 }
 
 // writeSkillRecord records offered as what skillsDir has been offered.
@@ -134,7 +143,10 @@ func readInstalledSkills(skillsDir string) (installedSkills, error) {
 		}
 		state.present[name] = true
 	}
-	offered, recorded := readSkillRecord(skillsDir)
+	offered, recorded, err := readSkillRecord(skillsDir)
+	if err != nil {
+		return state, err
+	}
 	if recorded {
 		state.recorded = offered
 	} else {
