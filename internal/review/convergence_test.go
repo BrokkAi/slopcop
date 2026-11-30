@@ -330,3 +330,49 @@ func TestARoundsFindingsAreNeverReplaced(t *testing.T) {
 		t.Fatalf("rounds: %+v, %v", rounds, err)
 	}
 }
+
+// A review reused from another branch as an older round of this one is that
+// round: saving it adds none, however often it is reused, and an override
+// puts its reason there.
+func TestAReviewPlacedAsAnOlderRoundAddsNone(t *testing.T) {
+	_, store, commit := roundsRepo(t)
+	const (
+		x = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity."
+		y = "- [P2] Alias lookup panics on an empty pack name `code.go:30-31`\nThe alias table is indexed by the first byte of the pack name."
+	)
+	tree := commit(numbered(40, 0))
+	branch := store.branch()
+	for i, text := range []string{x, y} {
+		r := findingsRecord(tree, text)
+		r.Convergence = &Convergence{Round: i + 1}
+		if err := store.Save(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rounds, err := store.Rounds()
+	if err != nil || len(rounds) != 2 {
+		t.Fatalf("rounds: %+v, %v", rounds, err)
+	}
+	r := findingsRecord(tree, x)
+	r.Reviewers[0].Status = StatusFindings
+	r.Capture.Branch = "elsewhere"
+	r.Convergence = &Convergence{Round: 5}
+	store.placeOn(&r.Verdict, "elsewhere", branch, rounds)
+	if r.Convergence.Round != 1 {
+		t.Fatalf("placed: %+v", r.Convergence)
+	}
+	for range 2 {
+		if err = store.Save(r); err != nil {
+			t.Fatal(err)
+		}
+		if rounds, err = store.Rounds(); err != nil || len(rounds) != 2 {
+			t.Fatalf("rounds after reuse: %+v, %v", rounds, err)
+		}
+	}
+	if err = store.overrideRound(r, "by design"); err != nil {
+		t.Fatal(err)
+	}
+	if rounds, err = store.Rounds(); err != nil || len(rounds) != 2 || rounds[0].Override != "by design" || rounds[1].Override != "" {
+		t.Fatalf("rounds after the override: %+v, %v", rounds, err)
+	}
+}
