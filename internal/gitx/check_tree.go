@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,10 @@ type OmittedFile struct {
 type FilteredTree struct {
 	Tree         string
 	OmittedFiles []OmittedFile
+	// Reincluded lists, sorted, the excluded paths that include named.
+	// FilterReviewTree keeps them in Tree; FilterCheckTree leaves them out
+	// as excluded all the same.
+	Reincluded []string
 }
 
 type rawTreeChange struct {
@@ -52,10 +57,21 @@ type rawTreeChange struct {
 // FilterCheckTree makes a patch tree from an immutable captured tree. It
 // classifies changed paths without creating a patch, then uses a private index
 // to restore omitted paths to base: large data files, unless include names
-// them, and the paths exclude, when set, reports. The caller's index and
-// worktree are never changed, and tree itself remains the original captured
-// snapshot.
+// them, and the paths exclude, when set, reports, whatever include says. The
+// caller's index and worktree are never changed, and tree itself remains the
+// original captured snapshot.
 func FilterCheckTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
+	return filterTree(root, base, tree, exclude, false, include)
+}
+
+// FilterReviewTree is FilterCheckTree for the local review: include also
+// keeps in the paths exclude reports, so a check can have its reviewers read
+// files the repository keeps out of the hosted policies.
+func FilterReviewTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
+	return filterTree(root, base, tree, exclude, true, include)
+}
+
+func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool, include []string) (FilteredTree, error) {
 	includedPaths, err := resolveIncludedPaths(root, base, tree, include)
 	if err != nil {
 		return FilteredTree{}, err
@@ -117,6 +133,15 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 			return FilteredTree{}, err
 		}
 	}
+	var reincluded []string
+	for name, ok := range excluded {
+		if ok && includedPaths[name] {
+			reincluded = append(reincluded, name)
+			if includeExcluded {
+				delete(excluded, name)
+			}
+		}
+	}
 	reasons := make(map[string]string)
 	for i := range changes {
 		change := &changes[i]
@@ -146,6 +171,16 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 		if includedPaths[pair[0]] || includedPaths[pair[1]] {
 			delete(reasons, pair[0])
 			delete(reasons, pair[1])
+			// Including either path of an excluded rename includes the
+			// complete rename.
+			for _, name := range pair {
+				if excluded[name] && !slices.Contains(reincluded, name) {
+					reincluded = append(reincluded, name)
+					if includeExcluded {
+						delete(excluded, name)
+					}
+				}
+			}
 			continue
 		}
 		oldReason, newReason := reasons[pair[0]], reasons[pair[1]]
@@ -163,6 +198,15 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 		reasons[pair[1]] = reason
 	}
 	for _, group := range directoryFileChangeGroups(changes) {
+		// Including one path of an excluded transition includes the whole
+		// transition in the review, as restoring part of it cannot.
+		if slices.ContainsFunc(group, func(name string) bool { return slices.Contains(reincluded, name) }) {
+			for _, name := range group {
+				if excluded[name] && !slices.Contains(reincluded, name) {
+					reincluded = append(reincluded, name)
+				}
+			}
+		}
 		// A transition the exclusions cover whole stays out whole; one they
 		// cover in part is sent whole, as restoring part of it cannot.
 		allExcluded := true
@@ -181,7 +225,9 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 			if reasons[name] != "" && omittedPath == "" {
 				omittedPath = name
 			}
-			if includedPaths[name] {
+			// The review keeps a reincluded transition whole, large files
+			// and all.
+			if includedPaths[name] || (includeExcluded && slices.Contains(reincluded, name)) {
 				included = true
 			}
 		}
@@ -199,16 +245,18 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 		}
 	}
 
-	// An excluded path is left out whatever its size, and --include, which
-	// only overrides the size filter, cannot bring it back: the service would
-	// leave it out of the check anyway.
+	sort.Strings(reincluded)
+
+	// An excluded path is left out whatever its size. Only the review tree
+	// lets include bring it back: the service reads the exclusions itself and
+	// would leave it out of the hosted check anyway.
 	for name, ok := range excluded {
 		if ok && changeByPath[name] != nil {
 			reasons[name] = OmittedExcluded
 		}
 	}
 	if len(reasons) == 0 {
-		return FilteredTree{Tree: tree}, nil
+		return FilteredTree{Tree: tree, Reincluded: reincluded}, nil
 	}
 
 	omitted := make([]OmittedFile, 0, len(reasons))
@@ -232,7 +280,7 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 	if err != nil {
 		return FilteredTree{}, err
 	}
-	return FilteredTree{Tree: filteredTree, OmittedFiles: omitted}, nil
+	return FilteredTree{Tree: filteredTree, OmittedFiles: omitted, Reincluded: reincluded}, nil
 }
 
 // directoryFileChangeGroups identifies no-renames diff paths that replace a

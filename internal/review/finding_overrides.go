@@ -364,6 +364,7 @@ func ApplyFindingOverrides(root string, v Verdict) (Verdict, error) {
 		return v, err
 	}
 	v.applyOverrides(overrides, acceptedFindings(root, rounds, v.Capture))
+	v.converge(root, rounds)
 	return v, nil
 }
 

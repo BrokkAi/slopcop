@@ -28,9 +28,13 @@ const skillName = "slopcop"
 // auditSkillName is the folder of the skill that audits landed code by module.
 const auditSkillName = "slopcop-audit"
 
+// buildOrAdoptSkillName is the folder of the planning-time skill that weighs
+// an existing library or tool against writing new code.
+const buildOrAdoptSkillName = "slopcop-build-or-adopt"
+
 // bundledSkillNames are the skills this binary carries, each a folder in
 // skills.Files, installed and kept current side by side.
-var bundledSkillNames = []string{skillName, auditSkillName}
+var bundledSkillNames = []string{skillName, auditSkillName, buildOrAdoptSkillName}
 
 // skillFileName is the file every harness looks for inside that folder.
 const skillFileName = "SKILL.md"

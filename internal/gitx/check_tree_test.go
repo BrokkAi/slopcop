@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -424,6 +425,122 @@ func TestFilterCheckTreeLeavesOutExcludedPaths(t *testing.T) {
 	}
 	if got := git(t, root, "diff", "--name-only", "--no-renames", base, result.Tree); got != "src/main.go\nsrc/moved.txt" {
 		t.Errorf("filtered change = %q; want only the paths outside records/", got)
+	}
+	if want := []string{"records/b.json"}; !reflect.DeepEqual(result.Reincluded, want) {
+		t.Errorf("reincluded = %q; want %q", result.Reincluded, want)
+	}
+
+	// The review tree lets --include bring an excluded path back, and only
+	// the paths it names.
+	review, err := FilterReviewTree(root, base, target.Tree, exclude, "records/*.json")
+	if err != nil {
+		t.Fatalf("FilterReviewTree: %v", err)
+	}
+	if want := []string{"records/a.json", "records/b.json", "records/new.json"}; !reflect.DeepEqual(review.Reincluded, want) {
+		t.Errorf("review reincluded = %q; want %q", review.Reincluded, want)
+	}
+	if want := []OmittedFile{{Path: "records/moved.txt", Bytes: 10, Reason: OmittedExcluded}}; !reflect.DeepEqual(review.OmittedFiles, want) {
+		t.Errorf("review omitted = %+v; want %+v", review.OmittedFiles, want)
+	}
+	if got := git(t, root, "diff", "--name-only", "--no-renames", base, review.Tree); got != "records/a.json\nrecords/b.json\nrecords/new.json\nsrc/main.go\nsrc/moved.txt" {
+		t.Errorf("review change = %q; want the included records and the paths outside records/", got)
+	}
+}
+
+// Including one path of a rename the exclusions cover whole brings the
+// complete rename into the review.
+func TestFilterReviewTreeKeepsAnIncludedExcludedRenameWhole(t *testing.T) {
+	root := initRepo(t)
+	writeFile(t, root, "research/old.py", strings.Repeat("print('probe')\n", 20))
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "base")
+	base := git(t, root, "rev-parse", "HEAD")
+	if err := os.Rename(filepath.Join(root, "research/old.py"), filepath.Join(root, "research/new.py")); err != nil {
+		t.Fatal(err)
+	}
+	target, err := CaptureWorkingTree(root, nil)
+	if err != nil {
+		t.Fatalf("CaptureWorkingTree: %v", err)
+	}
+	all := func(paths []string) (map[string]bool, error) {
+		excluded := map[string]bool{}
+		for _, name := range paths {
+			excluded[name] = true
+		}
+		return excluded, nil
+	}
+	result, err := FilterReviewTree(root, base, target.Tree, all, "research/old.py")
+	if err != nil {
+		t.Fatalf("FilterReviewTree: %v", err)
+	}
+	if want := []string{"research/new.py", "research/old.py"}; !reflect.DeepEqual(result.Reincluded, want) || len(result.OmittedFiles) != 0 || result.Tree != target.Tree {
+		t.Errorf("review = %+v; want the complete rename reincluded", result)
+	}
+}
+
+// Including one path of an excluded file/directory transition reports the
+// whole transition reincluded, as the review reads it whole.
+func TestFilterTreeReincludesAWholeExcludedTransition(t *testing.T) {
+	root := initRepo(t)
+	writeFile(t, root, "research/item/old.py", "old\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "base")
+	base := git(t, root, "rev-parse", "HEAD")
+	if err := os.RemoveAll(filepath.Join(root, "research/item")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "research/item", "a file now\n")
+	target, err := CaptureWorkingTree(root, nil)
+	if err != nil {
+		t.Fatalf("CaptureWorkingTree: %v", err)
+	}
+	all := func(paths []string) (map[string]bool, error) {
+		excluded := map[string]bool{}
+		for _, name := range paths {
+			excluded[name] = true
+		}
+		return excluded, nil
+	}
+	want := []string{"research/item", "research/item/old.py"}
+	review, err := FilterReviewTree(root, base, target.Tree, all, "research/item/old.py")
+	if err != nil || review.Tree != target.Tree || !reflect.DeepEqual(review.Reincluded, want) {
+		t.Errorf("review = %+v, %v; want the whole transition reincluded", review, err)
+	}
+	check, err := FilterCheckTree(root, base, target.Tree, all, "research/item/old.py")
+	if err != nil || len(check.OmittedFiles) != 2 || !reflect.DeepEqual(check.Reincluded, want) {
+		t.Errorf("check = %+v, %v; want the whole transition left out and reported reincluded", check, err)
+	}
+}
+
+// A transition the review reincludes only through a rename keeps its large
+// files too, rather than failing to restore part of it.
+func TestFilterReviewTreeKeepsALargeReincludedTransition(t *testing.T) {
+	root := initRepo(t)
+	writeFile(t, root, "research/item/old.py", strings.Repeat("print('probe')\n", 20))
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "base")
+	base := git(t, root, "rev-parse", "HEAD")
+	if err := os.Rename(filepath.Join(root, "research/item/old.py"), filepath.Join(root, "research/old.py")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "research/item")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "research/item", "\x00"+strings.Repeat("b", 500001))
+	target, err := CaptureWorkingTree(root, nil)
+	if err != nil {
+		t.Fatalf("CaptureWorkingTree: %v", err)
+	}
+	all := func(paths []string) (map[string]bool, error) {
+		excluded := map[string]bool{}
+		for _, name := range paths {
+			excluded[name] = true
+		}
+		return excluded, nil
+	}
+	review, err := FilterReviewTree(root, base, target.Tree, all, "research/old.py")
+	if err != nil || review.Tree != target.Tree || len(review.OmittedFiles) != 0 {
+		t.Errorf("review = %+v, %v; want the whole change kept", review, err)
 	}
 }
 

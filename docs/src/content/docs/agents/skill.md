@@ -15,23 +15,56 @@ the skill's display name and default prompt.
 
 The binary also carries a second skill, `slopcop-audit`, at
 [`skills/slopcop-audit/SKILL.md`](https://github.com/BrokkAi/slopcop/blob/master/skills/slopcop-audit/SKILL.md).
-It audits code that has already landed, such as everything merged to the
-default branch since the last audit:
+It audits the code already in a repository, once, when an existing codebase
+starts using SlopCop. It drives
+[`slopcop audit`](/checks/audit-existing-code/):
 
-- It splits the commit range into slices along a module map, or along
-  directories when there is none. The agent proposes a map when none exists,
-  and you can check it in as `.slopcop/audit-modules.json`.
-- Each slice is a worktree at the range's base commit with only that module's
-  part of the range applied. `slopcop check --base-exact` checks each slice.
-  Up to four slices run at once, each in its own subagent.
-- Each finding is triaged as real, with a failure scenario and a fix sketch;
-  a false positive; or unsure.
-- The agent ignores only false positives it has read and confirmed, never a
-  definite security finding. It writes a report with a fix plan under
-  `.git/slopcop-audit/`.
+- **It decides what is out of scope first.** It reads the audit plan, finds
+  the docs, scratch files, fixtures and generated output a new repository
+  often tracks, and proposes a `.slopcop/config.toml` that keeps them out of
+  every check. It writes the file only when you agree.
+- **It proposes a module map** when the repository has none and the audit is
+  large, so slices follow the architecture. You can check it in as
+  `.slopcop/audit-modules.json`.
+- **It tells you the cost before it sends anything.** Every slice is one
+  hosted check, billed like any other, and a run sends at most eight.
+- **It triages each finding** as real, with a failure scenario and a fix
+  sketch; a false positive; low value; or unsure.
+- **It is careful with ignores.** It ignores only false positives it has read
+  and confirmed, never a definite security finding, and proposes turning a
+  noisy rule off for a set of paths instead of ignoring finding by finding.
 
-It runs unattended, so it suits a nightly scheduled agent. Every slice is one
-hosted check, billed like any other, and the audit never fixes code itself.
+It ends with a report and a fix plan, and never fixes code itself. It is not a
+recurring job: after the audit, each change is checked as it is made.
+
+## Build or adopt
+
+A third skill, `slopcop-build-or-adopt`, at
+[`skills/slopcop-build-or-adopt/SKILL.md`](https://github.com/BrokkAi/slopcop/blob/master/skills/slopcop-build-or-adopt/SKILL.md),
+works before any code is written. An agent asked to build something tends to
+build it, even when a maintained library, open-source project or hosted
+service already does the job. A developer knows to ask whether one exists; this
+skill has the agent ask on your behalf.
+
+The agent loads it when it plans a new feature, subsystem, integration or
+internal tool. Most of the time it then says nothing. It speaks up when the
+work is a solved problem, such as sign-in, payments, dashboards or job queues,
+or large enough to become something you have to run, and a specific candidate
+fits:
+
+- **It checks before it names anything.** The candidate must exist under that
+  exact name, be maintained, and carry a licence that allows your use. Models
+  make up package names, and attackers register them.
+- **It says it once, briefly.** One line in the plan, or one option in a
+  multiple-choice question, with a recommendation. It may recommend building.
+- **It compares on request.** Ask, and it lays out fit, effort, cost to own
+  and risk for building against at most two candidates.
+- **It asks before anything you would have to pay for, run or trust with
+  data.** A hosted service, a separate tool, or a restrictive licence waits
+  for your yes. An ordinary library it has checked is named in one line and
+  used; what the project already depends on needs no mention.
+
+The skill runs no check, sends nothing to SlopCop and costs no credits.
 
 ## Local review
 
@@ -56,19 +89,23 @@ never turns a disabled repository back on; that is a step a person takes.
 
 ## Where it goes
 
-Run `slopcop init` once for the machine. It installs both skills in the
+Run `slopcop init` once for the machine. It installs the skills in the
 user-level directories each installed harness reads and names what it did:
 
 | Location | Harness |
 | --- | --- |
-| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/` | Codex, Grok and other agents |
-| `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/` | Claude Code and other agents |
+| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/`, `~/.agents/skills/slopcop-build-or-adopt/` | Codex, Grok and other agents |
+| `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/`, `~/.claude/skills/slopcop-build-or-adopt/` | Claude Code and other agents |
 
 Init leaves tracked targets alone. When run inside a checkout, it removes the
 skills, hooks and `.git/info/exclude` entries from the earlier per-repository
 releases. Other checkouts migrate themselves the first time their existing hook
 runs the upgraded binary. An existing skill is left alone when init runs again.
 `slopcop init --no-skill` skips the install and any update of it.
+
+A skill added in a later release is not on a machine that ran init before it
+shipped: a check updates the copies that exist and creates none. Run
+`slopcop init` again to install it; the skills already there are left alone.
 
 ## How it stays current
 

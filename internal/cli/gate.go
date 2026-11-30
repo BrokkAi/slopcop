@@ -541,6 +541,12 @@ rather than allowing an unchecked push.`,
 					if err == nil {
 						continue
 					}
+					// A push that sends only commits the remote already
+					// has, such as a main commit sent to a deploy branch,
+					// publishes nothing HEAD's tree would add.
+					if shellTools[input.ToolName] && len(roots) == 1 && pushesOnlyPublished(target, input.ToolInput.Command) {
+						continue
+					}
 					if errUnreviewedSource(err) {
 						// An override on the line approves HEAD's tree,
 						// not this commit.

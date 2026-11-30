@@ -41,7 +41,7 @@ version that wrote the skill and what each file held.
 `slopcop init` edits the user-level settings file for each installed harness:
 Claude Code's `settings.json`, Codex's `hooks.json`, and Grok's
 `hooks/slopcop.json`. Each gets SlopCop's static Stop hook and push gate without
-disturbing other entries. Init also installs both skills in the user-level
+disturbing other entries. Init also installs the skills in the user-level
 locations described above. An existing per-repository install is removed when
 init runs in that checkout, and migrates itself the first time its old hook
 runs the upgraded CLI elsewhere.

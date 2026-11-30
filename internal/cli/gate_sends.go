@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -25,19 +26,22 @@ type pushSends struct {
 	srcs   []string
 }
 
+// commitID matches a word that may be an abbreviated or full commit id.
+var commitID = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
+
 // pushValueOptions are git push options whose value is the next word.
 var pushValueOptions = map[string]bool{"-o": true, "--push-option": true}
 
 // pushPlainOptions are git push options that do not change which refs or
-// commits it sends.
+// commits it sends. A force and --follow-tags are left to HEAD, as
+// pushesOnlyPublished leaves them.
 var pushPlainOptions = map[string]bool{
-	"-f": true, "--force": true, "--force-with-lease": true, "--no-force-with-lease": true,
-	"--force-if-includes": true, "--no-force-if-includes": true, "-u": true, "--set-upstream": true,
+	"--no-force-with-lease": true, "--no-force-if-includes": true, "-u": true, "--set-upstream": true,
 	"-n": true, "--dry-run": true, "-q": true, "--quiet": true, "-v": true, "--verbose": true,
 	"--progress": true, "--no-progress": true, "--verify": true, "--no-verify": true,
 	"--atomic": true, "--no-atomic": true, "--porcelain": true, "--signed": true, "--no-signed": true,
 	"--thin": true, "--no-thin": true, "-4": true, "-6": true, "--ipv4": true, "--ipv6": true,
-	"--follow-tags": true, "--no-follow-tags": true, "--recurse-submodules=no": true,
+	"--no-follow-tags": true, "--recurse-submodules=no": true,
 	"--recurse-submodules=check": true, "--no-recurse-submodules": true,
 }
 
@@ -83,12 +87,11 @@ func readPushSends(args argv) *pushSends {
 			positional = append(positional, word)
 		case pushValueOptions[word]:
 			i++
-		case pushPlainOptions[word], strings.HasPrefix(word, "--push-option="),
-			strings.HasPrefix(word, "--force-with-lease="), strings.HasPrefix(word, "--signed="):
+		case pushPlainOptions[word], strings.HasPrefix(word, "--push-option="), strings.HasPrefix(word, "--signed="):
 		case word == "-d" || word == "--delete":
 			deleting = true
-		case !strings.HasPrefix(word, "--") && strings.Trim(word[1:], "fnqvu46d") == "":
-			// Bundled short flags: -fu.
+		case !strings.HasPrefix(word, "--") && strings.Trim(word[1:], "nqvu46d") == "":
+			// Bundled short flags: -du.
 			deleting = deleting || strings.Contains(word, "d")
 		default:
 			// --all, --tags, --mirror, --prune, --repo, --exec, ...
@@ -112,9 +115,14 @@ func readPushSends(args argv) *pushSends {
 		if deleting {
 			continue
 		}
-		spec = strings.TrimPrefix(spec, "+")
-		src, dst, _ := strings.Cut(spec, ":")
+		src, dst, colon := strings.Cut(spec, ":")
 		switch {
+		case strings.HasPrefix(spec, "+"):
+			// A forced spec is left to HEAD.
+			return nil
+		case !colon && commitID.MatchString(src):
+			// A commit with no destination names no ref to update.
+			return nil
 		case src == "" && dst == "":
 			// : pushes the matching branches, which this does not list.
 			return nil
@@ -163,8 +171,10 @@ func gateSends(root string, head bool, sends []pushSends) error {
 // already has sends no new code and passes; HEAD is judged as gateTree does;
 // any other commit needs a passing check of its own tree.
 func gateSource(root, remote, src string) error {
-	commit, err := gitx.Run(root, "rev-parse", "--verify", "--quiet", "--end-of-options", src+"^{commit}")
-	if err != nil {
+	// Read as the push sends it: a replace ref could swap a tag's target.
+	out, err := gitx.RunBytes(root, asPushed(), "rev-parse", "--verify", "--quiet", "--end-of-options", src+"^{commit}")
+	commit := strings.TrimSpace(string(out))
+	if err != nil || commit == "" {
 		// Not a commit here (git push will refuse it, or it names a tree
 		// or blob): judged on HEAD as before.
 		return gateTree(root)
@@ -189,33 +199,31 @@ func gateSource(root, remote, src string) error {
 	return unreviewedSource{fmt.Errorf("slopcop: push blocked: this push sends %s (commit %s), which the remote %s does not have yet, and its tree %s in %s has no passing slopcop check. The gate judges the commits a push sends, not HEAD: check out that commit, run `slopcop check` there until it approves the tree (see the slopcop skill), then push; or push a commit that passed, or one the remote already has", src, commit, remote, tree, root)}
 }
 
-// onRemote reports whether commit is already on remote, as far as its
-// remote-tracking branches tell: the push then sends no new commits. A remote
-// given as a URL, or one not configured, is not looked up, nor is one that
-// pushes somewhere other than it fetches from (a pushurl, pushInsteadOf), as
-// its tracking branches describe another repository. The tracking branches
-// are as of the last fetch: this is a guard for an agent's workflow, not a
-// security boundary.
+// onRemote reports whether every repository a push to remote reaches already
+// has commit, so the push sends no new commits. As for pushesOnlyPublished,
+// it asks each push URL (ls-remote, see hasCommits) rather than trusting
+// local remote-tracking refs, which a command line can write. A remote given
+// as a URL, or one not configured, is not looked up, since a pushInsteadOf
+// may rewrite it where ls-remote would not.
 func onRemote(root, remote, commit string) bool {
 	if remote == "" || strings.ContainsAny(remote, "/:*?[\\") {
 		return false
 	}
-	fetch, err := gitx.Run(root, "remote", "get-url", "--all", "--", remote)
-	if err != nil {
+	urls, err := gitx.Run(root, "remote", "get-url", "--push", "--all", "--", remote)
+	if err != nil || urls == "" {
 		return false
 	}
-	push, err := gitx.Run(root, "remote", "get-url", "--push", "--all", "--", remote)
-	if err != nil || push != fetch || strings.Contains(fetch, "\n") {
-		// Several URLs: git fetches from the first and pushes to each.
-		return false
+	for url := range strings.SplitSeq(urls, "\n") {
+		if !hasCommits(root, url, []string{commit}) {
+			return false
+		}
 	}
-	out, err := gitx.Run(root, "rev-list", "-n", "1", commit, "--not", "--glob=refs/remotes/"+remote+"/*")
-	return err == nil && out == ""
+	return true
 }
 
 // sendsQuiet are commands that may sit on a line beside its pushes without
 // moving a ref the pushes name: cd, and filters of their output.
-var sendsQuiet = map[string]bool{"cd": true, "pushd": true, "popd": true, "true": true, "tail": true, "head": true, "grep": true, "cat": true}
+var sendsQuiet = map[string]bool{"cd": true, "pushd": true, "popd": true, "tail": true, "head": true, "grep": true, "cat": true}
 
 // onlyPushes reports whether every command on a line is a plain push or one
 // of sendsQuiet. The gate reads refs before the line runs, so only then do

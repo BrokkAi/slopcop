@@ -201,19 +201,23 @@ its version; in a clone, `make install` stamps the version from `git describe`.
 
 ## Set it up in an agent
 
-The binary carries two agent skills. `slopcop` teaches a coding agent how
-to check a change. `slopcop-audit` audits code that has already landed: it
-splits a commit range into module slices and checks them in parallel with
-hosted checks, then triages the findings into a fix plan. The binary also
-carries automatic check and push-gate hooks for Claude Code, Codex, Grok and
-GitHub Copilot CLI.
-Run `slopcop init` once for the machine. It installs both skills into the
+The binary carries three agent skills. `slopcop` teaches a coding agent how
+to check a change. `slopcop-audit` audits the code already in a repository, once,
+when an existing codebase starts using SlopCop: it proposes what to exclude,
+runs `slopcop audit`, which splits the code into check-sized slices, and
+triages the findings into a fix plan.
+`slopcop-build-or-adopt` works at planning time: before the agent builds
+something new, it considers whether a maintained library, open-source project
+or hosted service already does it, and says so once when one clearly fits. The
+binary also carries automatic check and push-gate hooks for Claude Code,
+Codex, Grok and GitHub Copilot CLI.
+Run `slopcop init` once for the machine. It installs the skills into the
 user-level directories below and names what it did:
 
 | Location | Harness |
 | --- | --- |
-| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/` | Codex, Grok, Copilot CLI and other agents |
-| `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/` | Claude Code and other agents |
+| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/`, `~/.agents/skills/slopcop-build-or-adopt/` | Codex, Grok, Copilot CLI and other agents |
+| `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/`, `~/.claude/skills/slopcop-build-or-adopt/` | Claude Code and other agents |
 
 It leaves tracked files alone. A command run inside a checkout also removes
 the hooks, skills and `.git/info/exclude` entries written by the earlier
@@ -269,6 +273,16 @@ names (such as the source of a `cp -r`). It is installed machine-wide
 but only enforces a repository
 after SlopCop has created review state there. A repository that has never been
 checked is left alone.
+
+A push that sends only commits the remote already has goes through whatever
+HEAD holds, since it adds nothing to the remote: a release that sends a commit
+already on `main` to a deploy branch, as in `git push origin <sha>:refs/heads/staging`.
+The gate reads only the plain form, one `git [-C dir] push <remote> <src>:<dst>...`
+command to a configured remote, with no force, glob or option that widens what
+is sent, and asks every URL the push goes to (`git ls-remote` of each push URL)
+which commits it has, never the
+local remote-tracking refs. Any other push, or a remote that does not answer, is
+judged on HEAD's tree as before.
 
 The gate judges a command line before any of it runs, so it credits an
 override on the same line only where it can tell what that override approves.
@@ -701,12 +715,23 @@ slopcop check --include config/settings.json --include 'models/**/*.json'
 ```
 
 Patterns are relative to the repository root; quote globs so the shell does
-not expand them. They only override the size filter and do not exclude other
+not expand them. They override the size filter and do not exclude other
 changed source files. Service payload limits still apply to the resulting patch.
 
 Changed files that `.bifrostignore` or `[check] exclude` keep out of every
 check are left out of the upload and local review too, listed in
-`omittedFiles` with reason `excluded`; `--include` does not bring them back.
+`omittedFiles` with reason `excluded`. `--include` brings such a file back into
+the local review only: the service reads the exclusions itself, so no hosted
+policy checks it. This lets a reviewer read, say, the scripts and docs beside
+deliberately rule-breaking fixtures without changing the team's config:
+
+```console
+slopcop check --include 'research/**/*.py' --include 'research/**/*.md'
+```
+
+The report marks each such file `reviewed: true` in `omittedFiles`, and the
+human output lists them apart. A static-only check has no review to read them,
+and says so.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits

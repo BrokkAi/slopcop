@@ -166,8 +166,11 @@ name the unverified files to the user.
 
 Use repeatable `--include` paths or globs when particular data files need review,
 for example `--include config/settings.json --include 'models/**/*.json'`.
-Patterns are repository-relative and only override the size filter; they do
-not restrict the remaining source scope. Quote globs so the shell does not
+Patterns are repository-relative and override the size filter; they do not
+restrict the remaining source scope. A path `.bifrostignore` or `[check] exclude`
+keeps out of checks is brought back into the local review only, never the
+hosted policies, and `omittedFiles` marks it `reviewed: true`; use this when a
+change's code or docs sit in an excluded folder, rather than editing the config. Quote globs so the shell does not
 expand them. Including either path of a rename includes the complete rename.
 The service's overall payload limit still applies. Reviewers read the filtered
 captured diff; approval and overrides still bind the complete snapshot identity.
@@ -246,6 +249,10 @@ goes out even when nothing changed: an empty patch is a real check, not a skip.
 Its report has `"emptyChange": true` and stderr says so; a `clean` status then
 means nothing was checked, not that the work passed. `--if-enabled` is the one
 skip: it sends nothing when the workspace has disabled the repository.
+
+A check covers a change. To check code that was already in the repository
+before SlopCop, such as when a codebase is first added, use `slopcop audit`
+and the `slopcop-audit` skill instead of widening a check's base.
 
 When you check work you have already committed, pass `--base` with the branch
 the change targets, such as the PR's base (`--base origin/main`), instead of
@@ -580,6 +587,10 @@ tree can be approved. The override holds in this clone until undone, so run
 a P0 or P1, a security problem, or a bug in what the change adds. Count the
 rounds from the first review of this change, not from the user's last
 message.
+`review.convergence` counts them for you: `round`, and how many findings are
+`new`, `stillOpen` or `reraised` (a point you already changed the code for).
+A reraised finding whose fix you checked and still hold is a reason to
+override it, not to change the code again.
 
 When a hosted static finding is a false positive, run `slopcop ignore <id>`
 with its id. For a local review finding, whose id starts with `rv-`, run

@@ -87,8 +87,10 @@ func TestInitInstallsOnceAndMigratesLegacyRepository(t *testing.T) {
 	for _, p := range []string{
 		".agents/skills/slopcop/SKILL.md",
 		".agents/skills/slopcop-audit/SKILL.md",
+		".agents/skills/slopcop-build-or-adopt/SKILL.md",
 		".claude/skills/slopcop/SKILL.md",
 		".claude/skills/slopcop-audit/SKILL.md",
+		".claude/skills/slopcop-build-or-adopt/SKILL.md",
 		".claude/settings.json",
 		".codex/hooks.json",
 		".grok/hooks/slopcop.json",
@@ -235,8 +237,8 @@ func TestBundledSkillIsDiscoverable(t *testing.T) {
 	}
 }
 
-// The audit skill ships its planner script and the frontmatter a harness
-// reads to find it.
+// The audit skill ships the frontmatter a harness reads to find it, and no
+// script: `slopcop audit` plans and sends the slices.
 func TestBundledAuditSkillIsDiscoverable(t *testing.T) {
 	files, err := bundledSkillFiles(auditSkillName)
 	if err != nil {
@@ -246,13 +248,45 @@ func TestBundledAuditSkillIsDiscoverable(t *testing.T) {
 	for _, file := range files {
 		got[filepath.ToSlash(file.relative)] = string(file.data)
 	}
-	for _, want := range []string{"SKILL.md", "agents/openai.yaml", "scripts/window.py"} {
+	for _, want := range []string{"SKILL.md", "agents/openai.yaml"} {
 		if _, ok := got[want]; !ok {
 			t.Errorf("the audit skill lacks %s", want)
 		}
 	}
+	for name := range got {
+		if strings.HasPrefix(name, "scripts/") {
+			t.Errorf("the audit skill still ships %s", name)
+		}
+	}
+	if !strings.Contains(got["SKILL.md"], "slopcop audit --plan") {
+		t.Error("the audit skill does not plan with `slopcop audit --plan`")
+	}
 	frontmatter := strings.SplitN(got["SKILL.md"], "---\n", 3)[1]
 	for _, want := range []string{"name: slopcop-audit\n", "description: "} {
+		if !strings.Contains(frontmatter, want) {
+			t.Errorf("frontmatter %q lacks %q", frontmatter, want)
+		}
+	}
+}
+
+// The build-or-adopt skill is found by its description alone, at planning
+// time, so the description has to say when to load it and when not to.
+func TestBundledBuildOrAdoptSkillIsDiscoverable(t *testing.T) {
+	files, err := bundledSkillFiles(buildOrAdoptSkillName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, file := range files {
+		got[filepath.ToSlash(file.relative)] = string(file.data)
+	}
+	for _, want := range []string{"SKILL.md", "agents/openai.yaml"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("the build-or-adopt skill lacks %s", want)
+		}
+	}
+	frontmatter := strings.SplitN(got["SKILL.md"], "---\n", 3)[1]
+	for _, want := range []string{"name: slopcop-build-or-adopt\n", "description: ", "Use when planning", "Not for bug fixes"} {
 		if !strings.Contains(frontmatter, want) {
 			t.Errorf("frontmatter %q lacks %q", frontmatter, want)
 		}
