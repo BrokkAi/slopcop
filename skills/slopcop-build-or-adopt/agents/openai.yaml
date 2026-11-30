@@ -1,0 +1,4 @@
+interface:
+  display_name: "SlopCop build or adopt"
+  short_description: "Suggest existing libraries and tools before building"
+  default_prompt: "Use $slopcop-build-or-adopt to check whether a maintained library or tool already does what I am about to build, and compare it with building it."
