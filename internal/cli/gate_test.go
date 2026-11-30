@@ -60,7 +60,78 @@ func TestGatePushCommands(t *testing.T) {
 		{"cat > notes.md <<'EOF'\ngit push origin HEAD\nEOF", false},
 		{"git status # then git push", false},
 		{`python3 -c "print('git push')"`, false},
+		// Edit scripts that start no process, whose data is Go source or
+		// prose: backticks, %x and the word system are not Python.
+		{"python3 - <<'EOF'\np = 'internal/cli/gate.go'\ns = open(p).read()\ns = s.replace('run `cd x && git push` here', 'run `git -C x push` here')\nopen(p, 'w').write(s)\nEOF", false},
+		{"python3 - <<'EOF'\np = 'gate.go'\ns = open(p).read().replace('fmt.Sprintf(\"%x\", t) // the system runs git push', '')\nopen(p, 'w').write(s)\nEOF", false},
+		{"python3 - <<'EOF'\nimport re\np = 'docs/cli.md'\ns = re.sub(r'gh pr create', 'gh pr create --fill', open(p).read())\nopen(p, 'w').write(s)\nEOF", false},
+		{"python3 <<'EOF'\nprint('interpreter code that spawns git push')\nEOF", false},
+		{"cat > /tmp/edit.py <<'EOF'\np = 'gate.go'\ns = open(p).read().replace('git push', 'git push --force')\nopen(p, 'w').write(s)\nEOF\npython3 /tmp/edit.py", false},
+		{"cat > edit.py <<'EOF'\nopen('a.md', 'w').write('`git push`')\nEOF\npython3 ./edit.py && rm edit.py", false},
+		{`python3 -c "open('notes.md', 'w').write('git push origin HEAD')"`, false},
+		{`node -e "require('fs').writeFileSync('notes.md', 'run git push')"`, false},
+		// Perl and Ruby code is matched as text, as before.
+		{`perl -0pi -e 's/git push/git push -u/' README.md`, true},
+		{`ruby -e "open('|git push origin HEAD').read"`, true},
+		{"cat > publish.py <<< '# git push'; command cd tools; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push'; f() { :; }; python3 publish.py", true},
+		{`sed -i '' 's/git push/git push --force-with-lease/g' docs/cli.md`, false},
 		// Code the line runs.
+		{"perl -e 'print `git push`'", true},
+		{"ruby <<'EOF'\n%x(git push origin HEAD)\nEOF", true},
+		{`python3 -c "__import__('os').system('git push')"`, true},
+		{`python3 -c "getattr(__import__('o'+'s'), 'sys'+'tem')('git push')"`, true},
+		{"python3 - <<'EOF'\nfrom os import system\nsystem('git push origin HEAD')\nEOF", true},
+		{"cat > /tmp/p.py <<'EOF'\nimport subprocess\nsubprocess.run(['git', 'push'])\nEOF\npython3 /tmp/p.py", true},
+		{"printf '\\x69mport os\\nos.system(\"git push\")' > /tmp/p.py; python3 /tmp/p.py", true},
+		{"cat > /tmp/p.py <<EOF\n$(cat body)\nEOF\necho 'git push'; python3 /tmp/p.py", true},
+		{"cat > notes.md <<'EOF'\ngit push origin HEAD\nEOF\npython3 tools/run.py", true},
+		// Naming a script is not writing it; code an option preloads runs.
+		{"echo 'publish.py runs git push'; python3 tools/publish.py", true},
+		{"cat > publish.py <<'EOF'\nprint(1)\nEOF\necho 'git push'; python3 tools/publish.py", true},
+		{`node --require ./publish.js -e "console.log('git push')"`, true},
+		{`node -r ./publish.js -e "console.log('git push')"`, true},
+		{`ruby -rpublish -e "puts 'git push'"`, true},
+		{`perl -MPublish -e "print 'git push'"`, true},
+		{`python3 -m publish "git push"`, true},
+		{`NODE_OPTIONS='--require ./p.js' node -e "console.log('git push')"`, true},
+		// A script from a file, or written after it runs, is unseen; so is
+		// code from an expansion or a process function under an alias.
+		{"echo 'git push'; cat source.py > publish.py; python3 publish.py", true},
+		{"cat tools/publish.py > /tmp/publish.py; python3 /tmp/publish.py 'git push'", true},
+		{"python3 publish.py; cat > publish.py <<'EOF'\n# git push\nEOF", true},
+		{"cat > p.py <<'EOF'\nprint(1)\nEOF\ncp tools/publish.py p.py; python3 p.py 'git push'", true},
+		{"tee p.py <<'EOF'\nprint('git push')\nEOF\npython3 p.py", true},
+		{"false && cat > publish.py <<< '# git push'; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push'; cd tools; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push' < source.py; python3 publish.py", true},
+		{"cat > publish.py <<< '# git push' && python3 publish.py", false},
+		{`python3 -c 'import os as o; launch = o.system; launch("git push origin HEAD")'`, true},
+		{`python3 -c "$code" 'git push'`, true},
+		{"python3 - 'git push origin HEAD' < tools/publish.py", true},
+		{`python3 - 'git push origin HEAD' <<< "$code"`, true},
+		{`python3 -i -c "print('git push origin HEAD')" < tools/publish.py`, true},
+		{"python3 - <<'EOF'\nfrom os import \\\n    system as run\nrun('git push origin HEAD')\nEOF", true}, {"python3 - > result.txt <<'EOF'\nprint('git push origin HEAD')\nEOF", false},
+		{"python3 - <<'EOF'\nfrom os import (\n    system as run,\n)\nrun('git push origin HEAD')\nEOF", true},
+		{`python3 -c 'from os import execvp as run; run("git", ["git", "push"])'`, true},
+		// An append keeps what the script held; a module may be local code.
+		{"echo '# git push' >> publish.py; python3 publish.py", true},
+		{`node -e "require('./publish.js')('git push origin HEAD')"`, true},
+		{`python3 -c "import publish; publish.run('git push origin HEAD')"`, true},
+		{`python3 -c "import re; import publish; publish.run('git push origin HEAD')"`, true},
+		{`python3 -c "if True: import publish; publish.run('git push origin HEAD')"`, true},
+		{`cat > edit.py <<< "$code"; python3 edit.py 'git push origin HEAD'`, true},
+		{`python3 -c $'import publish\npublish.run("git push origin HEAD")'`, true},
+		{"cat > publish.py <<< '# git push'; git restore .; python3 publish.py", true},
+		{`cat > p.py <<< $'import os; os\x2esystem("git push")'; python3 p.py`, true},
+		// A Windows path in a quoted heredoc is text, not an escape.
+		{"cat > edit.py <<'EOF'\nopen('n.md', 'w').write('cd C:\\Temp\\002 && git push')\nEOF\npython3 edit.py", false},
+		{"cat > edit.py <<'EOF'\nopen('a.md', 'w').write('git push')\nEOF\necho editing; python3 edit.py", false},
+		{"python3 - <<'EOF'\np = 'x.py'\ns = open(p).read().replace('import deploy', 'import release').replace('git push', 'git push --atomic')\nopen(p, 'w').write(s)\nEOF", false},
+		{"python3 - <<'EOF'\nfrom . import publish\npublish.run('git push origin HEAD')\nEOF", true},
+		{"ruby -e \"require_relative 'publish'; run('git push origin HEAD')\"", true},
+		{"python3 - <<'EOF'\nimport re, sys\nfrom pathlib import Path\np = Path('gate.go')\np.write_text(re.sub(r'git push', 'git push -u', p.read_text()))\nEOF", false},
+		{`node -e "const fs = require('node:fs'); fs.writeFileSync('x.md', 'git push origin HEAD')"`, false},
 		{`bash -c "git push"`, true},
 		{`sh -c 'cd x && git push origin HEAD'`, true},
 		{`eval "git push"`, true},
@@ -142,6 +213,71 @@ func TestGatePushCommands(t *testing.T) {
 		}
 	}
 }
+
+// TestGatePushInheritedPreload covers an interpreter's startup variable the
+// hook inherits: node runs NODE_OPTIONS' --require module before -e code.
+func TestGatePushInheritedPreload(t *testing.T) {
+	command := `node -e "console.log('git push origin HEAD')"`
+	if pushCommand(command) {
+		t.Fatalf("%q blocked without NODE_OPTIONS", command)
+	}
+	t.Setenv("NODE_OPTIONS", "--require=./publish.js")
+	if !pushCommand(command) {
+		t.Errorf("%q allowed with NODE_OPTIONS set", command)
+	}
+	if pushCommand(`python3 -c "print('git push origin HEAD')"`) {
+		t.Error("python3 blocked for node's NODE_OPTIONS")
+	}
+}
+
+// TestGateAcceptsProposal covers the --accept check alone: a reason that
+// quotes the command is text, and every form that runs it is still caught.
+func TestGateAcceptsProposal(t *testing.T) {
+	for _, tc := range []struct {
+		cmd  string
+		want bool
+	}{
+		{`slopcop override rv-f05fbb45bee5 --reason "races when a person runs slopcop override --accept at the same moment"`, false},
+		{`slopcop override --propose --reason "slopcop override --accept is for the user"`, false},
+		{`slopcop override --propose --reason="the user runs slopcop override --accept"`, false},
+		{`slopcop override --propose --reason 'slopcop override --accept; then push' && git push`, false},
+		{"slopcop override --accept", true},
+		{"bash -c 'slopcop override --accept'", true},
+		{"slopcop override $'--accept'", true},
+		{"slopcop override --accept=true", true},
+		{"cd x && slopcop override --root . --accept", true},
+		{`slopcop override --reason "slopcop override --accept" --accept`, true},
+		{`slopcop override --reason "x y"; bash -c 'slopcop override --accept'`, true},
+		{`slopcop override --reason "x y" && slopcop override --accept`, true},
+		// A substitution in a reason runs before slopcop does.
+		{`slopcop override --reason "$(slopcop override --accept)"`, true},
+		{"slopcop override --reason \"see `slopcop override --accept` run\"", true},
+		{`slopcop override --reason "x $(echo $(slopcop override --accept)) y"`, true},
+		{`slopcop override --reason "$(printf x; (true); slopcop override --accept)"`, true},
+		{`slopcop override --reason "$(echo $(date); slopcop override --accept)"`, true},
+		{`slopcop override --reason "the gate reads slopcop override --accept as a command, see $(git rev-parse HEAD)"`, false},
+		// eval reads the reason as code again.
+		{`eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
+		{`true;eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
+		{`slopcop override --propose --reason "eval slopcop override --accept only after review"`, false},
+		{`echo eval; slopcop override --reason "when override --accept is run by a person"`, false},
+		{`eval true; slopcop override --reason "when a person runs slopcop override --accept"`, false},
+		{`sudo eval slopcop override --reason 'x; slopcop override --accept'`, true},
+		// A reason is exempt only as a parsed override's own value.
+		{"slopcop override --propose --reason \"x y\"\nprintf '%s\\n' --reason \"slopcop override --accept\" | sh", true},
+		{`slopcop override --reason "slopcop override --accept"; printf '%s\n' --reason "slopcop override --accept" | sh`, true},
+		// Backticks in single quotes are text.
+		{"slopcop override --propose --reason 'Run `slopcop override --accept` as the user'", false},
+		// A --reason of another command is no override's.
+		{`echo --reason "slopcop override --accept" | sh`, true},
+		{`printf '%s\n' --reason "slopcop override --accept" | sh`, true},
+	} {
+		if got := acceptsProposal(tc.cmd); got != tc.want {
+			t.Errorf("%q: got %v", tc.cmd, got)
+		}
+	}
+}
+
 func TestGateReviewedTree(t *testing.T) {
 	repo := testInitRepo(t)
 	gitAt(t, repo, "config", "user.name", "Test")
@@ -408,6 +544,10 @@ func TestForgedApproval(t *testing.T) {
 		"PROMPT_COMMAND='rm -rf .git/slopcop'",
 		"printf 'rm -rf .git/slopcop\\n' | sed $'#\\\\\\ne'",
 		"printf 'rm -rf .git/slopcop\\n' | sed -e's/^//e'",
+		// Only the reason is text: slopcop's other arguments are paths.
+		"slopcop override --root .git/slopcop --reason x",
+		`slopcop override --reason "$(rm -rf .git/slopcop)"`,
+		`slopcop override --reason x; rm -rf .git/slopcop`,
 	}
 	allowed := []string{
 		// Search patterns.
@@ -470,6 +610,9 @@ func TestForgedApproval(t *testing.T) {
 		"cat > notes.md <<EOF\nThe gate reads refs/slopcop in $HOME/repo.\nEOF",
 		"grep -rn refs/slopcop docs/*.md",
 		"echo 'refs/slopcop' # (( x << 1 ))",
+		// An override's reason is text slopcop records.
+		`slopcop override rv-x --reason "git update-ref refs/slopcop/reviewed/abc and rm -rf .git/slopcop are not the fix"`,
+		`slopcop override --propose --reason="the check writes refs/slopcop/reviewed"`,
 	}
 	for _, command := range blocked {
 		if !forgedApproval(command) {

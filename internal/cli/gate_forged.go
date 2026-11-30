@@ -33,6 +33,7 @@ import (
 //   - git commit: the message is text; git log: the --grep, -S, -G, --author
 //     and --committer values are. A global option such as -c core.editor
 //     may not hold an expansion.
+//   - slopcop: the --reason value is text; the rest may be paths.
 //   - bash -c, sh, eval and a heredoc fed to a shell: the code is read again
 //     by these rules.
 //   - python, node, ruby and perl code from -c, -e or a heredoc, not fed by
@@ -258,6 +259,10 @@ func forgedSegment(cmd *shellCmd, depth int) bool {
 		return args.anyProtected(scripts)
 	case name == "git":
 		return forgedGit(args)
+	case name == "slopcop":
+		// slopcop owns the state; its --reason is text it records, and any
+		// other argument may be a path.
+		return args.anyProtected(optionValues(args.vals, "", "--reason"))
 	case awkCommands[name]:
 		// The program is text unless it can run a command, write a file
 		// or read one by name; the rest are paths.

@@ -69,6 +69,12 @@ func TestPushTargetsFollowCdAndGitC(t *testing.T) {
 		// A script on disk runs in a process of its own and cannot move
 		// the shell.
 		{"python3 tools/check.py && git push", []string{a}},
+		// Interpreter code that starts no process cannot push or move the
+		// shell, whatever pushes its data names.
+		{`python3 -c "print(1)" && git push`, []string{a}},
+		{"python3 - <<'EOF'\np = 'gate.go'\ns = open(p).read().replace('cd " + b + " && git push', '`git -C x push`')\nopen(p, 'w').write(s)\nEOF\ngit push", []string{a}},
+		{"cat > /tmp/edit.py <<'EOF'\nopen('notes.md', 'w').write('cd " + b + " && git push')\nEOF\npython3 /tmp/edit.py && git push", []string{a}},
+		{"node -e \"require('fs').writeFileSync('x.md', 'git -C " + b + " push')\" && git push", []string{a}},
 		{"bash scripts/check.sh && git push", []string{a}},
 		{"bash scripts/check.sh -s && git push", []string{a}},
 		{"bash +s scripts/check.sh && git push", []string{a}},
@@ -258,7 +264,16 @@ func TestPushTargetsCannotReadEveryDirectory(t *testing.T) {
 		"bash -c 'cd " + b + "; g\"it\" push'",
 		"bash -c 'cd " + b + "; \"git\" push'",
 		"bash -c cat <<< 'hello'; git push",
-		`python3 -c "print(1)" && git push`,
+		`python3 -c "import os; os.chdir('x'); os.system('make')" && git push`,
+		"python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['git', '-C', '" + b + "', 'push'])\nEOF",
+		"perl -e 'print `git -C " + b + " push`' && git push",
+		// A script the line writes that starts a process, or that an escape
+		// or expansion may hide one in; and a script on disk.
+		"cat > /tmp/p.py <<'EOF'\nimport os; os.system('git -C " + b + " push')\nEOF\npython3 /tmp/p.py",
+		"printf '\\x69mport os\\n' > /tmp/p.py; printf 'git -C " + b + " push' >> /tmp/p.py; python3 /tmp/p.py",
+		"cat > /tmp/p.py <<EOF\n$(cat cmds)\nEOF\necho 'git -C " + b + " push'; python3 /tmp/p.py",
+		"cat > notes.md <<'EOF'\ngit -C " + b + " push origin HEAD\nEOF\npython3 tools/check.py",
+		"PYTHONSTARTUP=x python3 -c 'print(1)' && git -C " + b + " push",
 		"{ bash -c 'source /dev/stdin'; } <<'EOF'\ncd " + b + "\ngit push origin HEAD\nEOF",
 		"env -u bash bash -c 'git -C " + b + " push'",
 		"bash -s arg <<'EOF'\ngit -C " + b + " push origin HEAD\nEOF",

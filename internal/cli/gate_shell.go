@@ -61,6 +61,11 @@ type shellCmd struct {
 	// its heredocs ends: a delimiter that is not a plain word, or an
 	// unquoted body that continues a line with a backslash.
 	unsure bool
+	// at is where the command's statement starts in the source.
+	at int
+	// stdinFile says a redirection gives the command a file or descriptor
+	// on stdin (< x.py, <&3), which it reads instead of a heredoc before it.
+	stdinFile bool
 }
 
 // stdin is the text the command reads on stdin from its heredocs and
@@ -229,7 +234,7 @@ func (c *cmdCollector) stmt(s *syntax.Stmt, pipe bool) {
 // (nil when it has none); and whether the commands inside it read a pipe
 // or the compound command's heredoc or here-string.
 func (c *cmdCollector) simple(s *syntax.Stmt, pipe bool) (*shellCmd, bool) {
-	cmd := &shellCmd{pipe: pipe}
+	cmd := &shellCmd{pipe: pipe, at: int(s.Pos().Offset())}
 	var raw []string
 	for _, r := range s.Redirs {
 		raw = append(raw, c.redirect(cmd, r))
@@ -336,6 +341,9 @@ func (c *cmdCollector) stdinBody(r *syntax.Redirect) string {
 // heredoc body.
 func (c *cmdCollector) redirect(cmd *shellCmd, r *syntax.Redirect) string {
 	raw := c.src[r.Pos().Offset():r.Word.End().Offset()]
+	if (r.N == nil || r.N.Value == "0") && (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut || r.Op == syntax.DplIn) {
+		cmd.stdinFile = true
+	}
 	switch r.Op {
 	case syntax.Hdoc, syntax.DashHdoc:
 		body := ""
