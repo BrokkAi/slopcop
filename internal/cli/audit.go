@@ -1,0 +1,588 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/BrokkAi/slopcop/internal/config"
+	"github.com/BrokkAi/slopcop/internal/report"
+	"github.com/BrokkAi/slopcop/internal/service"
+	"github.com/spf13/cobra"
+)
+
+// An audit sends several billed checks, so by default it stops after this
+// many and names the slices left; it runs a few at a time so one audit does
+// not crowd the workspace's other checks.
+const (
+	auditDefaultChecks   = 8
+	auditDefaultParallel = 2
+	auditMaxParallel     = 4
+)
+
+const auditLong = `Audit code that is already in the repository, not only a change.
+
+A check reports findings on the lines a change writes. An audit names files
+instead: each is checked as it stands, and every line counts as written, so
+its findings are listed as new. Use it once, when an existing codebase starts
+using SlopCop; after that, checks cover each change as it is made.
+
+The files are split into slices that each fit one hosted check, along the
+module map in .slopcop/audit-modules.json when there is one and along
+directories otherwise. Every slice is one billed check. --plan prints the
+slices and sends nothing. Paths the repository's .bifrostignore files and
+[check] exclude leave out are not audited, and neither are binary, generated
+or very large files.
+
+With no path, the whole repository is audited. Paths are relative to the
+repository root. An audit never approves a tree for push and runs no local
+review.`
+
+type auditOptions struct {
+	check     checkOptions
+	planOnly  bool
+	slices    []string
+	maxBytes  int64
+	maxFiles  int
+	maxChecks int
+	parallel  int
+	modules   string
+	exclude   []string
+}
+
+func newAuditCommand(serviceURL *string, version string) *cobra.Command {
+	opts := &auditOptions{}
+	command := &cobra.Command{
+		Use:   "audit [path...]",
+		Short: "Check existing code, split into check-sized slices",
+		Long:  auditLong,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runAudit(cmd, opts, args, *serviceURL, version)
+		},
+	}
+	flags := command.Flags()
+	flags.StringVar(&opts.check.root, "root", ".", "repository path to audit")
+	flags.BoolVar(&opts.planOnly, "plan", false, "print the slices the audit would send, and send nothing")
+	flags.StringArrayVar(&opts.slices, "slice", nil, "run only this slice of the plan, by name (repeatable)")
+	flags.IntVar(&opts.maxChecks, "max-checks", auditDefaultChecks, "send at most this many checks, then name the slices left")
+	flags.IntVar(&opts.parallel, "parallel", auditDefaultParallel, "how many checks to run at once (at most 4)")
+	flags.Int64Var(&opts.maxBytes, "max-bytes", auditDefaultMaxBytes, "most source bytes in one slice (the service's limit is 4 MiB)")
+	flags.IntVar(&opts.maxFiles, "max-files", auditDefaultMaxFiles, "most files in one slice (the service's limit is 2,000)")
+	flags.StringVar(&opts.modules, "modules", "", "module map to slice along (default: "+auditModulesPath+" when the repository has one)")
+	flags.StringArrayVar(&opts.exclude, "exclude", nil, "gitignore-style pattern to leave out of this audit only (repeatable); [check] exclude in .slopcop/config.toml leaves paths out of every check")
+	flags.StringVar(&opts.check.base, "base", "", "branch or revision the working tree started from (default: as for a check)")
+	flags.StringVar(&opts.check.baseExact, "base-exact", "", "exact base commit or revision, used without taking a merge base")
+	flags.StringVar(&opts.check.format, "format", "human", "report format: human or json")
+	flags.StringVar(&opts.check.failOn, "fail-on", "never", "exit 1 when a finding is at or above this level: never, finding, note, warning, or error")
+	flags.StringVar(&opts.check.certainty, "certainty", certaintyDefinite, "which findings to report: definite (proven at their location) or all (also possible and heuristic ones)")
+	flags.StringArrayVar(&opts.check.policyIDs, "policy-id", nil, "built-in policy ID (repeatable)")
+	flags.StringArrayVar(&opts.check.policyPacks, "policy-pack", nil, "policy pack (repeatable)")
+	flags.StringArrayVar(&opts.check.policyCategories, "policy-category", nil, "policy category (repeatable)")
+	flags.StringArrayVar(&opts.check.policies, "policy", nil, "repository-relative .rqlp policy file to evaluate (repeatable)")
+	flags.BoolVar(&opts.check.noDiscovery, "no-policy-discovery", false, "do not include .slopcop/policies rules automatically")
+	flags.BoolVar(&opts.check.verbose, "verbose", false, "list every file of each slice, and print each request to stderr")
+	flags.DurationVar(&opts.check.timeout, "timeout", 20*time.Minute, "how long to wait for each check; one still running then counts as pending")
+	addWorkspaceFlag(command, false, &opts.check.workspace)
+	return command
+}
+
+// auditSliceResult is one slice of a finished audit.
+type auditSliceResult struct {
+	Name    string           `json:"name"`
+	Modules []auditModuleRef `json:"modules,omitempty"`
+	Files   int              `json:"files"`
+	Bytes   int64            `json:"bytes"`
+	Exit    int              `json:"exit"`
+	Status  string           `json:"status"`
+	// Report is the slice's check report, as `slopcop check --format json`
+	// prints one.
+	Report json.RawMessage `json:"report"`
+}
+
+// auditSummary counts an audit's slices by how they ended.
+type auditSummary struct {
+	// Checks is how many checks this run sent; Planned how many the whole
+	// audit takes.
+	Checks      int `json:"checks"`
+	Planned     int `json:"planned"`
+	NewFindings int `json:"newFindings"`
+	// Incomplete, Failed and Pending count the slices that did not answer in
+	// full. Never call the audit clean while any is above zero.
+	Incomplete int `json:"incomplete"`
+	Failed     int `json:"failed"`
+	Pending    int `json:"pending"`
+}
+
+// auditScope says what the audit covers and what it leaves out, so a clean
+// result is never read as covering files that were not sent.
+type auditScope struct {
+	// Files and Bytes are what the whole plan audits.
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+	// ExcludedFiles counts what .bifrostignore, [check] exclude and
+	// --exclude leave out.
+	ExcludedFiles int `json:"excludedFiles"`
+	// SkippedFiles counts the binary, generated, large and config files left
+	// out; Skipped names the largest.
+	SkippedFiles int            `json:"skippedFiles"`
+	Skipped      []auditSkipped `json:"skipped,omitempty"`
+}
+
+func auditScopeOf(plan *auditPlan) auditScope {
+	return auditScope{Files: plan.Files, Bytes: plan.Bytes, ExcludedFiles: plan.ExcludedFiles,
+		SkippedFiles: plan.SkippedFiles, Skipped: plan.Skipped}
+}
+
+// auditReport is `slopcop audit --format json`.
+type auditReport struct {
+	Status  string             `json:"status"`
+	Base    string             `json:"base"`
+	Scope   auditScope         `json:"scope"`
+	Summary auditSummary       `json:"summary"`
+	Slices  []auditSliceResult `json:"slices"`
+	// Remaining names the slices this run did not send, for --slice.
+	Remaining []string `json:"remaining"`
+}
+
+func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFlag, version string) error {
+	format := strings.ToLower(strings.TrimSpace(opts.check.format))
+	switch format {
+	case "", report.FormatHuman:
+		format = report.FormatHuman
+	case report.FormatJSON:
+	default:
+		return fmt.Errorf("unknown format %q (expected human or json)", opts.check.format)
+	}
+	failOn := strings.ToLower(strings.TrimSpace(opts.check.failOn))
+	switch failOn {
+	case "never", failOnFinding, "note", "warning", "error":
+	default:
+		return fmt.Errorf("unknown fail-on level %q (expected never, finding, note, warning, or error)", opts.check.failOn)
+	}
+	switch certainty := strings.ToLower(strings.TrimSpace(opts.check.certainty)); certainty {
+	case "", certaintyDefinite:
+		opts.check.certainty = ""
+	case certaintyAll:
+		opts.check.certainty = certaintyAll
+	default:
+		return fmt.Errorf("unknown certainty %q (expected definite or all)", opts.check.certainty)
+	}
+	if opts.maxChecks < 1 {
+		return fmt.Errorf("--max-checks must be at least 1")
+	}
+	if opts.parallel < 1 || opts.parallel > auditMaxParallel {
+		return fmt.Errorf("--parallel must be between 1 and %d", auditMaxParallel)
+	}
+	if opts.maxBytes < 1 || opts.maxFiles < 1 {
+		return fmt.Errorf("--max-bytes and --max-files must be at least 1")
+	}
+	for i, name := range paths {
+		// `server/` and `./server` are the directory a person means.
+		paths[i] = strings.TrimSuffix(strings.TrimPrefix(name, "./"), "/")
+		if !safeRelativePath(paths[i]) {
+			return fmt.Errorf("%q is not a path inside the repository; give paths relative to its root", name)
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	// An audit is the hosted half alone: it has no change for a reviewer to
+	// read, and it never touches the push approval of the tree.
+	checkOpts := opts.check
+	checkOpts.mode = modeStatic
+	prepared, err := prepareCheck(&checkOpts, cfg, serviceFlag, version, failOn)
+	if err != nil {
+		return err
+	}
+	budget := auditBudget{
+		bytes: min(opts.maxBytes, auditServiceMaxBytes-int64(prepared.bytes)),
+		files: min(opts.maxFiles, auditServiceMaxFiles-prepared.files),
+	}
+	plan, err := planAudit(cmd.Context(), auditPlanInput{
+		root: prepared.repoRoot, base: prepared.request.BaseCommit, tree: prepared.checkedTree,
+		pathspecs: paths, exclude: opts.exclude, modules: opts.modules, budget: budget, verbose: opts.check.verbose,
+	})
+	if err != nil {
+		return err
+	}
+	plan.ChangeFiles, plan.ChangeBytes = prepared.files, prepared.bytes
+	if opts.planOnly {
+		return writeAuditPlan(cmd.OutOrStdout(), plan, format)
+	}
+	selected, remaining, err := selectAuditSlices(plan.Slices, opts.slices, opts.maxChecks)
+	if err != nil {
+		return err
+	}
+	if len(selected) == 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: no file is in scope, so nothing was audited.")
+		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: "clean", Base: plan.Base, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: []string{}}, nil, format)
+	}
+	if prepared.staticErr != nil {
+		return prepared.staticErr
+	}
+	reportOptions := report.Options{Verbose: opts.check.verbose, Certainty: opts.check.certainty, Source: treeSource(prepared.repoRoot, prepared.checkedTree)}
+	// Slices run at once and the update notice can arrive on any response,
+	// so everything written to stderr from here on takes one lock.
+	var stderrLock sync.Mutex
+	stderr := cmd.ErrOrStderr()
+	cmd.SetErr(&auditStderr{lock: &stderrLock, out: stderr})
+	static, gate := gateCheck(cmd, &checkOpts, &prepared, version)
+	if gate != gateSend {
+		// gateCheck already said why on stderr.
+		if err := report.WriteFailure(cmd.OutOrStdout(), auditGateFailure(static), format, reportOptions); err != nil {
+			return err
+		}
+		return silentExit{static.exit}
+	}
+	if prepared.request.AddRepository {
+		// A check adds a repository on its own, but an audit sends several
+		// billed checks: the person adds it first.
+		return checkFailure(cmd, &service.Error{Body: service.ErrorBody{
+			Code:    repositoryNotEnabledCode,
+			Message: "The workspace has not added this repository, and an audit sends several billed checks.",
+			Remedy:  "Run `slopcop enable` at a terminal to add it, then run the audit again.",
+		}}, format, "", reportOptions)
+	}
+	reportOptions.Workspace = prepared.client.Workspace
+	reportOptions.Service = reportedService(prepared.client.BaseURL)
+	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in %s, %d at a time. Each is one billed check.\n",
+		plural(len(selected), "slice"), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)))
+
+	outcomes := make([]staticOutcome, len(selected))
+	work := make(chan int)
+	var workers sync.WaitGroup
+	for range min(opts.parallel, len(selected)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for i := range work {
+				slice := selected[i]
+				one := prepared
+				one.request.AuditPaths = slice.paths
+				// Each slice reports through its own command, so lines from
+				// slices running at once neither interleave nor lose which
+				// slice said them.
+				sub := &cobra.Command{}
+				sub.SetContext(cmd.Context())
+				sub.SetErr(&auditStderr{lock: &stderrLock, out: stderr, prefix: "[" + slice.Name + "] "})
+				outcomes[i] = runStaticCheck(sub, &checkOpts, one, failOn)
+			}
+		}()
+	}
+	for i := range selected {
+		work <- i
+	}
+	close(work)
+	workers.Wait()
+	if cmd.Context().Err() != nil {
+		fmt.Fprintln(cmd.ErrOrStderr(), interruptedText)
+		return silentExit{interruptCode(cmd.Context())}
+	}
+
+	result := auditReport{Base: plan.Base, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: remaining,
+		Summary: auditSummary{Checks: len(selected), Planned: plan.Checks}}
+	human := make([]string, len(selected))
+	exit := service.ExitClean
+	for i, slice := range selected {
+		outcome := outcomes[i]
+		// The service says how many of the named files it took. An answer
+		// that does not account for all of them checked something else, so
+		// the slice is not complete whatever its status says.
+		unaudited := outcome.response != nil && outcome.response.Summary.AuditedFiles != len(slice.paths)
+		if unaudited {
+			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: [%s] the service answered for %d of the slice's %s, so the slice is not audited. Update slopcop, or check that the service supports audits.\n",
+				slice.Name, outcome.response.Summary.AuditedFiles, plural(len(slice.paths), "file"))
+			outcome.exit = auditExit(outcome.exit, service.ExitIncomplete)
+			if outcome.status == "clean" {
+				outcome.status = "incomplete"
+			}
+		}
+		options := reportOptions
+		options.Status = outcome.status
+		options.SizeBreakdown = outcome.sizeBreakdown
+		var machine, text bytes.Buffer
+		for _, target := range []struct {
+			out    *bytes.Buffer
+			format string
+		}{{&machine, report.FormatJSON}, {&text, report.FormatHuman}} {
+			if err := writeAuditSlice(target.out, outcome, target.format, options); err != nil {
+				return err
+			}
+		}
+		human[i] = text.String()
+		switch {
+		case outcome.response != nil:
+			result.Summary.NewFindings += outcome.response.Summary.NewFindings
+			// Findings outrank incompleteness in the exit code, so a slice
+			// with both is counted here by what the service left unanswered.
+			if unaudited || outcome.exit == service.ExitIncomplete || outcome.response.Summary.IncompletePolicies > 0 || len(outcome.response.Incomplete) > 0 {
+				result.Summary.Incomplete++
+			}
+		case outcome.pending != nil:
+			result.Summary.Pending++
+		default:
+			result.Summary.Failed++
+		}
+		exit = auditExit(exit, outcome.exit)
+		result.Slices = append(result.Slices, auditSliceResult{Name: slice.Name, Modules: slice.Modules,
+			Files: slice.Files, Bytes: slice.Bytes, Exit: outcome.exit, Status: outcome.status, Report: bytes.TrimSpace(machine.Bytes())})
+	}
+	result.Status = auditStatus(result.Summary)
+	if err := writeAuditReport(cmd.OutOrStdout(), result, human, format); err != nil {
+		return err
+	}
+	if len(remaining) > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit not sent yet (--max-checks %d): %s. Run `slopcop audit --slice <name>` for each, or raise --max-checks.\n",
+			plural(len(remaining), "slice"), opts.maxChecks, strings.Join(remaining, ", "))
+	}
+	if format == report.FormatHuman {
+		for i := len(outcomes) - 1; i >= 0; i-- {
+			if outcomes[i].response != nil {
+				warnLowCredits(cmd, outcomes[i].response)
+				break
+			}
+		}
+	}
+	return silentExit{exit}
+}
+
+// auditGateFailure is the refusal gateCheck already printed, for the report.
+func auditGateFailure(static staticOutcome) *service.Error {
+	if static.failure != nil {
+		return static.failure
+	}
+	return &service.Error{Body: service.ErrorBody{Message: "the audit could not start"}}
+}
+
+// selectAuditSlices picks the slices to send: those named, or the first
+// limit of the plan. It also returns the names of the rest.
+func selectAuditSlices(slices []auditSlice, named []string, limit int) (selected []auditSlice, remaining []string, err error) {
+	remaining = []string{}
+	if len(named) > 0 {
+		byName := map[string]auditSlice{}
+		for _, slice := range slices {
+			byName[slice.Name] = slice
+		}
+		wanted := map[string]bool{}
+		for _, name := range dedupe(named) {
+			slice, ok := byName[name]
+			if !ok {
+				return nil, nil, fmt.Errorf("the plan has no slice %q; `slopcop audit --plan` lists them", name)
+			}
+			wanted[name] = true
+			selected = append(selected, slice)
+		}
+		if len(selected) > limit {
+			return nil, nil, fmt.Errorf("%d slices were named, over --max-checks %d", len(selected), limit)
+		}
+		for _, slice := range slices {
+			if !wanted[slice.Name] {
+				remaining = append(remaining, slice.Name)
+			}
+		}
+		return selected, remaining, nil
+	}
+	for i, slice := range slices {
+		if i < limit {
+			selected = append(selected, slice)
+			continue
+		}
+		remaining = append(remaining, slice.Name)
+	}
+	return selected, remaining, nil
+}
+
+// writeAuditSlice renders one slice's outcome as a check would.
+func writeAuditSlice(w io.Writer, outcome staticOutcome, format string, options report.Options) error {
+	switch {
+	case outcome.response != nil:
+		return report.Write(w, *outcome.response, format, options)
+	case outcome.pending != nil:
+		return report.WritePending(w, *outcome.pending, format, options)
+	case outcome.failure != nil:
+		return report.WriteFailure(w, outcome.failure, format, options)
+	default:
+		return report.WriteFailure(w, &service.Error{Body: service.ErrorBody{Message: "static check failed"}}, format, options)
+	}
+}
+
+// auditExit merges two exits in the order a check ranks them: an interrupt,
+// findings, a refusal only a person can clear, a failure or an incomplete
+// check, a pending one, then clean.
+func auditExit(a, b int) int {
+	rank := func(code int) int {
+		switch code {
+		case service.ExitInterrupted:
+			return 5
+		case service.ExitFindings:
+			return 4
+		case service.ExitNeedsPerson:
+			return 3
+		case service.ExitIncomplete:
+			return 2
+		case service.ExitPending:
+			return 1
+		case service.ExitClean:
+			return 0
+		}
+		// An exit this version does not know is at least a failure.
+		return 2
+	}
+	if rank(b) > rank(a) {
+		return b
+	}
+	return a
+}
+
+// auditStatus names what the audit found first, then what kept it from
+// answering in full.
+func auditStatus(summary auditSummary) string {
+	switch {
+	case summary.NewFindings > 0:
+		return service.StatusFindings
+	case summary.Failed > 0:
+		return "failed"
+	case summary.Incomplete > 0:
+		return "incomplete"
+	case summary.Pending > 0:
+		return "pending"
+	}
+	return "clean"
+}
+
+func writeAuditReport(w io.Writer, result auditReport, human []string, format string) error {
+	if format == report.FormatJSON {
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(result)
+	}
+	for i, slice := range result.Slices {
+		fmt.Fprintf(w, "== %s: %s, %s ==\n", slice.Name, plural(slice.Files, "file"), auditSize(slice.Bytes))
+		text := strings.TrimRight(human[i], "\n")
+		if text == "" {
+			text = "Status: " + slice.Status
+		}
+		fmt.Fprintf(w, "%s\n\n", text)
+	}
+	summary := result.Summary
+	fmt.Fprintf(w, "Audit: sent %d of %s, %s", summary.Checks, plural(summary.Planned, "check"), plural(summary.NewFindings, "finding"))
+	for _, part := range []struct {
+		count int
+		label string
+	}{{summary.Incomplete, "incomplete"}, {summary.Failed, "failed"}, {summary.Pending, "still running"}} {
+		if part.count > 0 {
+			fmt.Fprintf(w, ", %d %s", part.count, part.label)
+		}
+	}
+	fmt.Fprintln(w, ".")
+	scope := result.Scope
+	if scope.ExcludedFiles > 0 || scope.SkippedFiles > 0 {
+		fmt.Fprintf(w, "Not audited: %s excluded, %s skipped as binary, generated, large or config. `slopcop audit --plan` lists them.\n",
+			plural(scope.ExcludedFiles, "file"), plural(scope.SkippedFiles, "file"))
+	}
+	return nil
+}
+
+func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
+	if format == report.FormatJSON {
+		encoder := json.NewEncoder(w)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(plan)
+	}
+	fmt.Fprintf(w, "Audit plan at %s: %s, %s, in %s. Nothing was sent.\n",
+		shortSHA(plan.Base), plural(plan.Files, "file"), auditSize(plan.Bytes), plural(plan.Checks, "check"))
+	fmt.Fprintf(w, "Each slice holds at most %s and %s.\n", plural(plan.MaxFiles, "file"), auditSize(plan.MaxBytes))
+	if plan.ChangeFiles > 0 {
+		fmt.Fprintf(w, "The working-tree change (%s, %s) rides with every slice.\n", plural(plan.ChangeFiles, "file"), auditSize(int64(plan.ChangeBytes)))
+	}
+	if plan.ExcludedFiles > 0 {
+		fmt.Fprintf(w, "Excluded by .bifrostignore, [check] exclude or --exclude: %s, %s.\n", plural(plan.ExcludedFiles, "file"), auditSize(plan.ExcludedBytes))
+	}
+	if plan.SkippedFiles > 0 {
+		fmt.Fprintf(w, "Skipped as binary, generated, large or config: %s.\n", plural(plan.SkippedFiles, "file"))
+	}
+	if plan.ConfigError != "" {
+		fmt.Fprintf(w, "Warning: %s, so its [check] exclusions were not read.\n", plan.ConfigError)
+	}
+	if plan.ModuleMap != "" {
+		fmt.Fprintf(w, "Module map: %s (%s matched no module).\n", plan.ModuleMap, plural(*plan.UnmappedFiles, "file"))
+	}
+	auditTable(w, "By extension", plan.ByExtension, false)
+	auditTable(w, "By top-level directory", plan.ByDirectory, true)
+	fmt.Fprintln(w, "\nSlices:")
+	for _, slice := range plan.Slices {
+		fmt.Fprintf(w, "  %-44s %12s %10s", slice.Name, plural(slice.Files, "file"), auditSize(slice.Bytes))
+		if len(slice.Modules) > 0 {
+			names := make([]string, len(slice.Modules))
+			for i, module := range slice.Modules {
+				names[i] = module.Name
+			}
+			fmt.Fprintf(w, "  modules: %s", strings.Join(names, ", "))
+		}
+		fmt.Fprintln(w)
+		for _, name := range slice.Paths {
+			fmt.Fprintf(w, "      %s\n", name)
+		}
+	}
+	return nil
+}
+
+func auditTable(w io.Writer, title string, rows []auditCount, patterns bool) {
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\n%s:\n", title)
+	for _, row := range rows {
+		fmt.Fprintf(w, "  %-28s %12s %10s", row.Path, plural(row.Files, "file"), auditSize(row.Bytes))
+		if patterns && row.Pattern != "" {
+			fmt.Fprintf(w, "  exclude with %q", row.Pattern)
+		}
+		fmt.Fprintln(w)
+	}
+}
+
+// auditSize prints a byte count in the unit a person reads.
+func auditSize(bytes int64) string {
+	switch {
+	case bytes >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
+	case bytes >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(bytes)/(1<<10))
+	}
+	return fmt.Sprintf("%d B", bytes)
+}
+
+func plural(count int, noun string) string {
+	if count == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", count, noun)
+}
+
+// auditStderr prefixes each line a slice writes with the slice's name, one
+// write at a time across slices.
+type auditStderr struct {
+	lock   *sync.Mutex
+	out    io.Writer
+	prefix string
+}
+
+func (a *auditStderr) Write(p []byte) (int, error) {
+	a.lock.Lock()
+	defer a.lock.Unlock()
+	lines := strings.SplitAfter(string(p), "\n")
+	for _, line := range lines {
+		if line == "" {
+			continue
+		}
+		if _, err := io.WriteString(a.out, a.prefix+line); err != nil {
+			return 0, err
+		}
+	}
+	return len(p), nil
+}

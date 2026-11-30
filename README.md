@@ -202,9 +202,10 @@ its version; in a clone, `make install` stamps the version from `git describe`.
 ## Set it up in an agent
 
 The binary carries three agent skills. `slopcop` teaches a coding agent how
-to check a change. `slopcop-audit` audits code that has already landed: it
-splits a commit range into module slices and checks them in parallel with
-hosted checks, then triages the findings into a fix plan.
+to check a change. `slopcop-audit` audits the code already in a repository, once,
+when an existing codebase starts using SlopCop: it proposes what to exclude,
+runs `slopcop audit`, which splits the code into check-sized slices, and
+triages the findings into a fix plan.
 `slopcop-build-or-adopt` works at planning time: before the agent builds
 something new, it considers whether a maintained library, open-source project
 or hosted service already does it, and says so once when one clearly fits. The

@@ -55,6 +55,11 @@ type Request struct {
 	// and bills it. The CLI sends it when that workspace has never added the
 	// repository, never for one it has disabled.
 	AddRepository bool `json:"addRepository,omitempty"`
+	// AuditPaths lists repository-relative files to check as they stand in
+	// the checked tree, every line counting as written. It shares the
+	// change's budget: 2,000 files and 4 MiB with the patch. `slopcop audit`
+	// sends it; a plain check leaves it out.
+	AuditPaths []string `json:"auditPaths,omitempty"`
 }
 
 // Attribution mirrors the check request's attribution: which agent harness
@@ -333,6 +338,9 @@ const (
 // Summary mirrors CheckSummary.
 type Summary struct {
 	Files int `json:"files"`
+	// AuditedFiles counts the request's AuditPaths. The service leaves it
+	// out of a check that audits nothing.
+	AuditedFiles int `json:"auditedFiles,omitempty"`
 	// Findings counts the listed findings. The service lists only new ones,
 	// so it equals NewFindings; ExistingFindings counts the rest.
 	Findings int `json:"findings"`

@@ -272,6 +272,23 @@ func ConfigExcludedPaths(ctx context.Context, root, tree string, paths []string)
 	return excludedPaths(ctx, paths, strictExclude(config), nil)
 }
 
+// MatchPatterns is the set of paths, among those given, that the patterns
+// match when read as one root .gitignore: the syntax of [check] exclude,
+// judged as ExcludedPaths judges it.
+func MatchPatterns(ctx context.Context, paths, patterns []string) (map[string]bool, error) {
+	return excludedPaths(ctx, paths, patterns, nil)
+}
+
+// WorkingExclude is the [check] exclude list of the working tree's
+// .slopcop/config.toml, and whether the file has a [check] table at all.
+func WorkingExclude(root string) (exclude []string, hasCheck bool, err error) {
+	check, err := readCheckConfig(root)
+	if err != nil || check == nil {
+		return nil, false, err
+	}
+	return check.Exclude, true, nil
+}
+
 // strictExclude is the [check] exclude list of a .slopcop/config.toml's
 // content, read only where the service would read the same list (see
 // strictCheck); otherwise nil, so the service, which sees the whole change,

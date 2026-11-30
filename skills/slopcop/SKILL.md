@@ -250,6 +250,10 @@ Its report has `"emptyChange": true` and stderr says so; a `clean` status then
 means nothing was checked, not that the work passed. `--if-enabled` is the one
 skip: it sends nothing when the workspace has disabled the repository.
 
+A check covers a change. To check code that was already in the repository
+before SlopCop, such as when a codebase is first added, use `slopcop audit`
+and the `slopcop-audit` skill instead of widening a check's base.
+
 When you check work you have already committed, pass `--base` with the branch
 the change targets, such as the PR's base (`--base origin/main`), instead of
 relying on the default. `--base REV` works like `git diff REV...HEAD`: the base

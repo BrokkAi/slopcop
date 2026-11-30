@@ -15,23 +15,27 @@ the skill's display name and default prompt.
 
 The binary also carries a second skill, `slopcop-audit`, at
 [`skills/slopcop-audit/SKILL.md`](https://github.com/BrokkAi/slopcop/blob/master/skills/slopcop-audit/SKILL.md).
-It audits code that has already landed, such as everything merged to the
-default branch since the last audit:
+It audits the code already in a repository, once, when an existing codebase
+starts using SlopCop. It drives
+[`slopcop audit`](/checks/audit-existing-code/):
 
-- It splits the commit range into slices along a module map, or along
-  directories when there is none. The agent proposes a map when none exists,
-  and you can check it in as `.slopcop/audit-modules.json`.
-- Each slice is a worktree at the range's base commit with only that module's
-  part of the range applied. `slopcop check --base-exact` checks each slice.
-  Up to four slices run at once, each in its own subagent.
-- Each finding is triaged as real, with a failure scenario and a fix sketch;
-  a false positive; or unsure.
-- The agent ignores only false positives it has read and confirmed, never a
-  definite security finding. It writes a report with a fix plan under
-  `.git/slopcop-audit/`.
+- **It decides what is out of scope first.** It reads the audit plan, finds
+  the docs, scratch files, fixtures and generated output a new repository
+  often tracks, and proposes a `.slopcop/config.toml` that keeps them out of
+  every check. It writes the file only when you agree.
+- **It proposes a module map** when the repository has none and the audit is
+  large, so slices follow the architecture. You can check it in as
+  `.slopcop/audit-modules.json`.
+- **It tells you the cost before it sends anything.** Every slice is one
+  hosted check, billed like any other, and a run sends at most eight.
+- **It triages each finding** as real, with a failure scenario and a fix
+  sketch; a false positive; low value; or unsure.
+- **It is careful with ignores.** It ignores only false positives it has read
+  and confirmed, never a definite security finding, and proposes turning a
+  noisy rule off for a set of paths instead of ignoring finding by finding.
 
-It runs unattended, so it suits a nightly scheduled agent. Every slice is one
-hosted check, billed like any other, and the audit never fixes code itself.
+It ends with a report and a fix plan, and never fixes code itself. It is not a
+recurring job: after the audit, each change is checked as it is made.
 
 ## Build or adopt
 
