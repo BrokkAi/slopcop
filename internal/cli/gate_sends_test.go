@@ -74,7 +74,7 @@ func sendsRepo(t *testing.T) (repo, c1, c3Tree string) {
 	gitAt(t, repo, "fetch", "-q", "origin")
 	gitAt(t, repo, "tag", "v1", c2)
 	c3 := commit("unreleased.txt")
-	gitAt(t, repo, "tag", "-a", "-m", "v2", "v2", c3)
+	gitAt(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", "v2", "v2", c3)
 	gitAt(t, repo, "checkout", "-q", "--detach", c1)
 	return repo, c1, gitAt(t, repo, "rev-parse", c3+"^{tree}")
 }
