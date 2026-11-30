@@ -112,6 +112,14 @@ func pushIn(command string, depth int) bool {
 	return !quiet && pipedPush.MatchString(command)
 }
 
+// interactiveArgs reports whether an interpreter's options read stdin as
+// code after its -c code or script: python -i, node -i or --interactive.
+func interactiveArgs(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool {
+		return a == "--interactive" || strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "i")
+	})
+}
+
 // interpreterStartupVar names the variable whose options an interpreter reads,
 // which may preload code (NODE_OPTIONS=--require ./x.js).
 var interpreterStartupVar = map[string]string{"node": "NODE_OPTIONS", "perl": "PERL5OPT", "ruby": "RUBYOPT"}
@@ -130,9 +138,10 @@ func editInterpreter(name string) bool {
 // ("$code", "$1").
 func plainInterpreter(cmd *shellCmd) bool {
 	_, _, inline, script, _ := codeArgs(cmd.args(), interpreterCodeOption(cmd.name()), interpreterValueShort(cmd.name()), interpreterValueLong, true)
-	if !inline && !script && (len(cmd.heredocs)+len(cmd.hereStrings) == 0 || cmd.pipe || cmd.stdinFile) {
+	if (!inline && !script || interactiveArgs(cmd.args().vals)) && (len(cmd.heredocs)+len(cmd.hereStrings) == 0 || cmd.pipe || cmd.stdinFile) {
 		// Code from stdin that is no heredoc or here-string the line
-		// shows: a pipe, or a file (python3 - < tools/x.py).
+		// shows: a pipe, or a file (python3 - < tools/x.py), read as
+		// code, or after -c code with -i.
 		return false
 	}
 	if slices.ContainsFunc(cmd.hereStrings, func(h string) bool { return strings.ContainsAny(h, "$`") }) {
@@ -381,7 +390,7 @@ var perlRubyLoads = regexp.MustCompile(`\brequire(?:_relative)?\b|\bload\s*\(?\s
 // getattr, an import by a variable's name). A process function imported by
 // name or read as an attribute may be called under an alias (from os import
 // execvp as run, launch = o.system), so the import or attribute counts.
-var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b(?:\s*\([^)]*|[^\n;]*)(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\.\s*(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile|posix_spawn\w*)\b|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
+var scriptSpawns = regexp.MustCompile(`subprocess|child_process|popen|Popen|\bpty\b|pexpect|plumbum|\bimport\s+sh\b|\bfrom\s+sh\s+import\b|\bzx\b|posix_spawn|\bspawn\w*\s*\(|\bexec\w*\s*\(|\bsystem\s*\(|\bimport\b(?:\s*\([^)]*|(?:[^\n;\\]|\\.|\\\n)*)(?:\b(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile)\b|\*)|\.\s*(?:system|popen\w*|exec\w*|spawn\w*|fork\w*|startfile|posix_spawn\w*)\b|getattr\s*\(|__import__|__dict__|\bvars\s*\(|importlib|\beval\s*\(|\bFunction\s*\(|\b(?:require|import)\s*\(\s*[^'"\s)]|process\s*\.\s*(?:binding|dlopen)|['"]vm['"]|\bctypes\b|\bcffi\b`)
 
 // codeEscapes matches a backslash escape that printf, echo -e or $'...' turn
 // into a character: a script written through one may hold a call to start a
@@ -607,7 +616,7 @@ func acceptsProposal(command string) bool {
 	if parsed {
 		// eval as a command word, not as text in a reason.
 		cmds, _ := parseShell(command, false)
-		evals = slices.ContainsFunc(cmds, func(c *shellCmd) bool { return slices.Contains(c.words, "eval") })
+		evals = slices.ContainsFunc(cmds, func(c *shellCmd) bool { return len(c.words) > 0 && c.runner() == "eval" })
 	}
 	for _, code := range substs {
 		if acceptsProposal(code) {

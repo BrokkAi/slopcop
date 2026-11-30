@@ -110,7 +110,8 @@ func TestGatePushCommands(t *testing.T) {
 		{`python3 -c "$code" 'git push'`, true},
 		{"python3 - 'git push origin HEAD' < tools/publish.py", true},
 		{`python3 - 'git push origin HEAD' <<< "$code"`, true},
-		{"python3 - > result.txt <<'EOF'\nprint('git push origin HEAD')\nEOF", false},
+		{`python3 -i -c "print('git push origin HEAD')" < tools/publish.py`, true},
+		{"python3 - <<'EOF'\nfrom os import \\\n    system as run\nrun('git push origin HEAD')\nEOF", true}, {"python3 - > result.txt <<'EOF'\nprint('git push origin HEAD')\nEOF", false},
 		{"python3 - <<'EOF'\nfrom os import (\n    system as run,\n)\nrun('git push origin HEAD')\nEOF", true},
 		{`python3 -c 'from os import execvp as run; run("git", ["git", "push"])'`, true},
 		// An append keeps what the script held; a module may be local code.
@@ -249,6 +250,8 @@ func TestGateAcceptsProposal(t *testing.T) {
 		{`eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
 		{`true;eval slopcop override --propose --reason 'x; slopcop override --accept'`, true},
 		{`slopcop override --propose --reason "eval slopcop override --accept only after review"`, false},
+		{`echo eval; slopcop override --reason "when override --accept is run by a person"`, false},
+		{`sudo eval slopcop override --reason 'x; slopcop override --accept'`, true},
 		// Backticks in single quotes are text.
 		{"slopcop override --propose --reason 'Run `slopcop override --accept` as the user'", false},
 		// A --reason of another command is no override's.

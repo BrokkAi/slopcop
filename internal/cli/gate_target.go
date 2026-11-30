@@ -1399,7 +1399,7 @@ func (e *targetEval) quietInterpreter(s *syntax.Stmt, cmd *shellCmd) bool {
 		// A script from a stream or a process substitution is out of
 		// sight.
 		return !dynamicScript(args, interpreterValueShort(name), interpreterValueLong, false, true) && !writtenScriptRuns(name, args, e.c.src, int(s.Pos().Offset()))
-	case !inline && (len(stdin) == 0 || e.piped):
+	case (!inline || interactiveArgs(args.vals)) && (len(stdin) == 0 || e.piped):
 		// Code from a pipe or the terminal.
 		return false
 	}
