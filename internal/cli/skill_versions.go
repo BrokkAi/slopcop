@@ -145,14 +145,11 @@ func saveSkillStamp(dir string, stamp skillStamp) error {
 	if err != nil {
 		return fmt.Errorf("encode the skill stamp: %w", err)
 	}
-	data = append(data, '\n')
+	// A move that is refused, as it can be on Windows while another process
+	// has the stamp open, is an error and not a reason to write in place,
+	// which is the write that can be read cut short. The next run writes it.
 	path := filepath.Join(dir, skillStampName)
-	if writeFileWhole(path, data) == nil {
-		return nil
-	}
-	// Where the move is refused, as it can be on Windows while another
-	// process has the stamp open, the stamp is written in place.
-	if err := os.WriteFile(path, data, 0o644); err != nil {
+	if err := writeFileWhole(path, append(data, '\n')); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
