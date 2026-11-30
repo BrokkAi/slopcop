@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -1204,7 +1205,11 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		patchTree = filtered.Tree
 		omitted = reportOmitted(filtered.OmittedFiles)
 		if len(opts.include) > 0 {
-			hosted, err := gitx.FilterCheckTree(repoRoot, base, snapshot.PatchTree, includeOverExclude(exclude, opts.include, nil), opts.include...)
+			patterns, err := withIncludedPaths(repoRoot, base, snapshot.PatchTree, exclude, opts.include)
+			if err != nil {
+				return prepared, err
+			}
+			hosted, err := gitx.FilterCheckTree(repoRoot, base, snapshot.PatchTree, includeOverExclude(exclude, opts.include, nil), patterns...)
 			if err != nil {
 				return prepared, err
 			}
@@ -1223,7 +1228,11 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			// the files the patterns match as gitignore lines, and, as
 			// before, the ones they match as paths or globs.
 			brought := map[string]bool{}
-			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), opts.include...)
+			patterns, err := withIncludedPaths(repoRoot, filterBase, snapshot.Tree, exclude, opts.include)
+			if err != nil {
+				return prepared, err
+			}
+			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), patterns...)
 			if err != nil {
 				return prepared, err
 			}
@@ -1264,7 +1273,13 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			return prepared, err
 		}
 	} else {
-		inspected, err = gitx.InspectBinaryFiles(repoRoot, base, patchTree)
+		// The upload with include holds every binary the one without it
+		// does, and the excluded ones the patterns bring back.
+		uploadTree := patchTree
+		if withInclude.tree != "" {
+			uploadTree = withInclude.tree
+		}
+		inspected, err = gitx.InspectBinaryFiles(repoRoot, base, uploadTree)
 		if err != nil {
 			return prepared, err
 		}
@@ -1469,6 +1484,36 @@ func includeOverExclude(exclude gitx.Excluder, include []string, brought map[str
 		}
 		return excluded, nil
 	}
+}
+
+// withIncludedPaths is include with, as exact paths, the changed files
+// between base and tree that exclude keeps out of checks and include
+// matches as gitignore lines. gitx matches include as paths and globs only,
+// so naming these files lets them past the size filter too, as the hosted
+// check, which reads include as gitignore lines, takes them.
+func withIncludedPaths(repoRoot, base, tree string, exclude gitx.Excluder, include []string) ([]string, error) {
+	changed, err := gitx.RunBytes(repoRoot, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-only", "-z", "--no-renames", base, tree)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, name := range bytes.Split(changed, []byte{0}) {
+		if len(name) != 0 {
+			paths = append(paths, string(name))
+		}
+	}
+	patterns := slices.Clone(include)
+	if len(paths) == 0 {
+		return patterns, nil
+	}
+	brought := map[string]bool{}
+	if _, err := includeOverExclude(exclude, include, brought)(paths); err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(brought)) {
+		patterns = append(patterns, name)
+	}
+	return patterns, nil
 }
 
 // excludeOutsideSelection is the gitx.Excluder for a check: the paths the

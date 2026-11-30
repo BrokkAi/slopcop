@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BrokkAi/slopcop/internal/config"
 	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/report"
 	"github.com/BrokkAi/slopcop/internal/service"
@@ -242,5 +243,37 @@ func TestInvalidIncludeSendsNothing(t *testing.T) {
 	code, _, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--mode", "static", "--include", "#x", "--service", server.URL)
 	if code == 0 || len(requests()) != 0 || !strings.Contains(stderr, "comment") {
 		t.Errorf("exit=%d requests=%d\n%s", code, len(requests()), stderr)
+	}
+}
+
+// A gitignore pattern can match an excluded file that the same pattern,
+// read as a Git glob, does not, such as `*.json` for a nested file. Such a
+// file also gets past the size filter, in the upload and the review, as the
+// hosted check takes it. A binary the upload brings back is inspected.
+func TestIncludeMatchesAsGitignoreOverTheSizeFilter(t *testing.T) {
+	repo, base := includeRepo(t)
+	writeFile(t, repo, "research/sub/data.json", `{"d":"`+strings.Repeat("x", int(gitx.MaxCheckDataBytes))+`"}`)
+	writeFile(t, repo, "research/blob.bin", "\x00\x01binary")
+	prepared, err := prepareCheck(&checkOptions{root: repo, base: base, mode: modeStatic, include: []string{"*.json", "*.bin"}}, config.Config{}, "", "test", "finding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prepared.withoutInclude == nil {
+		t.Fatal("request carries no include")
+	}
+	for _, file := range prepared.omittedFiles {
+		if file.Path == "research/sub/data.json" || file.Path == "research/blob.bin" {
+			t.Errorf("upload omits %+v", file)
+		}
+	}
+	upload, _ := base64.StdEncoding.DecodeString(prepared.request.Change)
+	if !strings.Contains(string(upload), "b/research/sub/data.json") {
+		t.Error("upload lacks research/sub/data.json")
+	}
+	if got := runGit(t, repo, "diff", "--name-only", base, prepared.reviewTree); !strings.Contains(got, "research/sub/data.json") {
+		t.Errorf("review reads %q; want research/sub/data.json", got)
+	}
+	if !slices.ContainsFunc(prepared.binaryFiles, func(f report.BinaryFile) bool { return f.Path == "research/blob.bin" }) {
+		t.Errorf("binaryFiles = %+v; want research/blob.bin", prepared.binaryFiles)
 	}
 }
