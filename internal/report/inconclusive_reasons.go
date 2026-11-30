@@ -102,5 +102,5 @@ func writeInconclusiveReasons(out *strings.Builder, checks []inconclusiveCheck) 
 
 // inconclusiveAdvice says what a clean result is worth when some
 // inconclusive checks may concern the change, and what to do about it.
-const inconclusiveAdvice = "A clean result does not show that the checks above found nothing in the change. " +
-	"Nothing needs fixing or rerunning; where it matters, read the changed code yourself for what those checks look for."
+const inconclusiveAdvice = "A clean result does not show that these inconclusive checks found nothing in the change. " +
+	"They need no fix or rerun; where it matters, read the changed code yourself for what they look for."
