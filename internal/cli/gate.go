@@ -357,10 +357,10 @@ func loadsUnknown(pattern *regexp.Regexp, known map[string]bool, code string) bo
 }
 
 // pythonImport matches a Python import's module names: import a, b as c or
-// from a.b import c, where a statement starts (a line, after ;, or -c code),
-// not in a string an edit script replaces. A relative import (from . import
-// x) names a local module, read as an unknown one.
-var pythonImport = regexp.MustCompile(`(?:(?m:^)|;|-c\s*["'])[ \t]*(?:import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|from\s+(\.*[\w.]*)\s+import\b)`)
+// from a.b import c, where a statement starts (a line, after ; or :, or -c
+// code), not in a one-line string an edit script replaces. A relative import
+// (from . import x) names a local module, read as an unknown one.
+var pythonImport = regexp.MustCompile(`(?:(?m:^)|[;:]|-c\s*["'])[ \t]*(?:import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|from\s+(\.*[\w.]*)\s+import\b)`)
 
 // nodeImport matches a module a JavaScript require or import names.
 var nodeImport = regexp.MustCompile(`\brequire\s*\(\s*['"]([^'"]*)['"]|\bfrom\s+['"]([^'"]*)['"]|\bimport\s*\(\s*['"]([^'"]*)['"]|\bimport\s+['"]([^'"]*)['"]`)
@@ -486,6 +486,11 @@ func heredocWrites(line, script string, before int) bool {
 		fed, names, stdin := false, false, false
 		for _, r := range s.Redirs {
 			if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc || r.Op == syntax.WordHdoc {
+				// <<< "$code" is text the shell fills in, not text the
+				// line shows.
+				if _, dyn := c.word(r.Word); r.Op == syntax.WordHdoc && dyn {
+					stdin = true
+				}
 				fed = true
 				continue
 			}

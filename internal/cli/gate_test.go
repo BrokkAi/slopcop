@@ -119,6 +119,8 @@ func TestGatePushCommands(t *testing.T) {
 		{`node -e "require('./publish.js')('git push origin HEAD')"`, true},
 		{`python3 -c "import publish; publish.run('git push origin HEAD')"`, true},
 		{`python3 -c "import re; import publish; publish.run('git push origin HEAD')"`, true},
+		{`python3 -c "if True: import publish; publish.run('git push origin HEAD')"`, true},
+		{`cat > edit.py <<< "$code"; python3 edit.py 'git push origin HEAD'`, true},
 		{"python3 - <<'EOF'\np = 'x.py'\ns = open(p).read().replace('import deploy', 'import release').replace('git push', 'git push --atomic')\nopen(p, 'w').write(s)\nEOF", false},
 		{"python3 - <<'EOF'\nfrom . import publish\npublish.run('git push origin HEAD')\nEOF", true},
 		{"ruby -e \"require_relative 'publish'; run('git push origin HEAD')\"", true},
