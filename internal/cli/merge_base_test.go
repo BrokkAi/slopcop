@@ -127,7 +127,19 @@ func TestCheckApprovesCleanUpstreamMergeAbsorbedBySyntheticBaseline(t *testing.T
 // reads against the merged-in upstream, sees main.go change, so the check is
 // not skipped.
 func TestExcludedOnlyPatchStillReviewsAgainstSyntheticBaseline(t *testing.T) {
+	// "small" restores a source file; "large" restores a large JSON file,
+	// whose review diff the size filter leaves unread, which is in scope too.
+	for _, size := range []string{"small", "large"} {
+		t.Run(size, func(t *testing.T) { excludedOnlyPatchAgainstSyntheticBaseline(t, size == "large") })
+	}
+}
+
+func excludedOnlyPatchAgainstSyntheticBaseline(t *testing.T, large bool) {
 	isolateUserConfig(t)
+	file, original, upstream := "main.go", "package main\n", "package main\n\nfunc main() {}\n"
+	if large {
+		file, original, upstream = "data.json", "{}\n", `{"x":"`+strings.Repeat("x", 500001)+`"}`
+	}
 	root := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
 	supported, err := gitx.SupportsMergeTreeWriteTree(root)
 	if err != nil {
@@ -137,7 +149,7 @@ func TestExcludedOnlyPatchStillReviewsAgainstSyntheticBaseline(t *testing.T) {
 		t.Skip("requires Git >= 2.39.5")
 	}
 	writeFile(t, root, ".slopcop/config.toml", "[check]\nexclude = [\"**/*.md\"]\n")
-	writeFile(t, root, "main.go", "package main\n")
+	writeFile(t, root, file, original)
 	runGit(t, root, "add", "-A")
 	runGit(t, root, "commit", "-qm", "config")
 	initial := runGit(t, root, "rev-parse", "HEAD")
@@ -151,7 +163,7 @@ func TestExcludedOnlyPatchStillReviewsAgainstSyntheticBaseline(t *testing.T) {
 	runGit(t, root, "config", "branch.work.remote", "origin")
 	runGit(t, root, "config", "branch.work.merge", "refs/heads/work")
 	runGit(t, root, "checkout", "-qb", "incoming", initial)
-	writeFile(t, root, "main.go", "package main\n\nfunc main() {}\n")
+	writeFile(t, root, file, upstream)
 	runGit(t, root, "add", "-A")
 	runGit(t, root, "commit", "-qm", "incoming")
 	merged := runGit(t, root, "rev-parse", "HEAD")
@@ -159,7 +171,7 @@ func TestExcludedOnlyPatchStillReviewsAgainstSyntheticBaseline(t *testing.T) {
 	runGit(t, root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	runGit(t, root, "checkout", "work")
 	runGit(t, root, "merge", "--no-edit", "incoming")
-	writeFile(t, root, "main.go", "package main\n")
+	writeFile(t, root, file, original)
 	writeFile(t, root, "README.md", "readme\n")
 	prepared, err := prepareCheck(&checkOptions{root: root, base: "origin/work", mode: modeAI}, config.Config{}, "", "test", "finding")
 	if err != nil {
@@ -167,6 +179,9 @@ func TestExcludedOnlyPatchStillReviewsAgainstSyntheticBaseline(t *testing.T) {
 	}
 	if prepared.request.BaseCommit != base || prepared.reviewBaseTree == "" || !prepared.onlyExcluded() {
 		t.Fatalf("setup: base=%s want %s reviewBaseTree=%q onlyExcluded=%v omitted=%v", prepared.request.BaseCommit, base, prepared.reviewBaseTree, prepared.onlyExcluded(), prepared.omittedFiles)
+	}
+	if large && (!prepared.reviewSizeOmitted || prepared.reviewTree != prepared.reviewBaseTree) {
+		t.Fatalf("setup: reviewSizeOmitted=%v reviewTree=%s reviewBaseTree=%s", prepared.reviewSizeOmitted, prepared.reviewTree, prepared.reviewBaseTree)
 	}
 	for _, mode := range []string{modeAI, modeBoth} {
 		skip, err := prepared.nothingInScope(mode)

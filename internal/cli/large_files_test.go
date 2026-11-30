@@ -374,12 +374,17 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			wantNotice: "slopcop: all 2 changed files are excluded by .bifrostignore; nothing to check.", wantCount: 2},
 		{name: "excluded by both", mode: "static", files: map[string]string{"records/a.json": "{}\n", "notes/a.txt": "a\n"}, wantSkipped: true,
 			wantNotice: "slopcop: all 2 changed files are excluded by .bifrostignore and .slopcop/config.toml; nothing to check.", wantCount: 2},
+		{name: "no reviewers configured", files: map[string]string{"records/a.json": "{}\n"}, wantSkipped: true,
+			wantNotice: "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check.", wantCount: 1},
 		{name: "mixed", mode: "static", files: map[string]string{"records/a.json": "{}\n", "main.go": "package main\n"}},
 		{name: "empty", mode: "static"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateUserConfig(t)
+			for _, name := range []string{"CI", "TF_BUILD", "JENKINS_URL"} {
+				t.Setenv(name, "")
+			}
 			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
 			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"records/**\"]\n")
 			writeFile(t, repo, ".bifrostignore", "notes/\n")
@@ -388,6 +393,13 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 			for name, content := range tc.files {
 				writeFile(t, repo, name, content)
+			}
+			if tc.mode == "" {
+				// No mode and no reviewers: the check would fall back to the
+				// static half and say so, but it runs no static check here.
+				if _, err := config.Save(config.Config{}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tc.mode == "both" {
 				// The fake reviewer reports findings if it runs, which would
@@ -409,7 +421,11 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			}))
 			defer server.Close()
 			sarif := filepath.Join(t.TempDir(), "out.sarif")
-			code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--service", server.URL, "--mode", tc.mode, "--format", "json", "--sarif-file", sarif)
+			args := []string{"check", "--root", repo, "--base", base, "--service", server.URL, "--format", "json", "--sarif-file", sarif}
+			if tc.mode != "" {
+				args = append(args, "--mode", tc.mode)
+			}
+			code, out, stderr := runCLI(t, args...)
 			var doc struct {
 				Status        string `json:"status"`
 				Code          string `json:"code"`
@@ -446,14 +462,17 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 				t.Fatalf("an excluded-only change was sent: %s", out)
 			}
 			wantReviewSkipped := report.ReviewSkippedOnlyExcluded
-			if tc.mode == "static" {
+			switch tc.mode {
+			case "static":
 				wantReviewSkipped = report.ReviewSkippedStaticMode
+			case "":
+				wantReviewSkipped = report.ReviewSkippedNoReviewers
 			}
 			if doc.Status != "skipped" || doc.Code != allFilesExcludedCode || !doc.Approved || !doc.EmptyChange || doc.Review != nil || doc.ReviewSkipped != wantReviewSkipped ||
 				doc.Exclusions == nil || !doc.Exclusions.OnlyExcluded || doc.Exclusions.ExcludedFiles != tc.wantCount {
 				t.Fatalf("report=%s\n%s", out, stderr)
 			}
-			if !strings.Contains(stderr, tc.wantNotice) || strings.Contains(stderr, "reviewing with") || strings.Contains(stderr, "left ") || strings.Contains(stderr, "working tree matches the base") {
+			if !strings.Contains(stderr, tc.wantNotice) || strings.Contains(stderr, "reviewing with") || strings.Contains(stderr, "left ") || strings.Contains(stderr, "only the static check ran") || strings.Contains(stderr, "working tree matches the base") {
 				t.Fatalf("stderr=%s", stderr)
 			}
 			snapshot, err := gitx.CaptureWorkingTree(repo, nil)

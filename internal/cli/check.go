@@ -130,12 +130,6 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if err != nil {
 		return err
 	}
-	// A CI job keeps its static-only output as before. Elsewhere, say once
-	// per check why the review did not run and how to turn it on or quiet
-	// this line.
-	if fallback == staticForNoReviewers {
-		fmt.Fprintln(cmd.ErrOrStderr(), noReviewersNotice)
-	}
 	var settings review.Settings
 	if mode != modeStatic {
 		if opts.reviewTimeout < 0 {
@@ -163,6 +157,12 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		return skipErr
 	} else if skip {
 		return excludedOnlyCheck(cmd, opts, prepared, mode, fallback, format, reportOptions)
+	}
+	// A CI job keeps its static-only output as before. Elsewhere, say once
+	// per check why the review did not run and how to turn it on or quiet
+	// this line: after the skip above, which runs no static check either.
+	if fallback == staticForNoReviewers {
+		fmt.Fprintln(cmd.ErrOrStderr(), noReviewersNotice)
 	}
 	// The review store is taken before anything is sent, so a check that
 	// cannot review spends no hosted check. After a wait the checkout may have
@@ -1048,6 +1048,10 @@ type preparedCheck struct {
 	reviewMergedIn     []string
 	reviewUnattributed string
 	reviewMergedClean  bool
+	// reviewSizeOmitted says the size filter left a file of the review's
+	// own diff unread when the review reads another tree or baseline than
+	// the patch; otherwise the patch's omittedFiles say it.
+	reviewSizeOmitted bool
 	// checkedTree is the tree the uploaded patch makes of the base: the
 	// files the service analyzed.
 	checkedTree  string
@@ -1130,7 +1134,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	patchTree, reviewTree := snapshot.PatchTree, snapshot.Tree
 	exclude := excludeOutsideSelection(repoRoot, snapshot.PatchTree, selection.Files)
 	var omitted []report.OmittedFile
-	reviewMergedClean := false
+	reviewMergedClean, reviewSizeOmitted := false, false
 	{
 		filtered, err := gitx.FilterCheckTree(repoRoot, base, patchTree, exclude, opts.include...)
 		if err != nil {
@@ -1148,6 +1152,12 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 				return prepared, err
 			}
 			reviewTree = filteredReview.Tree
+			for _, file := range filteredReview.OmittedFiles {
+				if file.Reason != gitx.OmittedExcluded {
+					reviewSizeOmitted = true
+					break
+				}
+			}
 			if len(reviewMergedIn) > 0 && reviewBaseTree != "" && reviewBaseTree == reviewTree {
 				sizeOmitted := false
 				for _, file := range filteredReview.OmittedFiles {
@@ -1212,7 +1222,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1335,7 +1345,7 @@ func (p preparedCheck) onlyExcluded() bool {
 
 // nothingInScope says the check has nothing to send or review: every changed
 // file of the patch is excluded, and, in a mode with a review, the review's
-// own diff is empty too. The review can read from another baseline than the
+// own diff is empty too, with no file the size filter left unread. The review can read from another baseline than the
 // patch (see localReviewBase), and changes it would read keep the check from
 // being skipped.
 func (p preparedCheck) nothingInScope(mode string) (bool, error) {
@@ -1344,6 +1354,10 @@ func (p preparedCheck) nothingInScope(mode string) (bool, error) {
 	}
 	if mode == modeStatic {
 		return true, nil
+	}
+	// A file the size filter left out of the review is in scope but unread.
+	if p.reviewSizeOmitted {
+		return false, nil
 	}
 	baseTree := p.reviewBaseTree
 	if baseTree == "" {
