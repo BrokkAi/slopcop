@@ -130,9 +130,13 @@ func editInterpreter(name string) bool {
 // ("$code", "$1").
 func plainInterpreter(cmd *shellCmd) bool {
 	_, _, inline, script, _ := codeArgs(cmd.args(), interpreterCodeOption(cmd.name()), interpreterValueShort(cmd.name()), interpreterValueLong, true)
-	if !inline && !script && (len(cmd.heredocs)+len(cmd.hereStrings) == 0 || cmd.pipe || len(cmd.redirs) > 0) {
+	if !inline && !script && (len(cmd.heredocs)+len(cmd.hereStrings) == 0 || cmd.pipe || cmd.stdinFile) {
 		// Code from stdin that is no heredoc or here-string the line
 		// shows: a pipe, or a file (python3 - < tools/x.py).
+		return false
+	}
+	if slices.ContainsFunc(cmd.hereStrings, func(h string) bool { return strings.ContainsAny(h, "$`") }) {
+		// <<< "$code": code the shell fills in.
 		return false
 	}
 	return editInterpreter(cmd.name()) && !preloadsCode(cmd.name(), cmd.args().vals) &&
@@ -550,7 +554,7 @@ var (
 var reasonSubst = regexp.MustCompile("\\$\\(|`")
 
 // evalWord matches eval anywhere on a line, glued to an operator or not
-// (true;eval ...).
+// (true;eval ...), for a line the parser cannot read.
 var evalWord = regexp.MustCompile(`\beval\b`)
 
 // commandSubsts returns the code of each outermost command or process
@@ -596,10 +600,15 @@ func acceptsProposal(command string) bool {
 	// arguments as code again, a reason is code too.
 	inOverride := false
 	words := shellWords(strings.ReplaceAll(command, "\\\n", ""))
-	evals := evalWord.MatchString(command)
 	// The substitutions the shell runs are judged alone, those in a
 	// reason included.
 	substs, parsed := commandSubsts(command)
+	evals := !parsed && evalWord.MatchString(command)
+	if parsed {
+		// eval as a command word, not as text in a reason.
+		cmds, _ := parseShell(command, false)
+		evals = slices.ContainsFunc(cmds, func(c *shellCmd) bool { return slices.Contains(c.words, "eval") })
+	}
 	for _, code := range substs {
 		if acceptsProposal(code) {
 			return true

@@ -1392,7 +1392,7 @@ func (e *targetEval) quietInterpreter(s *syntax.Stmt, cmd *shellCmd) bool {
 	case preloadsCode(name, args.vals):
 		// node -r ./x.js -e ...: code on disk runs first.
 		return false
-	case codeDyn || cmd.heredocExpands || cmd.unsure:
+	case codeDyn || cmd.heredocExpands || cmd.unsure || slices.ContainsFunc(cmd.hereStrings, func(h string) bool { return strings.ContainsAny(h, "$`") }):
 		// "$code", or a heredoc the shell expands: not the code it runs.
 		return false
 	case script && !inline:

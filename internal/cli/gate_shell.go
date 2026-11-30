@@ -63,6 +63,9 @@ type shellCmd struct {
 	unsure bool
 	// at is where the command's statement starts in the source.
 	at int
+	// stdinFile says a redirection gives the command a file or descriptor
+	// on stdin (< x.py, <&3), which it reads instead of a heredoc before it.
+	stdinFile bool
 }
 
 // stdin is the text the command reads on stdin from its heredocs and
@@ -338,6 +341,9 @@ func (c *cmdCollector) stdinBody(r *syntax.Redirect) string {
 // heredoc body.
 func (c *cmdCollector) redirect(cmd *shellCmd, r *syntax.Redirect) string {
 	raw := c.src[r.Pos().Offset():r.Word.End().Offset()]
+	if (r.N == nil || r.N.Value == "0") && (r.Op == syntax.RdrIn || r.Op == syntax.RdrInOut || r.Op == syntax.DplIn) {
+		cmd.stdinFile = true
+	}
 	switch r.Op {
 	case syntax.Hdoc, syntax.DashHdoc:
 		body := ""
