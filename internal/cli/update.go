@@ -89,8 +89,11 @@ A slopcop installed through npm, pipx, uv or pip is upgraded by running that
 tool, with its output shown as it goes: npm install --global, pipx upgrade,
 uv tool upgrade, or the owning Python's -m pip install --upgrade. When the
 tool fails, the command exits non-zero and names the command to run by hand,
-for example with sudo. An npx run always fetches the latest release, so it
-has nothing to update.
+for example with sudo. When that tool would install somewhere other than
+where this slopcop lives (a pip --target folder or $PYTHONPATH copy, or a
+pipx home or uv tool directory other than the one configured), it is not
+run: the command exits non-zero and names the one that upgrades this copy.
+An npx run always fetches the latest release, so it has nothing to update.
 
 With --check it only reports and never installs: it exits 0 when up to date,
 1 when a newer release is available, and 2 when the latest release could not
@@ -176,17 +179,20 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 	return nil
 }
 
-// programRunner runs argv to completion, writing its output to stdout and
-// stderr.
-type programRunner func(ctx context.Context, stdout, stderr io.Writer, argv []string) error
+// programRunner runs argv to completion, with env added to its environment,
+// writing its output to stdout and stderr.
+type programRunner func(ctx context.Context, stdout, stderr io.Writer, env, argv []string) error
 
-func runProgram(ctx context.Context, stdout, stderr io.Writer, argv []string) error {
+func runProgram(ctx context.Context, stdout, stderr io.Writer, env, argv []string) error {
 	// On Windows npm is npm.cmd, which CreateProcess runs through cmd by
 	// itself, with Go quoting each argument.
 	command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	command.Stdin = os.Stdin
 	command.Stdout = stdout
 	command.Stderr = stderr
+	if len(env) > 0 {
+		command.Env = append(os.Environ(), env...)
+	}
 	return command.Run()
 }
 
@@ -201,24 +207,20 @@ func updateThroughPackageManager(ctx context.Context, out, errOut io.Writer, exe
 	}
 	command := update.CommandLine(argv)
 	fmt.Fprintf(out, "slopcop: updating from %s to %s: %s\n", version, latest, command)
-	restore, err := update.ReleaseRunning(executable)
+	env, finish, err := update.ReleaseRunning(executable)
 	if err != nil {
 		return fmt.Errorf("the running slopcop could not be moved out of the package's way (%v). Run it by hand once slopcop has exited: %s", err, command)
 	}
 	updated := false
-	defer func() {
-		if !updated {
-			restore()
-		}
-	}()
-	if err := run(ctx, out, errOut, argv); err != nil {
+	defer func() { finish(updated) }()
+	if err := run(ctx, out, errOut, env, argv); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return fmt.Errorf("%s failed (%v). Run it by hand, with the permissions it needs: %s", argv[0], err, command)
 	}
 	var printed strings.Builder
-	if err := run(ctx, &printed, io.Discard, []string{executable, "--version"}); err != nil {
+	if err := run(ctx, &printed, io.Discard, nil, []string{executable, "--version"}); err != nil {
 		return fmt.Errorf("%s ran, but the updated slopcop at %s did not run (%v). Run it by hand: %s", argv[0], executable, err, command)
 	}
 	fields := strings.Fields(printed.String())

@@ -1,13 +1,18 @@
 package update
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Channel is how a slopcop binary was installed, judged by where it lives.
@@ -96,21 +101,20 @@ func PackageUpgrade(executable, tag string) ([]string, error) {
 	case NPMProject:
 		return nil, fmt.Errorf("this slopcop is a dependency of the project with %s, which pins its version. Upgrade it there: npm install @brokkai/slopcop@%s", executable, release)
 	case Pipx:
-		return []string{"pipx", "upgrade", "brokk-slopcop"}, nil
+		return toolUpgrade(executable, toolHome{
+			name: "pipx", env: "PIPX_HOME", query: []string{"pipx", "environment", "--value", "PIPX_HOME"},
+			home: func(venv string) (string, bool) {
+				venvs := filepath.Dir(venv)
+				return filepath.Dir(venvs), strings.EqualFold(filepath.Base(venvs), "venvs")
+			},
+		}, []string{"pipx", "upgrade", "brokk-slopcop"})
 	case UV:
-		return []string{"uv", "tool", "upgrade", "brokk-slopcop"}, nil
+		return toolUpgrade(executable, toolHome{
+			name: "uv", env: "UV_TOOL_DIR", query: []string{"uv", "tool", "dir"},
+			home: func(venv string) (string, bool) { return filepath.Dir(venv), true },
+		}, []string{"uv", "tool", "upgrade", "brokk-slopcop"})
 	case Pip:
-		python, ok := ownerPython(executable)
-		if !ok {
-			return nil, fmt.Errorf("cannot tell which Python owns %s. Upgrade with that Python: python -m pip install --upgrade brokk-slopcop==%s", executable, release)
-		}
-		argv := []string{python, "-m", "pip", "install", "--upgrade"}
-		if isUserSite(filepath.Dir(filepath.Dir(filepath.Dir(executable)))) {
-			// Installed with --user: without it, a Python that may also
-			// write its own site-packages would upgrade a copy there.
-			argv = append(argv, "--user")
-		}
-		return append(argv, "brokk-slopcop=="+release), nil
+		return pipUpgrade(executable, release)
 	default:
 		return nil, errors.New("no package manager installed " + executable)
 	}
@@ -201,55 +205,154 @@ func ownerPython(executable string) (string, bool) {
 	return "", false
 }
 
-// isUserSite reports whether site is a Python user site-packages directory,
-// where pip install --user puts packages, under $PYTHONUSERBASE or the
-// platform's default user base:
-//
-//	<base>/lib/pythonX.Y/site-packages      ~/.local on Linux
-//	<base>/X.Y/lib/python/site-packages     ~/Library/Python on macOS
-//	<base>/PythonXY/site-packages           %APPDATA%\Python on Windows
-//
-// A virtual environment in the home directory has none of these shapes.
-func isUserSite(site string) bool {
-	if !strings.EqualFold(filepath.Base(site), "site-packages") {
-		return false
+// probeWait bounds a query of a package manager or Python about where it
+// installs.
+const probeWait = 30 * time.Second
+
+// probe runs argv and returns what it printed, trimmed. A test stands in for
+// it, so no real package manager runs.
+var probe = func(argv []string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), probeWait)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// installPathsScript prints where `python -m pip install` puts a package
+// (site: purelib and platlib) and where `--user` does (user: empty when the
+// user site is off, as in a virtual environment). pip's own scheme is asked
+// first, since on some distributions' Pythons it differs from sysconfig's,
+// and sysconfig's stands in when pip's internals cannot be read. configured
+// names pip settings that send an install elsewhere (target, prefix or
+// root, from pip's config files or PIP_* variables); a user setting needs
+// no check, since the command always says --user or --no-user. It runs with
+// slopcop's environment, as pip will, so $PYTHONUSERBASE counts.
+const installPathsScript = `import json, site, sysconfig
+paths = sysconfig.get_paths()
+found = {"site": [paths["purelib"], paths["platlib"]], "user": site.getusersitepackages() if site.ENABLE_USER_SITE else "", "configured": []}
+try:
+    from pip._internal.locations import get_scheme
+    scheme = get_scheme("brokk-slopcop")
+    found["site"] = [scheme.purelib, scheme.platlib]
+    if found["user"]:
+        found["user"] = get_scheme("brokk-slopcop", user=True).purelib
+except Exception:
+    pass
+try:
+    from pip._internal.configuration import Configuration
+    config = Configuration(isolated=False)
+    config.load()
+    def redirects(key, value):
+        # pip install reads [global], [install] and PIP_* variables.
+        section, _, name = key.rpartition(".")
+        return section in (":env:", "global", "install") and name in ("target", "prefix", "root") and str(value).strip() != ""
+    settings = {}
+    for key, value in config.items():
+        # Newer pip groups the settings by where they came from.
+        settings.update(value if isinstance(value, dict) else {key: value})
+    found["configured"] = sorted({"PIP_" + key[6:].upper() if key.startswith(":env:.") else key for key, value in settings.items() if redirects(key, value)})
+except Exception:
+    pass
+print(json.dumps(found))`
+
+// pipUpgrade is the pip command that upgrades the copy at executable: the
+// owning Python's pip, with --user for the user site. The Python is asked
+// where it installs, and a copy anywhere else, such as one installed with
+// --target and run through $PYTHONPATH, or a user site that $PYTHONUSERBASE
+// no longer names, gets no command: pip would install another copy.
+func pipUpgrade(executable, release string) ([]string, error) {
+	pkg := "brokk-slopcop==" + release
+	python, ok := ownerPython(executable)
+	if !ok {
+		return nil, fmt.Errorf("cannot tell which Python owns %s. Upgrade with that Python: python -m pip install --upgrade %s", executable, pkg)
 	}
-	// pip --user installs under $PYTHONUSERBASE when it is set, and only
-	// there, so a default base no longer counts.
-	var bases []string
-	if base := os.Getenv("PYTHONUSERBASE"); base != "" {
-		bases = []string{base}
-	} else {
-		if home, err := os.UserHomeDir(); err == nil {
-			bases = append(bases, filepath.Join(home, ".local"), filepath.Join(home, "Library", "Python"))
+	site := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	// What to run by hand when pip's own folders cannot be checked: replace
+	// the copy where it is.
+	inPlace := CommandLine([]string{python, "-m", "pip", "install", "--upgrade", "--no-user", "--target", site, pkg})
+	printed, err := probe([]string{python, "-c", installPathsScript})
+	var paths struct {
+		Site       []string `json:"site"`
+		User       string   `json:"user"`
+		Configured []string `json:"configured"`
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(printed), &paths)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("cannot ask %s where pip installs (%v), so slopcop does not run pip. Upgrade the copy at %s by hand: %s", python, err, executable, inPlace)
+	}
+	if len(paths.Configured) > 0 {
+		// pip's settings, not the command, would decide where it installs.
+		// The command by hand needs them cleared too: pip refuses --target
+		// beside a prefix.
+		return nil, fmt.Errorf("pip's settings (%s) choose where %s -m pip installs, so slopcop does not run it. Clear them, then upgrade the copy at %s by hand: %s", strings.Join(paths.Configured, ", "), python, executable, inPlace)
+	}
+	argv := []string{python, "-m", "pip", "install", "--upgrade"}
+	switch {
+	case paths.User != "" && sameDir(paths.User, site):
+		// Installed with --user: without it, a Python that may also write
+		// its own site-packages would upgrade a copy there.
+		argv = append(argv, "--user")
+	case slices.ContainsFunc(paths.Site, func(dir string) bool { return sameDir(dir, site) }):
+		// --no-user overrides a user setting, and stops pip installing into
+		// the user site when site-packages is not writable: then it fails,
+		// and the command is named to run with the permissions it needs.
+		argv = append(argv, "--no-user")
+	default:
+		return nil, fmt.Errorf("this slopcop is in %s, where %s -m pip does not install (as with pip install --target, or $PYTHONPATH), so pip would upgrade another copy. Upgrade it where it is: %s", site, python, inPlace)
+	}
+	return append(argv, pkg), nil
+}
+
+// toolHome says how to find the home a pipx or uv tool install lives in.
+type toolHome struct {
+	name  string   // the tool, as named in messages
+	env   string   // the variable that sets its home
+	query []string // prints the home the tool uses here
+	// home finds the home from the tool's virtual environment for
+	// brokk-slopcop, and whether the layout is the tool's.
+	home func(venv string) (string, bool)
+}
+
+// toolUpgrade is argv when the pipx home or uv tool directory that holds the
+// binary at executable is the one the tool uses here. When it is another,
+// argv would upgrade a different copy, so the error names the command with
+// the binary's own home set instead.
+func toolUpgrade(executable string, tool toolHome, argv []string) ([]string, error) {
+	venv := ""
+	for dir := filepath.Dir(executable); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		if strings.EqualFold(filepath.Base(dir), "brokk-slopcop") {
+			venv = dir
+			break
 		}
-		if appData := os.Getenv("APPDATA"); appData != "" {
-			bases = append(bases, filepath.Join(appData, "Python"))
-		}
 	}
-	parent := filepath.Dir(site)
-	var candidates []string
-	switch name := strings.ToLower(filepath.Base(parent)); {
-	case name == "python" && strings.EqualFold(filepath.Base(filepath.Dir(parent)), "lib"):
-		// <base>/X.Y/lib/python, or <base>/lib/python for a macOS
-		// framework build given $PYTHONUSERBASE.
-		lib := filepath.Dir(parent)
-		candidates = []string{filepath.Dir(filepath.Dir(lib)), filepath.Dir(lib)}
-	case strings.HasPrefix(name, "python") && strings.EqualFold(filepath.Base(filepath.Dir(parent)), "lib"):
-		// <base>/lib/pythonX.Y
-		candidates = []string{filepath.Dir(filepath.Dir(parent))}
-	case strings.HasPrefix(name, "python"):
-		// <base>\PythonXY
-		candidates = []string{filepath.Dir(parent)}
+	home, ok := "", false
+	if venv != "" {
+		home, ok = tool.home(venv)
 	}
-	for _, candidate := range candidates {
-		for _, base := range bases {
-			if strings.EqualFold(filepath.Clean(candidate), filepath.Clean(base)) {
-				return true
-			}
-		}
+	if !ok {
+		return nil, fmt.Errorf("cannot tell which %s home holds %s. Upgrade it with %s by hand: %s", tool.name, executable, tool.name, CommandLine(argv))
 	}
-	return false
+	configured, err := probe(tool.query)
+	if err != nil || configured == "" {
+		// An older tool that cannot say: the variable, when set, is its
+		// home, and otherwise its default is taken to be.
+		configured = os.Getenv(tool.env)
+	}
+	if configured != "" && !sameDir(configured, home) {
+		return nil, fmt.Errorf("this slopcop is in the %s home %s, but %s here uses %s, so it would upgrade another copy. Upgrade it in its own home: %s",
+			tool.name, home, tool.name, configured, envCommandLine([]string{tool.env + "=" + home}, argv, runtime.GOOS))
+	}
+	return argv, nil
+}
+
+// sameDir reports whether a and b are the same existing directory, however
+// each is spelled: through a link, or in another case.
+func sameDir(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
 func isFile(path string) bool {
@@ -264,13 +367,56 @@ const asidePrefix = ".slopcop-replaced-"
 // ReleaseRunning lets a package manager replace the binary at executable
 // while it runs. Windows refuses to delete or overwrite a running program's
 // file but lets it be renamed, so there it is moved out of the package
-// first; elsewhere nothing needs doing. restore puts it back when the
-// upgrade left nothing in its place.
-func ReleaseRunning(executable string) (restore func(), err error) {
+// first; elsewhere nothing needs doing. env is what to add to the package
+// manager's environment. finish puts the binary back when the upgrade did
+// not succeed and left nothing in its place, and clears up.
+func ReleaseRunning(executable string) (env []string, finish func(upgraded bool), err error) {
 	if runtime.GOOS != "windows" {
-		return func() {}, nil
+		return nil, func(bool) {}, nil
 	}
-	return moveAside(executable, os.TempDir(), outsidePackage(executable))
+	restore, err := moveAside(executable, os.TempDir(), outsidePackage(executable))
+	if err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() {}
+	if ChannelOf(executable) == Pip {
+		env, cleanup = pipTempOnVolume(executable)
+	}
+	return env, func(upgraded bool) {
+		if !upgraded {
+			restore()
+		}
+		cleanup()
+	}, nil
+}
+
+// pipTempPrefix starts the name of the temporary directory pip is given
+// beside the package.
+const pipTempPrefix = ".slopcop-pip-temp-"
+
+// pipTempOnVolume gives pip a temporary directory on the binary's own
+// volume. pip's Scripts\slopcop.exe launcher is running while slopcop is,
+// and pip stashes it by moving it into its temporary directory: a rename,
+// which Windows allows for a running program, but across volumes a copy and
+// delete, which it does not. Python takes the directory from TMPDIR, TEMP or
+// TMP, so all three are set. Without such a directory pip keeps its own.
+func pipTempOnVolume(executable string) (env []string, cleanup func()) {
+	parent := outsidePackage(executable)
+	if parent == "" {
+		return nil, func() {}
+	}
+	// One left by an earlier update, whose stashed launcher was still
+	// running when pip cleared up, goes now.
+	if stale, err := filepath.Glob(filepath.Join(parent, pipTempPrefix+"*")); err == nil {
+		for _, dir := range stale {
+			_ = os.RemoveAll(dir)
+		}
+	}
+	dir, err := os.MkdirTemp(parent, pipTempPrefix)
+	if err != nil {
+		return nil, func() {}
+	}
+	return []string{"TMPDIR=" + dir, "TEMP=" + dir, "TMP=" + dir}, func() { _ = os.RemoveAll(dir) }
 }
 
 // outsidePackage is a directory on the binary's own volume that a package
@@ -332,6 +478,21 @@ func moveAside(executable string, dirs ...string) (func(), error) {
 // PowerShell on Windows, quoting each argument that shell would split or
 // expand.
 func CommandLine(argv []string) string { return commandLine(argv, runtime.GOOS) }
+
+// envCommandLine is commandLine with each NAME=value in env set for it:
+// before the command in a POSIX shell, by assignments in PowerShell.
+func envCommandLine(env, argv []string, goos string) string {
+	var line strings.Builder
+	for _, pair := range env {
+		name, value, _ := strings.Cut(pair, "=")
+		if goos == "windows" {
+			fmt.Fprintf(&line, "$env:%s = '%s'; ", name, strings.ReplaceAll(value, "'", "''"))
+		} else {
+			fmt.Fprintf(&line, "%s=%s ", name, quoteArg(value, goos))
+		}
+	}
+	return line.String() + commandLine(argv, goos)
+}
 
 func commandLine(argv []string, goos string) string {
 	quoted := make([]string, len(argv))

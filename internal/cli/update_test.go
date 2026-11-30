@@ -48,7 +48,7 @@ type fakeRunner struct {
 	ran        [][]string
 }
 
-func (f *fakeRunner) run(_ context.Context, stdout, _ io.Writer, argv []string) error {
+func (f *fakeRunner) run(_ context.Context, stdout, _ io.Writer, _, argv []string) error {
 	f.ran = append(f.ran, argv)
 	if argv[0] == f.binary {
 		fmt.Fprintf(stdout, "slopcop version %s\n", f.installed)
@@ -106,7 +106,7 @@ const npmBinary = "global npm install"
 // each apply and each program run.
 func fakeSource(executable, tag string, applied *[]string) updateSource {
 	return updateSource{
-		run: func(_ context.Context, _, _ io.Writer, argv []string) error {
+		run: func(_ context.Context, _, _ io.Writer, _, argv []string) error {
 			*applied = append(*applied, strings.Join(argv, " "))
 			return errors.New("no package manager here")
 		},
