@@ -168,7 +168,8 @@ slopcop: updated from v0.0.7 to v0.0.9; the next run uses it.
 
 The line goes to stderr. An update that fails never fails the command: it
 prints the upgrade notice with the reason, and is tried again a day later.
-`slopcop update` does the same on request. A slopcop installed through npm,
+`slopcop update` does the same on request, and then brings the installed
+agent skills to the new release, as its first check would. A slopcop installed through npm,
 pip, pipx or uv is not replaced after a command, because that tool owns the
 file; it gets the notice above. `slopcop update` runs that tool for it, with
 the tool's output shown as it goes: `npm install --global
@@ -225,13 +226,19 @@ time their old hook runs the upgraded binary, so setup does not have to be
 repeated repository by repository.
 
 A skill that is already there is left alone by init, so running it again is
-safe. A check updates copies already installed, but creates none; login
+safe. A check updates copies already installed; login
 does not install the skill. An existing copy is rewritten when it differs from
 the skill bundled into the binary, so an agent follows the instructions of the
 slopcop version it runs. Each install records the version that wrote it, and
-what each file held, in `.slopcop-skill.json` in the skill folder. Only a
-release build (`vX.Y.Z`) updates on a check: a development build or a
-pre-release leaves installed copies alone. An update
+what each file held, in `.slopcop-skill.json` in the skill folder. A check
+also installs a skill that is new in its release, in each user-level directory
+that already holds one of the skills, so a later skill reaches a machine
+without init run again; `slopcop update` does the same. A directory with none
+of the skills gets none, and a skill you removed stays removed: the same file
+records the skills its directory has been offered, and `slopcop init` puts a
+removed one back. Only a
+release build (`vX.Y.Z`) updates or installs on a check: a development build
+or a pre-release leaves installed copies alone. An update
 names the version it replaces, the new one and the files that changed, for
 example:
 

@@ -298,10 +298,13 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 			// is written: a failed install is tried again by the next run.
 			state.offered[skill.name] = true
 			dir := filepath.Join(skillsDir, skill.name)
-			if err := writeSkill(dir, skill.files, version, sortedNames(state.offered)); err != nil {
+			installed, err := installNewSkill(dir, skill.files, version, sortedNames(state.offered))
+			if err != nil {
 				return updates, err
 			}
-			updates = append(updates, report.SkillUpdate{Dir: dir, To: version, Changed: changedSkillFiles(nil, skill.files)})
+			if installed {
+				updates = append(updates, report.SkillUpdate{Dir: dir, To: version, Changed: changedSkillFiles(nil, skill.files)})
+			}
 		}
 		offered = sortedNames(state.offered)
 	}
@@ -315,6 +318,39 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 		}
 	}
 	return updates, nil
+}
+
+// installNewSkill writes a skill into dir, which holds none, and reports
+// whether it did. The skill is written in a staging folder beside dir and
+// moved into place whole, because checks run side by side, as an audit's do:
+// a second one must find either no skill or all of it, never a half-written
+// one that it would take for a skill with local edits. When another run puts
+// the skill there first, this one has installed nothing.
+//
+// The staged skill sits one folder down, so that a run killed before the
+// move leaves nothing a harness would list as a second skill.
+func installNewSkill(dir string, files []skillFile, version string, offered []string) (bool, error) {
+	staging, err := os.MkdirTemp(filepath.Dir(dir), ".slopcop-install-")
+	if err != nil {
+		return false, fmt.Errorf("install %s: %w", dir, err)
+	}
+	defer os.RemoveAll(staging)
+	staged := filepath.Join(staging, filepath.Base(dir))
+	if err := writeSkill(staged, files, version, offered); err != nil {
+		return false, err
+	}
+	if os.Rename(staged, dir) == nil {
+		return true, nil
+	}
+	if _, err := os.Stat(filepath.Join(dir, skillFileName)); err == nil {
+		return false, nil
+	}
+	// A folder of that name with something else in it is in the way of the
+	// move, so the skill is written into it, as init does.
+	if err := writeSkill(dir, files, version, offered); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // syncSkillAt brings the skill in dir to the bundled one. The boolean

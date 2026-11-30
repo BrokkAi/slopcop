@@ -178,11 +178,12 @@ func UnverifiedBinaryFiles(files []BinaryFile) []BinaryFile {
 	return unverified
 }
 
-// SkillUpdate is one skills directory whose slopcop skill a run wrote.
+// SkillUpdate is one skill folder a run wrote: a bundled skill it brought up
+// to date, or one new in its release that it installed.
 type SkillUpdate struct {
 	Dir string `json:"dir"`
 	// From is the version that was there: a release, "unknown" for a skill
-	// that matches none, or empty when there was no skill.
+	// that matches none, or empty for a skill installed for the first time.
 	From string `json:"from,omitempty"`
 	To   string `json:"to"`
 	// Changed names the files, relative to Dir, that were added, rewritten or

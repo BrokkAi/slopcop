@@ -206,9 +206,9 @@ result covers.
   if you meant to check committed work.
 - **`repositorySize`**: how much of the checkout bounds (50,000 files and
   512 MiB) the check used. See [Repository size](#repository-size).
-- **`skillUpdated`**: present only when this run installed or replaced the
-  [agent skill](/agents/skill/). An agent's loaded copy of the instructions is
-  then out of date.
+- **`skillUpdated`**: present only when this run installed or replaced an
+  [agent skill](/agents/skill/). An agent's loaded copy of a replaced skill is
+  then out of date. An entry with no `from` is a skill new in this release.
 
 ## Repository size
 

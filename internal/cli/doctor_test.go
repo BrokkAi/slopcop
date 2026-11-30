@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -178,5 +181,57 @@ func TestDoctorHumanOutput(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+// TestDoctorNamesABundledSkillThatIsNotInstalled tells a skill a check will
+// install from one the user removed, in the directory each is absent from,
+// and counts neither against a setup that is otherwise ready.
+func TestDoctorNamesABundledSkillThatIsNotInstalled(t *testing.T) {
+	home := isolateAgentHome(t)
+	makeHarness(t, filepath.Join(home, ".claude"))
+	dir := t.TempDir()
+	initNoReviewers(t)
+	doctor := func(version string) setupReport {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		if code := execute(context.Background(), []string{"doctor", "--root", dir, "--format", "json"}, version, &stdout, &stderr); code != 0 {
+			t.Fatalf("doctor exited %d: %s", code, stderr.String())
+		}
+		var report setupReport
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("%v: %s", err, stdout.String())
+		}
+		return report
+	}
+	if report := doctor("v0.0.99"); report.State != setupReady || len(report.Notes) != 0 {
+		t.Fatalf("after init: %+v", report)
+	}
+
+	// The shared directory as an earlier release's init left it, and a
+	// skill removed from Claude Code's.
+	agents, claude := filepath.Join(home, ".agents/skills"), filepath.Join(home, ".claude/skills")
+	if err := os.RemoveAll(agents); err != nil {
+		t.Fatal(err)
+	}
+	installedByAnEarlierRelease(t, agents, skillName, auditSkillName)
+	if err := os.RemoveAll(filepath.Join(claude, auditSkillName)); err != nil {
+		t.Fatal(err)
+	}
+	onItsWay := "the slopcop-build-or-adopt skill is not in " + agents + " yet; the next `slopcop check` installs it, and so does `slopcop init`"
+	removed := "the slopcop-audit skill is not in " + claude + ", and an update leaves it out; `slopcop init` installs it"
+	report := doctor("v0.0.99")
+	if report.State != setupReady || len(report.Missing) != 0 || report.Next != "" || !reflect.DeepEqual(report.Notes, []string{onItsWay, removed}) {
+		t.Fatalf("report: %+v", report)
+	}
+	// A build that is not a release syncs nothing, so only init installs.
+	wantDev := []string{strings.Replace(removed, auditSkillName, buildOrAdoptSkillName, 1), removed}
+	wantDev[0] = strings.Replace(wantDev[0], claude, agents, 1)
+	if report := doctor("dev"); !reflect.DeepEqual(report.Notes, wantDev) {
+		t.Fatalf("dev notes: %q, want %q", report.Notes, wantDev)
+	}
+	code, out, _ := runCLI(t, "doctor", "--root", dir)
+	if code != 0 || !strings.Contains(out, "Note:        "+removed) {
+		t.Fatalf("human report: %s", out)
 	}
 }

@@ -521,7 +521,9 @@ Other bounds in the report:
   instructions is out of date: reread `SKILL.md` in that directory before you
   act on the report. A `backup` is where a copy of a skill with local edits
   went; tell the user. The failed and pending reports carry it too, and stderr
-  says the same in a `slopcop: updated the slopcop skill` line.
+  says the same in a `slopcop: updated the slopcop skill` line. An entry with
+  no `from` is a skill new in this release, installed in `dir`: nothing you
+  loaded changed, so read its `SKILL.md` to learn when to use it.
 
 ## Act on the findings
 
@@ -719,7 +721,8 @@ gate checks HEAD in the directory the command runs from and does not follow
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
 push gates for Claude Code, Codex, Grok, and Copilot CLI. A check updates existing skill
-copies but creates none; login does not install them. Set `mode`,
+copies and installs a skill new in its release next to them; where none is
+installed it creates none, and login does not install them. Set `mode`,
 `review.reviewers` (1–4 entries, in order; duplicates are allowed), and
 `review.timeout` (default `20m`) with `slopcop config get|set|unset`. Set
 reviewers as a comma-separated list. Adapter commands are keyed by adapter at

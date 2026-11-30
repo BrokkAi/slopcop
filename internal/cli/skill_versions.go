@@ -103,8 +103,8 @@ func readInstalledSkills(skillsDir string) (installedSkills, error) {
 		if stamp, stamped := readSkillStamp(dir); stamped && len(stamp.Offered) > 0 {
 			offered = stamp.Offered
 		}
-		for _, name := range offered {
-			state.offered[name] = true
+		for _, other := range offered {
+			state.offered[other] = true
 		}
 	}
 	return state, nil
