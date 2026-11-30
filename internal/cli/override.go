@@ -54,7 +54,10 @@ that reported the finding, the override and its reason are also sent to it.
   slopcop override --propose --reason "why the findings do not hold"
       For an agent: check that the latest review could be overridden as
       above, and record a proposal with the reason, without approving
-      anything. A person then accepts it with one short command.
+      anything. A person then accepts it with one short command. When no
+      check has run in the checkout, the proposal is for the tree
+      unchecked: accepting it approves the tree with no check, and the
+      override log records that. A check run after it retires it.
 
   slopcop override --accept
       For a person: accept the latest proposed override, as the command
@@ -318,10 +321,14 @@ func proposeOverride(out io.Writer, repo, reason, accept string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "slopcop: proposed override %s of the review for tree %s; nothing is approved until a person accepts it.\n"+
+	what := "of the review for tree " + p.Tree
+	if p.Unchecked {
+		what = "for tree " + p.Tree + ", which no slopcop check has reviewed (accepting it approves the tree unchecked, and the override log records that)"
+	}
+	fmt.Fprintf(out, "slopcop: proposed override %s %s; nothing is approved until a person accepts it.\n"+
 		"  Reason: %s\n"+
 		"slopcop: ask the user to accept it by running `%s` (in Claude Code: `! %s`); you cannot run it yourself.\n",
-		p.ID, p.Tree, report.Printable(p.Reason), accept, accept)
+		p.ID, what, report.Printable(p.Reason), accept, accept)
 	return nil
 }
 
@@ -361,6 +368,14 @@ func acceptProposal(out io.Writer, repo string) (*review.CheckRef, string, error
 		return nil, "", err
 	}
 	fmt.Fprintf(out, "slopcop: accepted proposed override %s (proposed %s)\n  Reason: %s\n", p.ID, p.Time.UTC().Format("2006-01-02 15:04 UTC"), report.Printable(p.Reason))
+	if p.Unchecked {
+		gitDir, err := gitx.Run(repo, "rev-parse", "--absolute-git-dir")
+		if err != nil {
+			return nil, "", err
+		}
+		fmt.Fprintf(out, "slopcop: approved tree %s with no slopcop check; this is recorded with the reason in %s\n", tree, filepath.Join(gitDir, "slopcop", "overrides.jsonl"))
+		return nil, p.Reason, nil
+	}
 	ref, err := reportOverride(out, store, repo, tree)
 	return ref, p.Reason, err
 }
@@ -384,7 +399,11 @@ func listProposals(out io.Writer, repo, format, accept string) error {
 		return nil
 	}
 	for _, p := range pending {
-		fmt.Fprintf(out, "%s for tree %s (proposed %s, %d findings)\n  Reason: %s\n", p.ID, p.Tree, p.Time.UTC().Format("2006-01-02 15:04 UTC"), len(p.Findings), report.Printable(p.Reason))
+		about := fmt.Sprintf("%d findings", len(p.Findings))
+		if p.Unchecked {
+			about = "no check ran"
+		}
+		fmt.Fprintf(out, "%s for tree %s (proposed %s, %s)\n  Reason: %s\n", p.ID, p.Tree, p.Time.UTC().Format("2006-01-02 15:04 UTC"), about, report.Printable(p.Reason))
 	}
 	fmt.Fprintf(out, "slopcop: accept the latest with `%s`\n", accept)
 	return nil

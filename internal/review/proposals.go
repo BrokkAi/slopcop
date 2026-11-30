@@ -37,6 +37,12 @@ type Proposal struct {
 	// not inherit it either.
 	Record string `json:"record"`
 	Reason string `json:"reason"`
+	// Unchecked says no check, of either half, had run in the checkout when
+	// the proposal was made, so nothing reviewed Tree. It answers no review, so it has no
+	// ReviewTime, Findings or Record, and the first check retires it, as the
+	// check's result then governs. Accepting it approves Tree with no check,
+	// and the override log records that.
+	Unchecked bool `json:"unchecked,omitempty"`
 	// AcceptedAt is set once a person accepted it.
 	AcceptedAt *time.Time `json:"acceptedAt,omitempty"`
 	// Retired is set when a person accepted another proposal for the same
@@ -53,6 +59,7 @@ type AcceptedProposal struct {
 	ReviewTime time.Time `json:"reviewTime"`
 	Findings   []string  `json:"findings,omitempty"`
 	Record     string    `json:"record"`
+	Unchecked  bool      `json:"unchecked,omitempty"`
 }
 
 // ErrNoProposal says there is no proposed override to accept.
@@ -97,8 +104,19 @@ func recordDigest(r Record) string {
 // open says the proposal may still be accepted.
 func (p Proposal) open() bool { return p.AcceptedAt == nil && !p.Retired }
 
+// answers says the proposal is about the clone's latest check record r, nil
+// when no check has run: a proposal of a review answers that review, and an
+// unchecked one answers only a checkout where no check has run, of either
+// half: checked says one has.
+func (p Proposal) answers(r *Record, checked bool) bool {
+	if p.Unchecked {
+		return r == nil && !checked
+	}
+	return r != nil && p.accepted().matches(*r)
+}
+
 func (p Proposal) accepted() AcceptedProposal {
-	return AcceptedProposal{ID: p.ID, ProposedAt: p.Time, Tree: p.Tree, ReviewTime: p.ReviewTime, Findings: p.Findings, Record: p.Record}
+	return AcceptedProposal{ID: p.ID, ProposedAt: p.Time, Tree: p.Tree, ReviewTime: p.ReviewTime, Findings: p.Findings, Record: p.Record, Unchecked: p.Unchecked}
 }
 
 func findingIDs(v Verdict) []string {
@@ -110,23 +128,28 @@ func findingIDs(v Verdict) []string {
 }
 
 // Propose records a proposed override of the latest review for currentTree,
-// after checking that an override could accept it now. It approves nothing.
+// after checking that an override could accept it now. When no check has
+// reviewed currentTree, it records an unchecked proposal for that tree
+// instead, which a person may accept knowing that nothing checked it. It
+// approves nothing.
 func (s *Store) Propose(reason, currentTree string) (Proposal, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return Proposal{}, errors.New("a proposed override requires a nonempty reason")
 	}
-	r, err := s.overridable(currentTree)
-	if err != nil {
-		return Proposal{}, err
-	}
 	id := make([]byte, 4)
-	if _, err = rand.Read(id); err != nil {
+	if _, err := rand.Read(id); err != nil {
 		return Proposal{}, err
 	}
-	p := Proposal{
-		ID: "op-" + hex.EncodeToString(id), Time: time.Now().UTC(), Tree: r.Capture.Tree,
-		ReviewTime: r.Time, Findings: findingIDs(r.Verdict), Record: recordDigest(*r), Reason: reason,
+	p := Proposal{ID: "op-" + hex.EncodeToString(id), Time: time.Now().UTC(), Tree: currentTree, Reason: reason}
+	r, err := s.overridable(currentTree)
+	switch {
+	case errors.Is(err, ErrUnchecked):
+		p.Unchecked = true
+	case err != nil:
+		return Proposal{}, err
+	default:
+		p.ReviewTime, p.Findings, p.Record = r.Time, findingIDs(r.Verdict), recordDigest(*r)
 	}
 	return p, s.appendProposalEvent(proposalEvent{Proposal: &p, Time: p.Time})
 }
@@ -144,6 +167,10 @@ func (s *Store) Accept(currentTree string) (Proposal, error) {
 	if err != nil {
 		return Proposal{}, err
 	}
+	checked, err := checkedIn(s.dir)
+	if err != nil {
+		return Proposal{}, err
+	}
 	// The newest open proposal for the latest check record: the one
 	// PendingProposals lists first.
 	var latest *Proposal
@@ -153,27 +180,32 @@ func (s *Store) Accept(currentTree string) (Proposal, error) {
 			continue
 		}
 		open = true
-		if r != nil && proposals[i].accepted().matches(*r) {
+		if proposals[i].answers(r, checked != nil) {
 			latest = &proposals[i]
 		}
 	}
 	switch {
 	case !open:
 		return Proposal{}, ErrNoProposal
-	case r != nil && r.Accepted != nil:
+	case latest != nil && !latest.Unchecked && r.Accepted != nil:
 		return Proposal{}, ErrAlreadyAccepted
 	case latest == nil || latest.Tree != currentTree:
 		return Proposal{}, ErrProposalStale
 	}
 	accepted := latest.accepted()
-	if err = s.override(latest.Reason, currentTree, &accepted); err != nil {
+	if latest.Unchecked {
+		err = s.overrideUnchecked(latest.Reason, currentTree, accepted)
+	} else {
+		err = s.override(latest.Reason, currentTree, &accepted)
+	}
+	if err != nil {
 		return Proposal{}, err
 	}
 	now := time.Now().UTC()
 	latest.AcceptedAt = &now
 	var retired []string
 	for _, p := range proposals {
-		if p.open() && p.Record == latest.Record {
+		if p.open() && p.Unchecked == latest.Unchecked && p.Record == latest.Record && (!p.Unchecked || p.Tree == latest.Tree) {
 			retired = append(retired, p.ID)
 		}
 	}
@@ -194,12 +226,18 @@ func PendingProposals(root string) ([]Proposal, error) {
 		return nil, err
 	}
 	r, err := (&Store{root: root, dir: dir}).Last()
-	if err != nil || r == nil || r.Accepted != nil {
+	if err != nil {
+		return nil, err
+	}
+	checked, err := checkedIn(dir)
+	if err != nil {
 		return nil, err
 	}
 	var pending []Proposal
 	for i := len(proposals) - 1; i >= 0; i-- {
-		if p := proposals[i]; p.open() && p.accepted().matches(*r) {
+		p := proposals[i]
+		// A proposal of a review an override already accepted is moot.
+		if p.open() && p.answers(r, checked != nil) && (p.Unchecked || r.Accepted == nil) {
 			pending = append(pending, p)
 		}
 	}

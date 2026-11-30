@@ -367,7 +367,11 @@ beside the override log, and approves nothing. A person accepts the latest
 proposal with `slopcop override --accept`, which approves the tree as
 `--reason` would with the proposal's reason, and records on the override that
 it was accepted from that proposal. It is refused when the working tree or the
-review changed since the proposal. `--pending [--format json]` lists the
+review changed since the proposal. When no check has run in the checkout, so
+nothing reviewed the working tree, `--reason` refuses and says so, and `--propose` records an unchecked proposal for the
+tree: accepting it approves the tree with no check, and the override log
+(`.git/slopcop/overrides.jsonl`) records it as unchecked, with the reason and
+the proposal. A check run after it retires it. `--pending [--format json]` lists the
 proposals that wait for a person. The push gate's hook blocks an agent's
 `slopcop override --accept`, so the agent cannot accept its own proposal; in
 Claude Code, type `! slopcop override --accept` to run it yourself. See
@@ -400,6 +404,24 @@ the directory depends on the shell (`cd $DIR`, `cd -`, `popd`) or does not
 exist yet, the gate cannot tell what would be pushed, so it blocks the push when SlopCop guards
 the session's repository, a repository the push runs in, or one the command
 names (such as the source of a `cp -r`).
+
+A `git push` that names its refspecs (`git push origin refs/tags/v1.2.3`,
+`git push origin tag v1.2.3`, `git push origin <sha>:refs/heads/staging`) is
+judged on the commits it sends rather than on HEAD's tree. A source commit
+every push URL of the configured remote already has (asked with `git
+ls-remote`, never the local remote-tracking refs) sends no new code and
+passes, so tagging a merged commit for a release passes from a checkout whose
+HEAD is elsewhere. Any other source commit needs a passing check of its own
+tree. A deletion (`:branch`, `--delete`) sends nothing. A push whose words do
+not say what it sends (no refspec, a bare commit id with no destination, `:`,
+`--all`, `--tags`, `--mirror`, `--follow-tags`, a force or `+`, a glob, a
+variable, a `-c` setting) is judged on HEAD's tree, as before. So is every
+push on a line with any command other than pushes, `cd` and filters of their
+output such as `tail`: the gate reads refs before the line runs, and a command
+beside the push (`git tag -f v1 HEAD && git push origin v1`) may move them. A
+remote given as a URL or path is not looked up, and a remote that does not
+answer counts as not having the commit, so each source pushed to it needs a
+check.
 
 It also blocks a shell command that could write, remove or read
 `refs/slopcop/` or `.git/slopcop`, where approvals and gate state are kept:

@@ -159,15 +159,140 @@ func TestAcceptAfterTheTreeChangedIsRefused(t *testing.T) {
 func TestProposeRefusesWhatAnOverrideCannotAccept(t *testing.T) {
 	isolateUserConfig(t)
 	repo, _ := reviewedRepo(t)
-	if err := os.WriteFile(filepath.Join(repo, "later.txt"), []byte("not reviewed\n"), 0644); err != nil {
+	store, err := review.OpenStore(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := store.Last()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit := 1
+	last.Mode, last.StaticExit, last.StaticBlocksPush, last.StaticStatus = "both", &exit, true, "findings"
+	err = store.Save(*last)
+	store.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "wrong")
-	if code == 0 || !strings.Contains(stderr, "working tree differs from reviewed tree") {
-		t.Fatalf("propose on an unreviewed tree: exit = %d, stderr = %q", code, stderr)
+	if code == 0 || !strings.Contains(stderr, "static finding at or above the push block level does not allow override") {
+		t.Fatalf("propose over a blocking static finding: exit = %d, stderr = %q", code, stderr)
 	}
 	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no proposed override") {
 		t.Fatalf("pending: exit = %d, stdout = %q", code, stdout)
+	}
+	// A tree changed since the latest check is not proposed unchecked: an
+	// earlier check of it may have found what no override accepts.
+	if err := os.WriteFile(filepath.Join(repo, "later.txt"), []byte("not reviewed\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	code, _, stderr = runCLI(t, "override", "--root", repo, "--propose", "--reason", "wrong")
+	if code == 0 || !strings.Contains(stderr, "not the current working tree") {
+		t.Fatalf("propose on a changed tree: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+// With no check of the working tree, as in a fresh worktree on a release
+// commit, an override has nothing to accept. It says what to do next, and an
+// agent may propose the tree unchecked, which only a person accepts and the
+// override log records as unchecked.
+func TestProposeAndAcceptAnUncheckedTree(t *testing.T) {
+	isolateUserConfig(t)
+	repo, tree := overrideGateRepo(t)
+
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--reason", "release tag")
+	if code == 0 || !strings.Contains(stderr, "no slopcop check has run in this checkout") ||
+		!strings.Contains(stderr, "slopcop override --propose --reason") {
+		t.Fatalf("override with no check: exit = %d, stderr = %q", code, stderr)
+	}
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "release tag of a merged commit")
+	if code != 0 || !strings.Contains(stdout, "which no slopcop check has reviewed") ||
+		!strings.Contains(stdout, "nothing is approved until a person accepts it") {
+		t.Fatalf("propose with no check: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no check ran") {
+		t.Fatalf("pending: exit = %d, stdout = %q", code, stdout)
+	}
+	if blocked, reason := gateHook(t, repo, "git push"); !blocked || !strings.Contains(reason, "waits for the user (reason: release tag of a merged commit)") {
+		t.Fatalf("gate before acceptance: blocked = %v, reason = %q", blocked, reason)
+	}
+
+	code, stdout, stderr = runCLI(t, "override", "--root", repo, "--accept")
+	if code != 0 || !strings.Contains(stdout, "approved tree "+tree+" with no slopcop check") {
+		t.Fatalf("accept: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+	if blocked, reason := gateHook(t, repo, "git push"); blocked {
+		t.Fatalf("gate after acceptance: %s", reason)
+	}
+	logged, err := os.ReadFile(filepath.Join(repo, ".git", "slopcop", "overrides.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry struct {
+		Reason    string `json:"reason"`
+		Tree      string `json:"tree"`
+		Unchecked bool   `json:"unchecked"`
+		Proposal  *struct {
+			ID string `json:"id"`
+		} `json:"proposal"`
+	}
+	lines := strings.Split(strings.TrimSpace(string(logged)), "\n")
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if !entry.Unchecked || entry.Tree != tree || entry.Reason != "release tag of a merged commit" || entry.Proposal == nil || entry.Proposal.ID == "" {
+		t.Fatalf("override log entry: %+v", entry)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "no override is proposed") {
+		t.Fatalf("second accept: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+// A check that runs after an unchecked proposal governs instead: the
+// proposal is no longer pending and cannot be accepted.
+// A static-only check keeps no review record, but it is a check: it retires
+// an unchecked proposal, and after it none is made.
+func TestAStaticCheckRetiresAndRefusesUncheckedProposals(t *testing.T) {
+	isolateUserConfig(t)
+	repo, tree := overrideGateRepo(t)
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "no check yet"); code != 0 {
+		t.Fatalf("propose: %s", stderr)
+	}
+	if err := review.NoteChecked(repo, tree); err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no proposed override") {
+		t.Fatalf("pending after a static check: exit = %d, stdout = %q", code, stdout)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+		t.Fatalf("accept after a static check: exit = %d, stderr = %q", code, stderr)
+	}
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "again")
+	if code == 0 || !strings.Contains(stderr, "ran only the static half") {
+		t.Fatalf("propose after a static check: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestACheckRetiresAnUncheckedProposal(t *testing.T) {
+	isolateUserConfig(t)
+	repo, tree := overrideGateRepo(t)
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "no check yet"); code != 0 {
+		t.Fatalf("propose: %s", stderr)
+	}
+	store, err := review.OpenStore(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = store.Save(review.Record{Mode: "ai", Verdict: review.Verdict{Status: review.StatusFindings, Capture: review.Capture{Tree: tree}}})
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no proposed override") {
+		t.Fatalf("pending after a check: exit = %d, stdout = %q", code, stdout)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+		t.Fatalf("accept after a check: exit = %d, stderr = %q", code, stderr)
 	}
 }
 

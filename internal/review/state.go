@@ -283,10 +283,17 @@ const overrideLog = "overrides.jsonl"
 
 // overrideLogEntry is one line of overrideLog. Record has Accepted set, except
 // in an entry from a release that did not record it.
+//
+// An override of a tree no check reviewed, accepted by a person from an
+// unchecked proposal, has no Record: it names the Tree, sets Unchecked, and
+// keeps the Proposal it came from.
 type overrideLogEntry struct {
-	Time   time.Time `json:"time"`
-	Reason string    `json:"reason"`
-	Record *Record   `json:"record"`
+	Time      time.Time         `json:"time"`
+	Reason    string            `json:"reason"`
+	Record    *Record           `json:"record"`
+	Tree      string            `json:"tree,omitempty"`
+	Unchecked bool              `json:"unchecked,omitempty"`
+	Proposal  *AcceptedProposal `json:"proposal,omitempty"`
 }
 
 // StaticRunFailedOnly says the record's static half blocks the push only
@@ -311,7 +318,18 @@ func (s *Store) overridable(currentTree string) (*Record, error) {
 		return nil, err
 	}
 	if r == nil {
-		return nil, errors.New("override requires complete findings")
+		checked, err := checkedIn(s.dir)
+		if err != nil {
+			return nil, err
+		}
+		if checked != nil {
+			// A static-only check keeps no review record.
+			return nil, fmt.Errorf("the latest check here, of tree %s, ran only the static half and kept no review to override, and no override accepts a blocking static finding. Fix what it reported and run `slopcop check` again", checked.Tree)
+		}
+		return nil, ErrUnchecked
+	}
+	if r.Capture.Tree != currentTree {
+		return nil, fmt.Errorf("the latest check was of tree %s, not the current working tree %s, so an override would accept findings about something else. Run `slopcop check` on the working tree, then override what it reports", r.Capture.Tree, currentTree)
 	}
 	if r.StaticRequired {
 		return nil, ErrStaticRequired
@@ -326,10 +344,7 @@ func (s *Store) overridable(currentTree string) (*Record, error) {
 	// The check recorded runFailed only beside a review it judged to pass,
 	// an empty one included, or whose findings are overridable.
 	if !r.Verdict.Overridable() && !runFailed {
-		return nil, errors.New("override requires complete findings")
-	}
-	if currentTree != r.Capture.Tree {
-		return nil, errors.New("working tree differs from reviewed tree")
+		return nil, fmt.Errorf("the latest check of this tree did not finish with findings to accept (review status %s), so there is nothing to override; run `slopcop check` again", r.Verdict.Status)
 	}
 	// The review may have left a finding out, or its reviewers may have been
 	// told to, because of a finding override since undone.
@@ -340,6 +355,48 @@ func (s *Store) overridable(currentTree string) (*Record, error) {
 	}
 	return r, nil
 }
+
+// checkedFile notes the tree the latest check judged, whatever its mode: a
+// static-only check keeps no review record, and an unchecked proposal needs
+// to know that no check of any kind has run.
+const checkedFile = "checked.json"
+
+// checkedNote is checkedFile's content.
+type checkedNote struct {
+	Tree string    `json:"tree"`
+	Time time.Time `json:"time"`
+}
+
+// NoteChecked records that a check judged tree in root's checkout.
+func NoteChecked(root, tree string) error {
+	dir, err := ensureDir(root)
+	if err != nil {
+		return err
+	}
+	return (&Store{root: root, dir: dir}).write(checkedFile, checkedNote{Tree: tree, Time: time.Now().UTC()})
+}
+
+// checkedIn reads the note of the latest check in dir, nil when none ran.
+func checkedIn(dir string) (*checkedNote, error) {
+	b, err := os.ReadFile(filepath.Join(dir, checkedFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var note checkedNote
+	if err := json.Unmarshal(b, &note); err != nil {
+		return nil, err
+	}
+	return &note, nil
+}
+
+// ErrUnchecked refuses an override where no check has run in the checkout, so
+// nothing reviewed the working tree. A checkout whose latest check was of
+// another tree is told to check again instead: an earlier check of this tree
+// may have found what no override accepts.
+var ErrUnchecked = errors.New("no slopcop check has run in this checkout, so there are no findings to accept. Run `slopcop check` and override what it reports; if the check cannot run, propose an override with `slopcop override --propose --reason \"...\"` for a person to accept, which records that no check ran")
 
 // override is Override, recording the proposal it accepts when there is one.
 func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal) error {
@@ -359,7 +416,7 @@ func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal)
 	if err != nil {
 		return err
 	}
-	err = json.NewEncoder(f).Encode(overrideLogEntry{accepted.Accepted.Time, reason, &accepted})
+	err = json.NewEncoder(f).Encode(overrideLogEntry{Time: accepted.Accepted.Time, Reason: reason, Record: &accepted})
 	if err == nil {
 		err = f.Sync()
 	}
@@ -399,6 +456,48 @@ func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal)
 			return err
 		}
 		return errors.New("a finding override this review relied on was undone while overriding; run slopcop check again")
+	}
+	return nil
+}
+
+// overrideUnchecked approves tree on an unchecked proposal a person accepted:
+// no check reviewed it, and the override log says so, with the reason and the
+// proposal. It keeps no round, as there are no findings, and leaves the
+// latest check record, which is absent, as it is.
+func (s *Store) overrideUnchecked(reason, tree string, proposal AcceptedProposal) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return errors.New("override requires a nonempty reason")
+	}
+	f, err := os.OpenFile(filepath.Join(s.dir, overrideLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(f).Encode(overrideLogEntry{Time: time.Now().UTC(), Reason: reason, Tree: tree, Unchecked: true, Proposal: &proposal})
+	if err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = MarkReviewed(s.root, tree); err != nil {
+		return err
+	}
+	// A static-only check takes no store lock. It notes itself before it
+	// approves or withdraws an approval, so one that finished while this ran
+	// either withdraws this approval after it or is seen here.
+	checked, err := checkedIn(s.dir)
+	if err != nil || checked != nil {
+		if unmarkErr := Unmark(s.root, tree); unmarkErr != nil {
+			return unmarkErr
+		}
+		if err != nil {
+			return err
+		}
+		return errors.New("a check ran in this checkout while the unchecked override was accepted, so its result governs; nothing was approved. Read its result")
 	}
 	return nil
 }

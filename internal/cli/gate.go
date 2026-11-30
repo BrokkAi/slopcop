@@ -384,7 +384,7 @@ func gateTree(root string) error {
 	}
 	reviewed, err := gitx.Run(root, "rev-parse", "--verify", "refs/slopcop/reviewed/"+tree)
 	if err == nil && reviewed == tree {
-		return reviewOnlyStillStands(root, tree)
+		return treeReviewStands(root, tree, "HEAD's tree "+tree)
 	}
 	if p, ok := pendingProposal(root, tree); ok {
 		return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s has no passing slopcop check, and override %s proposed for it waits for the user (reason: %s). Ask the user to accept it by running `slopcop override --accept` in %s (in Claude Code: `! slopcop override --accept`); you cannot run it yourself. Then push", tree, root, p.ID, report.Printable(p.Reason), root)
@@ -404,28 +404,28 @@ func pendingProposal(root, tree string) (review.Proposal, bool) {
 	return review.Proposal{}, false
 }
 
-// reviewOnlyStillStands refuses an approval that a review alone gave, from
+// treeReviewStands refuses an approval that a review alone gave, from
 // `--mode ai`, once the static half can run: the checkout has a login and an
 // origin with a branch. A review-only check approves a tree only while the
 // static half cannot run, and logging out for one check, or the first push
 // landing, must not leave that approval standing. It asks origin only for
-// such an approval with a login present.
-func reviewOnlyStillStands(root, tree string) error {
+// such an approval with a login present. what names the tree in a message.
+func treeReviewStands(root, tree, what string) error {
 	reviewOnly, err := review.ReviewedWithoutStatic(root, tree)
 	if err != nil {
-		return fmt.Errorf("slopcop: push blocked: cannot read how HEAD's tree %s in %s was approved: %w", tree, root, err)
+		return fmt.Errorf("slopcop: push blocked: cannot read how %s in %s was approved: %w", what, root, err)
 	}
 	if !reviewOnly {
 		return nil
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s was approved by the review alone, and the config file cannot be read to tell whether the static check can run: %w", tree, root, err)
+		return fmt.Errorf("slopcop: push blocked: %s in %s was approved by the review alone, and the config file cannot be read to tell whether the static check can run: %w", what, root, err)
 	}
 	if available, _ := staticAvailability(context.Background(), cfg, "", root); !available {
 		return nil
 	}
-	return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s was approved by the review alone (--mode ai), and this repository can now run the static check. Run `slopcop check` in %s so both halves check it, then push", tree, root, root)
+	return fmt.Errorf("slopcop: push blocked: %s in %s was approved by the review alone (--mode ai), and this repository can now run the static check. Run `slopcop check` in %s so both halves check it, then push", what, root, root)
 }
 
 // newGateCommand exposes a direct tree check and a hidden hook form. The hook
@@ -441,7 +441,10 @@ func newGateCommand() *cobra.Command {
 		Long: `Check whether the current committed tree has a passing SlopCop check.
 A Claude Code or Codex PreToolUse hook uses this command to block git push,
 gh pr create, and GitHub MCP tools that push or open a pull request, until the
-exact committed tree is reviewed. A shell command line that runs
+exact committed tree is reviewed. A shell push that names its refspecs is
+judged on the commits it sends instead: one the remote already has passes,
+as when a release tags a merged commit, and any other needs its own tree
+checked. A shell command line that runs
 slopcop override --reason "..." joined by && to the push passes when the latest
 review is of HEAD's tree, since the override approves that tree before the
 push runs. The hook reads its payload from stdin and blocks malformed input
@@ -499,8 +502,10 @@ rather than allowing an unchecked push.`,
 				// A shell push runs where its cd, git -C and --git-dir put
 				// it; an MCP push from the session's directory.
 				roots := []string{input.CWD}
+				var plan *targetEval
 				if shellTools[input.ToolName] {
-					targets, unsure := pushTargets(input.CWD, input.ToolInput.Command)
+					plan = evalTargets(input.CWD, input.ToolInput.Command)
+					targets, unsure := plan.targets, plan.unsure
 					// Where SlopCop guards none of the repositories in
 					// sight, a push it cannot read is none of its business.
 					// In sight are the session's, the pushes' and any the
@@ -525,7 +530,14 @@ rather than allowing an unchecked push.`,
 					}
 				}
 				for _, target := range roots {
-					err := gateTree(target)
+					// A shell push is judged on what it sends, where its
+					// words say; anything else on HEAD's tree.
+					var err error
+					if plan != nil && len(plan.targets) > 0 && onlyPushes(input.ToolInput.Command) {
+						err = gateSends(target, plan.head[target], plan.sends[target])
+					} else {
+						err = gateTree(target)
+					}
 					if err == nil {
 						continue
 					}
@@ -534,6 +546,11 @@ rather than allowing an unchecked push.`,
 					// publishes nothing HEAD's tree would add.
 					if shellTools[input.ToolName] && len(roots) == 1 && pushesOnlyPublished(target, input.ToolInput.Command) {
 						continue
+					}
+					if errUnreviewedSource(err) {
+						// An override on the line approves HEAD's tree,
+						// not this commit.
+						return gateBlock(cmd, err)
 					}
 					switch shape {
 					case overrideThenPush:

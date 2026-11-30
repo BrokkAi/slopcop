@@ -192,6 +192,13 @@ as `slopcop override --reason` would, and the override records that it was
 accepted from that proposal. It is refused if the working tree changed or the
 tree was checked again since the proposal; the agent then proposes again.
 
+When no check has run in the checkout, as in a fresh worktree where the check
+cannot run, there are no findings to accept: `slopcop override --reason`
+refuses and says so. `--propose` then records an unchecked proposal for the
+tree, and the proposal, `--pending` and `--accept` all say that no check ran.
+Accepting it approves the tree with no check, and the override log records it
+as unchecked, with the reason and the proposal it came from.
+
 The decision stays yours: the push gate's hook blocks the agent from running
 `slopcop override --accept`, and a blocked push names the proposal that waits
 for you. In Claude Code, type `! slopcop override --accept` in the prompt to

@@ -110,7 +110,7 @@ func TestOverrideStateReadsAnEarlierReleasesOverride(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	line, err := json.Marshal(overrideLogEntry{time.Now().UTC(), " an earlier reason ", saved})
+	line, err := json.Marshal(overrideLogEntry{Time: time.Now().UTC(), Reason: " an earlier reason ", Record: saved})
 	if err != nil {
 		t.Fatal(err)
 	}
