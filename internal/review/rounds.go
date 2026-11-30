@@ -172,8 +172,9 @@ func (s *Store) recordFindings(r Record) []Finding {
 
 // recordRound adds a review's findings to the named branch's rounds as a
 // round of its own. A review without findings adds nothing, and neither does
-// one that repeats the newest round's findings for the same tree, as when a
-// review is reused.
+// one that is already a round, as when it is reused: the newest, or for a
+// review reused from another branch, the older round it was placed as. A round's
+// findings are never replaced: its override reason is about those findings.
 func (s *Store) recordRound(branch string, r Record) error {
 	findings := s.recordFindings(r)
 	if len(findings) == 0 {
@@ -183,10 +184,37 @@ func (s *Store) recordRound(branch string, r Record) error {
 	if err != nil {
 		return err
 	}
-	if n := len(rounds); n > 0 && sameTree(rounds[n-1].Capture, r.Capture) && reflect.DeepEqual(rounds[n-1].Findings, findings) {
+	if hasRound(rounds, branch, r, findings) {
 		return nil
 	}
 	return s.writeRounds(branch, appendRound(rounds, r, findings))
+}
+
+// hasRound reports whether the named branch's rounds hold the one review r
+// made. A review that knows its round may be any of them; a record from
+// before Convergence is only ever the newest.
+func hasRound(rounds []Round, branch string, r Record, findings []Finding) bool {
+	if r.Convergence != nil {
+		return slices.ContainsFunc(rounds, func(round Round) bool { return isRoundOf(round, branch, r, findings) })
+	}
+	n := len(rounds)
+	return n > 0 && isRoundOf(rounds[n-1], branch, r, findings)
+}
+
+// isRoundOf reports whether round, of the named branch, is the one review r
+// made. A review knows its round once it has run, so a fresh review of the
+// same tree with the same findings, as after the intent changed, is a round
+// of its own; a review that ran on another branch is none of this branch's
+// rounds, whatever its number. A record from before Convergence is its round
+// when the tree and findings are the same.
+func isRoundOf(round Round, branch string, r Record, findings []Finding) bool {
+	if !sameTree(round.Capture, r.Capture) {
+		return false
+	}
+	if r.Convergence != nil {
+		return r.Capture.Branch == branch && round.Number == r.Convergence.Round
+	}
+	return reflect.DeepEqual(round.Findings, findings)
 }
 
 // sameTree reports whether two captures reviewed the same content.
@@ -227,17 +255,22 @@ func (s *Store) overrideRound(r Record, reason string) error {
 		return err
 	}
 	findings := s.recordFindings(r)
-	n := len(rounds)
-	if n == 0 || !sameTree(rounds[n-1].Capture, r.Capture) || !reflect.DeepEqual(rounds[n-1].Findings, findings) {
-		rounds = appendRound(rounds, r, findings)
-		n = len(rounds)
+	i := len(rounds) - 1
+	if r.Convergence != nil {
+		i = slices.IndexFunc(rounds, func(round Round) bool { return isRoundOf(round, branch, r, findings) })
+	} else if i >= 0 && !isRoundOf(rounds[i], branch, r, findings) {
+		i = -1
 	}
-	last := &rounds[n-1]
+	if i < 0 {
+		rounds = appendRound(rounds, r, findings)
+		i = len(rounds) - 1
+	}
+	round := &rounds[i]
 	switch {
-	case last.Override == "":
-		last.Override = reason
-	case !strings.Contains(last.Override, reason):
-		last.Override += "\n" + reason
+	case round.Override == "":
+		round.Override = reason
+	case !strings.Contains(round.Override, reason):
+		round.Override += "\n" + reason
 	}
 	return s.writeRounds(branch, rounds)
 }
@@ -495,6 +528,9 @@ type acceptedFinding struct {
 	// hunks are the changes to the finding's file since that round, to tell
 	// whether the lines a repeat cites changed too.
 	hunks []hunk
+	// changed is set when a change since that round touches the cited
+	// lines; an accepted finding never has it.
+	changed bool
 }
 
 // acceptedFindings lists the findings of the overridden rounds whose cited
@@ -519,10 +555,19 @@ func acceptedIn(root string, round Round, capture Capture) []acceptedFinding {
 	if round.Override == "" {
 		return nil
 	}
+	return slices.DeleteFunc(placedIn(root, round, capture), func(a acceptedFinding) bool { return a.changed })
+}
+
+// placedIn lists the findings of an earlier round that cite lines of a file
+// still in capture's change, each with its lines where they are now, and
+// whether a change since the round touches them. Lines a change touched are
+// placed by the changes wholly before them, which is close enough to tell a
+// later finding at the same place.
+func placedIn(root string, round Round, capture Capture) []acceptedFinding {
 	changed := ChangedPaths(capture.Numstat)
 	files := map[string][]hunk{}
 	unreadable := map[string]bool{}
-	var accepted []acceptedFinding
+	var placed []acceptedFinding
 	for _, f := range round.Findings {
 		if f.Malformed || f.StartLine == nil || f.EndLine == nil || !changed[f.Path] || unreadable[f.Path] {
 			continue
@@ -536,23 +581,20 @@ func acceptedIn(root string, round Round, capture Capture) []acceptedFinding {
 			}
 			files[f.Path] = hunks
 		}
-		if slices.ContainsFunc(hunks, func(h hunk) bool { return touches(h.oldStart, h.oldCount, *f.StartLine, *f.EndLine) }) {
-			continue
-		}
-		// No change touches the lines, so every change is before or after
-		// them, and the lines move by what the changes before them add.
+		touched := slices.ContainsFunc(hunks, func(h hunk) bool { return touches(h.oldStart, h.oldCount, *f.StartLine, *f.EndLine) })
+		// The lines move by what the changes wholly before them add.
 		shift := 0
 		for _, h := range hunks {
 			if (h.oldCount == 0 && h.oldStart < *f.StartLine) || (h.oldCount > 0 && h.oldStart+h.oldCount-1 < *f.StartLine) {
 				shift += h.newCount - h.oldCount
 			}
 		}
-		start, end := *f.StartLine+shift, *f.EndLine+shift
+		start, end := max(*f.StartLine+shift, 1), max(*f.EndLine+shift, 1)
 		now := f
 		now.StartLine, now.EndLine = &start, &end
-		accepted = append(accepted, acceptedFinding{round: round.Number, finding: f, now: now, hunks: hunks})
+		placed = append(placed, acceptedFinding{round: round.Number, finding: f, now: now, hunks: hunks, changed: touched})
 	}
-	return accepted
+	return placed
 }
 
 // matchAccepted returns the accepted finding f repeats, and how it matched:
@@ -564,27 +606,40 @@ func matchAccepted(accepted []acceptedFinding, f Finding) (found acceptedFinding
 	if f.Malformed || f.StartLine == nil || f.EndLine == nil {
 		return acceptedFinding{}, ""
 	}
-	text := findingID(f, 0)
-	words := contentWords(f)
 	bestScore := 0.0
 	for _, a := range accepted {
 		if !samePath(a.finding.Path, f.Path) || !nearEachOther(a.now, f) ||
 			slices.ContainsFunc(a.hunks, func(h hunk) bool { return touches(h.newStart, h.newCount, *f.StartLine, *f.EndLine) }) {
 			continue
 		}
-		if findingID(a.finding, 0) == text {
+		how, score := samePoint(a.finding, f)
+		if how == MatchText {
 			return a, MatchText
 		}
-		if len(words) < minMatchWords {
-			continue
-		}
-		other := contentWords(a.finding)
-		if len(other) < minMatchWords {
-			continue
-		}
-		if score := similarity(words, other); score >= nearMatch && score > bestScore {
+		if how == MatchWords && score > bestScore {
 			found, match, bestScore = a, MatchWords, score
 		}
 	}
 	return found, match
+}
+
+// samePoint says whether two findings at the same place make the same point:
+// MatchText for the same text, MatchWords, with the score, for enough of the
+// same words, as matchOverride judges, or "".
+func samePoint(earlier, f Finding) (string, float64) {
+	if findingID(earlier, 0) == findingID(f, 0) {
+		return MatchText, 1
+	}
+	words := contentWords(f)
+	if len(words) < minMatchWords {
+		return "", 0
+	}
+	other := contentWords(earlier)
+	if len(other) < minMatchWords {
+		return "", 0
+	}
+	if score := similarity(words, other); score >= nearMatch {
+		return MatchWords, score
+	}
+	return "", 0
 }
