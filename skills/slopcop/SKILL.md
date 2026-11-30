@@ -170,7 +170,12 @@ Patterns are repository-relative and override the size filter; they do not
 restrict the remaining source scope. A path `.bifrostignore` or `[check] exclude`
 keeps out of checks is brought back into the local review only, never the
 hosted policies, and `omittedFiles` marks it `reviewed: true`; use this when a
-change's code or docs sit in an excluded folder, rather than editing the config. Quote globs so the shell does not
+change's code or docs sit in an excluded folder, rather than editing the config.
+A repository can make that standing with `[review] include` in
+`.slopcop/config.toml`, a list of paths or globs the reviewers read although
+`[check] exclude` keeps them from the hosted policies; unlike `--include` it
+leaves the size filter alone. Suggest it to the user when the same excluded
+folder keeps needing `--include`; do not add it yourself. Quote globs so the shell does not
 expand them. Including either path of a rename includes the complete rename.
 The service's overall payload limit still applies. Reviewers read the filtered
 captured diff; approval and overrides still bind the complete snapshot identity.

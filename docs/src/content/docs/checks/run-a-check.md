@@ -104,7 +104,9 @@ of a rename, and leaves your files and index unchanged.
 Changed files that `.bifrostignore` or `[check] exclude` in
 `.slopcop/config.toml` keep out of every check stay out of the upload and the
 local review too, whatever their size: the service would not check them
-anyway. `--include` does not bring them back. The service then analyzes the
+anyway. `--include`, or the repository's
+[`[review] include`](/checks/false-positives/#have-the-reviewers-read-excluded-files),
+brings them back into the local review only; no hosted rule checks them. The service then analyzes the
 rest of the change against the base versions of those files, so keep files
 the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`
@@ -128,9 +130,19 @@ slopcop check --include config/settings.json --include 'models/**/*.json'
 
 Patterns are repository-relative. `*` matches within a directory and `**`
 matches across directories; quote globs to keep shell expansion out of the
-selection. An inclusion overrides only the size filter, so other changed source
-files still run through the check. Including either path of a rename includes
-the complete rename.
+selection. An inclusion overrides the size filter, and does not narrow the
+check: other changed source files still run through it. Including either path
+of a rename includes the complete rename.
+
+`--include` also brings a changed file that `.bifrostignore` or `[check]
+exclude` keeps out of checks back into the local review, for this check only.
+It stays out of the upload and of every hosted rule. The report marks it
+`reviewed: true` in `omittedFiles` once the review finishes, and a
+static-only check says it has no review to read it:
+
+```console
+slopcop check --include 'research/**/*.py' --include 'research/**/*.md'
+```
 
 A genuinely unchanged tree is still sent as an empty patch. The service's
 overall payload and file-count limits still apply; its `payload_too_large`

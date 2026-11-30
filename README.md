@@ -718,6 +718,24 @@ slopcop check --include 'research/**/*.py' --include 'research/**/*.md'
 The report marks each such file `reviewed: true` in `omittedFiles`, and the
 human output lists them apart. A static-only check has no review to read them,
 and says so.
+
+To have the reviewers read such files on every check, list them under
+`[review] include` in `.slopcop/config.toml`:
+
+```toml
+[check]
+exclude = ["research/**"]
+
+[review]
+include = ["research/**/*.py", "research/**/*.md"]
+```
+
+It applies wherever the local review runs, the GitHub Action's included, and
+never to the hosted rules. Unlike `--include` it leaves the size filter as it
+is: a large file it names stays unread, and a change to one is not approved
+until `--include` has the review read it. In a check that reviews, a `[review]` table with any key but `include`, an `include` that is not a
+list of paths or globs, or a config file that does not parse or is over 64 KiB
+stops the check.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits

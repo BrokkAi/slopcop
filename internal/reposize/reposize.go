@@ -339,20 +339,26 @@ var FailOnLevels = []string{"never", "finding", "note", "warning", "error"}
 // that does not parse, or a value it refuses), since the service then
 // decides, refusing the check when the file is invalid.
 func RepositoryFailOn(ctx context.Context, root, tree string) (string, error) {
-	listing, err := gitOutput(ctx, root, "ls-tree", "-z", "--full-tree", tree, "--", configPath)
-	if err != nil {
-		return "", err
-	}
-	meta, _, ok := bytes.Cut(bytes.TrimSuffix(listing, []byte{0}), []byte{'\t'})
-	fields := strings.Fields(string(meta))
-	if !ok || len(fields) != 3 || (fields[0] != "100644" && fields[0] != "100755") {
-		return "", nil
-	}
-	content, err := gitOutput(ctx, root, "cat-file", "blob", fields[2])
+	content, err := treeConfig(ctx, root, tree)
 	if err != nil {
 		return "", err
 	}
 	return strictFailOn(content), nil
+}
+
+// treeConfig is the content of tree's root .slopcop/config.toml, nil when
+// tree has none as a regular file, as the service's runner reads it.
+func treeConfig(ctx context.Context, root, tree string) ([]byte, error) {
+	listing, err := gitOutput(ctx, root, "ls-tree", "-z", "--full-tree", tree, "--", configPath)
+	if err != nil {
+		return nil, err
+	}
+	meta, _, ok := bytes.Cut(bytes.TrimSuffix(listing, []byte{0}), []byte{'\t'})
+	fields := strings.Fields(string(meta))
+	if !ok || len(fields) != 3 || (fields[0] != "100644" && fields[0] != "100755") {
+		return nil, nil
+	}
+	return gitOutput(ctx, root, "cat-file", "blob", fields[2])
 }
 
 // strictFailOn is the [check] fail_on of a .slopcop/config.toml's content,

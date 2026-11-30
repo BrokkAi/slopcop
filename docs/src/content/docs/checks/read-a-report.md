@@ -187,7 +187,9 @@ result covers.
   gives the path, larger base/current size in bytes, and reason
   (`large-json`, `large-binary` or `excluded`). Those contents were not
   analyzed; a passing check covers the retained scope. Repeatable `--include`
-  paths or globs opt particular large files back in. See [Run a check](/checks/run-a-check/).
+  paths or globs opt particular large files back in. An excluded file that
+  `--include` or `[review] include` had the local review read has `reviewed:
+  true`: no hosted rule checked it. See [Run a check](/checks/run-a-check/).
 - **`binaryFiles`**: changed files Git treats as binary that stayed in scope,
   with `deleted: true` for one the change removes. `verified` is `true` when a
   parser for `format` (`png` or `jpeg`) decoded the image and found nothing

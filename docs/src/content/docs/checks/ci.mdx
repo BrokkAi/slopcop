@@ -111,6 +111,10 @@ secret. For example, Copilot's `sol` model:
           reviewers: sol
 ```
 
+The reviewers also read the excluded files the repository's
+[`[review] include`](/checks/false-positives/#have-the-reviewers-read-excluded-files)
+names.
+
 The reviewers are told what the pull request is for from its title and
 description (`intent-from-pull-request: false` turns that off). Their findings
 are commented like static ones, marked as from the review.

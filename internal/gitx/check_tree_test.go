@@ -432,7 +432,7 @@ func TestFilterCheckTreeLeavesOutExcludedPaths(t *testing.T) {
 
 	// The review tree lets --include bring an excluded path back, and only
 	// the paths it names.
-	review, err := FilterReviewTree(root, base, target.Tree, exclude, "records/*.json")
+	review, err := FilterReviewTree(root, base, target.Tree, exclude, []string{"records/*.json"}, nil)
 	if err != nil {
 		t.Fatalf("FilterReviewTree: %v", err)
 	}
@@ -444,6 +444,22 @@ func TestFilterCheckTreeLeavesOutExcludedPaths(t *testing.T) {
 	}
 	if got := git(t, root, "diff", "--name-only", "--no-renames", base, review.Tree); got != "records/a.json\nrecords/b.json\nrecords/new.json\nsrc/main.go\nsrc/moved.txt" {
 		t.Errorf("review change = %q; want the included records and the paths outside records/", got)
+	}
+
+	// [review] include brings excluded paths back the same way, but leaves
+	// the size filter as it is: records/b.json stays out, unread.
+	review, err = FilterReviewTree(root, base, target.Tree, exclude, nil, []string{"records/*.json"})
+	if err != nil {
+		t.Fatalf("FilterReviewTree with [review] include: %v", err)
+	}
+	if want := []string{"records/a.json", "records/new.json"}; !reflect.DeepEqual(review.Reincluded, want) {
+		t.Errorf("[review] include reincluded = %q; want %q", review.Reincluded, want)
+	}
+	if want := []OmittedFile{
+		{Path: "records/b.json", Bytes: 500001, Reason: "large-json"},
+		{Path: "records/moved.txt", Bytes: 10, Reason: OmittedExcluded},
+	}; !reflect.DeepEqual(review.OmittedFiles, want) {
+		t.Errorf("[review] include omitted = %+v; want %+v", review.OmittedFiles, want)
 	}
 }
 
@@ -469,7 +485,7 @@ func TestFilterReviewTreeKeepsAnIncludedExcludedRenameWhole(t *testing.T) {
 		}
 		return excluded, nil
 	}
-	result, err := FilterReviewTree(root, base, target.Tree, all, "research/old.py")
+	result, err := FilterReviewTree(root, base, target.Tree, all, []string{"research/old.py"}, nil)
 	if err != nil {
 		t.Fatalf("FilterReviewTree: %v", err)
 	}
@@ -502,7 +518,7 @@ func TestFilterTreeReincludesAWholeExcludedTransition(t *testing.T) {
 		return excluded, nil
 	}
 	want := []string{"research/item", "research/item/old.py"}
-	review, err := FilterReviewTree(root, base, target.Tree, all, "research/item/old.py")
+	review, err := FilterReviewTree(root, base, target.Tree, all, []string{"research/item/old.py"}, nil)
 	if err != nil || review.Tree != target.Tree || !reflect.DeepEqual(review.Reincluded, want) {
 		t.Errorf("review = %+v, %v; want the whole transition reincluded", review, err)
 	}
@@ -538,7 +554,7 @@ func TestFilterReviewTreeKeepsALargeReincludedTransition(t *testing.T) {
 		}
 		return excluded, nil
 	}
-	review, err := FilterReviewTree(root, base, target.Tree, all, "research/old.py")
+	review, err := FilterReviewTree(root, base, target.Tree, all, []string{"research/old.py"}, nil)
 	if err != nil || review.Tree != target.Tree || len(review.OmittedFiles) != 0 {
 		t.Errorf("review = %+v, %v; want the whole change kept", review, err)
 	}

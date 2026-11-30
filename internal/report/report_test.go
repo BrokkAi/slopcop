@@ -2479,7 +2479,7 @@ func TestHumanReportNamesExcludedFilesTheReviewRead(t *testing.T) {
 	}})
 	for _, want := range []string{
 		"[check] exclude keeps them out of checks: 1 file(s), 9 bytes total.\n  research/probe.py (9 bytes)\n",
-		"--include had the local review read: 1 file(s), 40 bytes total. No hosted policy checked them.\n  research/run.py (40 bytes)\n",
+		"--include or [review] include had the local review read: 1 file(s), 40 bytes total. No hosted policy checked them.\n  research/run.py (40 bytes)\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("human report missing %q:\n%s", want, got)
