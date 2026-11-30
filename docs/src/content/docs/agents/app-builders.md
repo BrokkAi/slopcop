@@ -133,3 +133,20 @@ This project is connected to SlopCop over MCP. After each change you make:
   remedy. Never set `addRepository` unless the user has agreed to add the
   repository to the workspace.
 ```
+
+## Ask before it builds what already exists
+
+An app builder's agent cannot load the `slopcop-build-or-adopt`
+[skill](/agents/skill/#build-or-adopt), so give it the short form in the same
+project instructions:
+
+```text
+Before you build a new feature from scratch, consider whether a maintained
+library or an existing service already does it, such as sign-in, payments,
+dashboards, or sending email. If one clearly fits, tell me in one sentence
+what it is and whether you recommend it. Wait for my answer before you add a
+service, anything that costs money, or anything that sends my data elsewhere;
+for an ordinary library, tell me which one you are adding. Name only a package
+you have confirmed exists under that exact name. Say this once: if I choose to
+build, build it.
+```

@@ -201,19 +201,22 @@ its version; in a clone, `make install` stamps the version from `git describe`.
 
 ## Set it up in an agent
 
-The binary carries two agent skills. `slopcop` teaches a coding agent how
+The binary carries three agent skills. `slopcop` teaches a coding agent how
 to check a change. `slopcop-audit` audits code that has already landed: it
 splits a commit range into module slices and checks them in parallel with
-hosted checks, then triages the findings into a fix plan. The binary also
-carries automatic check and push-gate hooks for Claude Code, Codex, Grok and
-GitHub Copilot CLI.
-Run `slopcop init` once for the machine. It installs both skills into the
+hosted checks, then triages the findings into a fix plan.
+`slopcop-build-or-adopt` works at planning time: before the agent builds
+something new, it considers whether a maintained library, open-source project
+or hosted service already does it, and says so once when one clearly fits. The
+binary also carries automatic check and push-gate hooks for Claude Code,
+Codex, Grok and GitHub Copilot CLI.
+Run `slopcop init` once for the machine. It installs the skills into the
 user-level directories below and names what it did:
 
 | Location | Harness |
 | --- | --- |
-| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/` | Codex, Grok, Copilot CLI and other agents |
-| `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/` | Claude Code and other agents |
+| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/`, `~/.agents/skills/slopcop-build-or-adopt/` | Codex, Grok, Copilot CLI and other agents |
+| `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/`, `~/.claude/skills/slopcop-build-or-adopt/` | Claude Code and other agents |
 
 It leaves tracked files alone. A command run inside a checkout also removes
 the hooks, skills and `.git/info/exclude` entries written by the earlier
