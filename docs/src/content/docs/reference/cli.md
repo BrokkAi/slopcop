@@ -298,7 +298,9 @@ first time their old hook runs the upgraded binary. See
 
 Report whether SlopCop's skill, Stop hook and push gate are installed for each
 agent harness here (Claude Code, Codex, Grok, Copilot CLI), and the init command that adds
-what is missing. Run in a checkout, it also lists hooks and skills left by the
+what is missing. It also names a bundled skill that is not installed next to
+the others, and whether a check installs it or only `slopcop init` does. Run in
+a checkout, it also lists hooks and skills left by the
 earlier per-repository releases. Local only: it sends nothing, probes no
 reviewer and changes nothing. Flags: `--root <path>`, `--format human|json`.
 Exits `0`. See [Checking your setup](/agents/setup-check/).
@@ -527,7 +529,10 @@ install somewhere other than where this slopcop lives (a `pip install --target`
 folder or a copy run through `$PYTHONPATH`, or a pipx home or uv tool directory
 other than the configured one), slopcop does not run it, exits non-zero, and
 names the command that upgrades this copy. An `npx` run always runs
-the latest release, and a project's npm dependency is left to the project. See
+the latest release, and a project's npm dependency is left to the project.
+After an update, and when slopcop is already up to date, the installed
+[agent skills](/agents/skill/#how-it-stays-current) are brought to the release
+now installed, and a skill that release adds is installed next to them. See
 [Automatic updates](/get-started/install/#automatic-updates).
 
 | Flag | Meaning |

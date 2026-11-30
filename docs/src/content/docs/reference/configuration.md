@@ -33,8 +33,13 @@ Support/slopcop/` on macOS, `%AppData%\slopcop\` on Windows.
 | `update-notice` | the time of the last [upgrade notice](/get-started/install/#upgrade-notices), so it prints at most once a day |
 | `skill-backups/<harness>-<time>/` | a copy of a skill with local edits that an update replaced; see [The agent skill](/agents/skill/) |
 
-In each agent's skills directory, `slopcop/.slopcop-skill.json` records the
-version that wrote the skill and what each file held.
+In each agent's skills directory, every skill folder has a
+`.slopcop-skill.json`, such as `slopcop/.slopcop-skill.json`. It records the
+version that wrote the skill and what each file held. Next to the skill
+folders, `.slopcop-skills.json` records under `offered` the bundled skills
+that directory has been offered. A release installs a bundled skill that is
+not on that list, and leaves out one that is on it and was removed. See
+[The agent skill](/agents/skill/#how-it-stays-current).
 
 ## Files the CLI edits
 

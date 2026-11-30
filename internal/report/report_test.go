@@ -1217,6 +1217,11 @@ func TestSkillUpdateIsInEveryMachineReport(t *testing.T) {
 		To:      "v0.0.10",
 		Changed: []string{"SKILL.md"},
 		Backup:  "/home/me/.config/slopcop/skill-backups/claude-20261102T101500Z",
+	}, {
+		// A skill new in the release has no version it replaces.
+		Dir:     "/home/me/.claude/skills/slopcop-build-or-adopt",
+		To:      "v0.0.10",
+		Changed: []string{"SKILL.md", "agents/openai.yaml"},
 	}}}
 	want := []any{map[string]any{
 		"dir":     "/home/me/.claude/skills/slopcop",
@@ -1224,6 +1229,10 @@ func TestSkillUpdateIsInEveryMachineReport(t *testing.T) {
 		"to":      "v0.0.10",
 		"changed": []any{"SKILL.md"},
 		"backup":  "/home/me/.config/slopcop/skill-backups/claude-20261102T101500Z",
+	}, map[string]any{
+		"dir":     "/home/me/.claude/skills/slopcop-build-or-adopt",
+		"to":      "v0.0.10",
+		"changed": []any{"SKILL.md", "agents/openai.yaml"},
 	}}
 	writers := map[string]func(io.Writer, string, Options) error{
 		"report": func(w io.Writer, format string, options Options) error {

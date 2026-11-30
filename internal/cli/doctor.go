@@ -46,16 +46,18 @@ type setupHarness struct {
 	PushGate bool   `json:"pushGate"`
 }
 
-func newDoctorCommand() *cobra.Command {
+func newDoctorCommand(version string) *cobra.Command {
 	var root, format string
 	command := &cobra.Command{
 		Use:   "doctor",
 		Short: "Show whether SlopCop's skill and hooks are installed for your agents",
 		Long: `Report, for each agent harness installed here (Claude Code, Codex, Grok and
 Copilot CLI), whether it would load SlopCop's skill and run its Stop hook and
-push gate, and the init command that adds what is missing. Run inside a checkout, doctor also
-lists per-repository hooks and skills left by releases that installed per
-repository, which 'slopcop init' there removes.
+push gate, and the init command that adds what is missing. It also names a
+bundled skill other than the slopcop skill that is not installed next to the
+ones that are, and whether a check installs it or only 'slopcop init' does.
+Run inside a checkout, doctor also lists per-repository hooks and skills left
+by releases that installed per repository, which 'slopcop init' there removes.
 
 Doctor reads local files only: it sends nothing, probes no reviewer and
 changes nothing, so an agent can run it at the start of a session. Codex runs
@@ -67,6 +69,7 @@ see.`,
 				return err
 			}
 			report := diagnoseSetup(root)
+			report.Notes = append(report.Notes, missingSkillNotes(skillRepoRoot(root), version)...)
 			if format == "json" {
 				return writeJSON(cmd.OutOrStdout(), report)
 			}
@@ -174,6 +177,47 @@ func userSkillAvailable(name string) bool {
 		}
 	}
 	return false
+}
+
+// missingSkillNotes names each bundled skill, other than the slopcop skill the
+// harness lines report, that is absent from a skills directory init writes
+// and that holds the others, with how to get it. A skill the directory was
+// never offered is one a release's check installs; one it was offered has
+// been removed, and comes back only through init. Neither makes the setup
+// incomplete: the first is on its way and the second is the user's choice.
+//
+// A check installs nothing next to a copy the checkout at repoRoot tracks, or
+// into a folder of the skill's name that it tracks (see syncSkillsIn), so
+// there too only init installs.
+func missingSkillNotes(repoRoot, version string) []string {
+	roots, err := skillRoots()
+	if err != nil {
+		return nil
+	}
+	var notes []string
+	for _, root := range roots {
+		if root.codex {
+			continue
+		}
+		state, err := readInstalledSkills(root.dir)
+		if err != nil || len(state.present) == 0 {
+			continue
+		}
+		checkInstalls := releaseTag.MatchString(version)
+		for name := range state.present {
+			checkInstalls = checkInstalls && !trackedByCheckout(repoRoot, filepath.Join(root.dir, name))
+		}
+		for _, name := range bundledSkillNames {
+			switch {
+			case name == skillName || state.present[name]:
+			case state.offered[name] || !checkInstalls || trackedByCheckout(repoRoot, filepath.Join(root.dir, name)):
+				notes = append(notes, fmt.Sprintf("the %s skill is not in %s, and an update leaves it out; `slopcop init` installs it", name, root.dir))
+			default:
+				notes = append(notes, fmt.Sprintf("the %s skill is not in %s yet; the next `slopcop check` installs it, and so does `slopcop init`", name, root.dir))
+			}
+		}
+	}
+	return notes
 }
 
 // legacyRepositorySkills lists untracked SlopCop skills in the checkout that
