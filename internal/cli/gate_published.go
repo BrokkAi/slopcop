@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,8 +29,9 @@ const lsRemoteTimeout = 20 * time.Second
 //
 // It reads only the plainest form: one command, `git [-C dir] push [options]
 // <remote> <src>:<dst>...`, with no expansion, redirection, assignment or
-// force (+). What the remote has comes from the remote itself (ls-remote of
-// its push URL), not from local remote-tracking refs, which a command line
+// force (+), to a configured remote. What the remote has comes from each URL
+// the push goes to (ls-remote of every push URL),
+// not from local remote-tracking refs, which a command line
 // can write. Anything else, and any error, returns false and leaves the push
 // to the ordinary gate.
 func pushesOnlyPublished(dir, command string) bool {
@@ -94,7 +94,25 @@ func pushesOnlyPublished(dir, command string) bool {
 		}
 		sources = append(sources, commit)
 	}
-	tips, ok := remoteTips(dir, remote)
+	// Only a configured remote: a literal URL may be rewritten by a
+	// pushInsteadOf that ls-remote does not apply. get-url --push --all
+	// gives every URL the push goes to, rewrites applied.
+	urls, err := gitx.Run(dir, "remote", "get-url", "--push", "--all", "--", remote)
+	if err != nil || urls == "" {
+		return false
+	}
+	for url := range strings.SplitSeq(urls, "\n") {
+		if !hasCommits(dir, url, sources) {
+			return false
+		}
+	}
+	return true
+}
+
+// hasCommits reports whether the repository at url holds every commit in
+// sources.
+func hasCommits(dir, url string, sources []string) bool {
+	tips, ok := remoteTips(dir, url)
 	if !ok || len(tips) == 0 {
 		return false
 	}
@@ -112,16 +130,12 @@ func pushesOnlyPublished(dir, command string) bool {
 	return err == nil && strings.TrimSpace(string(out)) == ""
 }
 
-// remoteTips lists the commits at the remote's branches and tags, asking
-// the URL the push would go to.
-func remoteTips(dir, remote string) ([]string, bool) {
-	url, err := gitx.Run(dir, "remote", "get-url", "--push", "--", remote)
-	if err != nil || url == "" {
-		// Not a configured remote: git pushes to it as a URL or path.
-		url = remote
-		if !filepath.IsAbs(url) && !strings.Contains(url, ":") {
-			return nil, false
-		}
+// remoteTips lists the commits at the branches and tags of the repository
+// at url.
+func remoteTips(dir, url string) ([]string, bool) {
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), lsRemoteTimeout)
 	defer cancel()

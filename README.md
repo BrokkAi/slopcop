@@ -277,8 +277,9 @@ A push that sends only commits the remote already has goes through whatever
 HEAD holds, since it adds nothing to the remote: a release that sends a commit
 already on `main` to a deploy branch, as in `git push origin <sha>:refs/heads/staging`.
 The gate reads only the plain form, one `git [-C dir] push <remote> <src>:<dst>...`
-command with no force, glob or option that widens what is sent, and asks the
-remote itself (`git ls-remote` of the push URL) which commits it has, never the
+command to a configured remote, with no force, glob or option that widens what
+is sent, and asks every URL the push goes to (`git ls-remote` of each push URL)
+which commits it has, never the
 local remote-tracking refs. Any other push, or a remote that does not answer, is
 judged on HEAD's tree as before.
 

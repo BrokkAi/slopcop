@@ -36,6 +36,13 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 	// A remote-tracking ref a command line wrote says nothing about the
 	// remote.
 	gitAt(t, repo, "update-ref", "refs/remotes/origin/forged", unpublished)
+	// A remote whose push goes to origin's repository and to an empty one:
+	// the empty one lacks the commit.
+	empty := t.TempDir()
+	gitAt(t, empty, "init", "--bare")
+	gitAt(t, repo, "remote", "add", "mirror", remote)
+	gitAt(t, repo, "config", "--add", "remote.mirror.pushurl", remote)
+	gitAt(t, repo, "config", "--add", "remote.mirror.pushurl", empty)
 
 	for _, tc := range []struct {
 		command string
@@ -63,6 +70,11 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 		{"GIT_DIR=x git push origin " + published + ":staging", true},
 		{"git -c k=v push origin " + published + ":staging", true},
 		{"git push nosuchremote " + published + ":staging", true},
+		// Every push URL must hold the commit.
+		{"git push mirror " + published + ":staging", true},
+		// A literal URL may be rewritten by pushInsteadOf; only a
+		// configured remote is read.
+		{"git push " + remote + " " + published + ":staging", true},
 	} {
 		payload, _ := json.Marshal(map[string]any{"cwd": repo, "tool_name": "Bash", "tool_input": map[string]string{"command": tc.command}})
 		cmd := newGateCommand()
