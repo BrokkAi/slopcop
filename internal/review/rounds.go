@@ -171,9 +171,9 @@ func (s *Store) recordFindings(r Record) []Finding {
 }
 
 // recordRound adds a review's findings to the named branch's rounds as a
-// round of its own. A review without findings adds nothing. A review that is
-// already the newest round, as when it is reused, updates that round's
-// findings instead, which a finding override made since may have shortened.
+// round of its own. A review without findings adds nothing, and neither does
+// one that is already the newest round, as when it is reused. A round's
+// findings are never replaced: its override reason is about those findings.
 func (s *Store) recordRound(branch string, r Record) error {
 	findings := s.recordFindings(r)
 	if len(findings) == 0 {
@@ -184,11 +184,7 @@ func (s *Store) recordRound(branch string, r Record) error {
 		return err
 	}
 	if n := len(rounds); n > 0 && isRoundOf(rounds[n-1], branch, r, findings) {
-		if reflect.DeepEqual(rounds[n-1].Findings, findings) {
-			return nil
-		}
-		rounds[n-1].Findings = findings
-		return s.writeRounds(branch, rounds)
+		return nil
 	}
 	return s.writeRounds(branch, appendRound(rounds, r, findings))
 }

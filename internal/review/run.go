@@ -95,13 +95,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		v.Reused = true
 		v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 		v.applyOverrides(overrides, accepted)
-		// The reuse key leaves the branch out, and a round is the branch's:
-		// a review reused on another branch is that branch's review now, and
-		// is placed in its rounds.
-		if previous.Capture.Branch != branch {
-			v.Capture.Branch = branch
-			v.Convergence = nil
-		}
+		store.placeOn(&v, previous.Capture.Branch, branch, rounds)
 		v.converge(opts.Root, rounds)
 		v.settleOverrides(opts.Root)
 		save()
@@ -117,6 +111,8 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		stillOverridden(previous.PromptOverrides, overrides) {
 		v = previous.Verdict
 		v.Reused = true
+		store.placeOn(&v, previous.Capture.Branch, branch, rounds)
+		v.converge(opts.Root, rounds)
 		v.settleOverrides(opts.Root)
 		save()
 		return v

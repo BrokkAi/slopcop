@@ -253,3 +253,80 @@ func TestAnOverrideReasonStaysOnItsOwnBranchsRound(t *testing.T) {
 		t.Fatalf("rounds: %+v, %v", rounds, err)
 	}
 }
+
+// A review reused on another branch takes none of that branch's rounds for
+// its own unless they are of the same tree and findings, so an override
+// reason given there never covers its findings.
+func TestAReviewReusedOnAnotherBranchTakesNoRoundOfOtherFindings(t *testing.T) {
+	_, store, commit := roundsRepo(t)
+	const (
+		accepted = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity."
+		other    = "- [P2] Alias lookup panics on an empty pack name `code.go:30-31`\nThe alias table is indexed by the first byte of the pack name."
+	)
+	tree := commit(numbered(40, 0))
+	branch := store.branch()
+	// This branch's round 1 of the tree, accepted with a reason.
+	if err := store.Save(findingsRecord(tree, accepted)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Override("by design", tree.Tree); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := store.Rounds()
+	if err != nil || len(rounds) != 1 {
+		t.Fatalf("rounds: %+v, %v", rounds, err)
+	}
+	reused := func(text string) Record {
+		t.Helper()
+		r := findingsRecord(tree, text)
+		r.Reviewers[0].Status = StatusFindings
+		r.Capture.Branch = "elsewhere"
+		r.Convergence = &Convergence{Round: 1}
+		r.Reused = true
+		store.placeOn(&r.Verdict, "elsewhere", branch, rounds)
+		return r
+	}
+	// Another finding of the same tree is this branch's next round.
+	r := reused(other)
+	if r.Capture.Branch != branch || r.Convergence.Round != 2 {
+		t.Fatalf("placed: branch %q, %+v", r.Capture.Branch, r.Convergence)
+	}
+	if err = store.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.Rounds()
+	if err != nil || len(after) != 2 || after[0].Override != "by design" || !strings.Contains(after[0].Findings[0].Title, "provenance") ||
+		after[1].Override != "" || !strings.Contains(after[1].Findings[0].Title, "Alias") {
+		t.Fatalf("rounds after reuse: %+v, %v", after, err)
+	}
+	// The same findings are that round again.
+	if r = reused(accepted); r.Convergence.Round != 1 {
+		t.Fatalf("placed with the same findings: %+v", r.Convergence)
+	}
+	// A review of the branch it ran on keeps its round.
+	same := findingsRecord(tree, other)
+	same.Convergence = &Convergence{Round: 7}
+	if store.placeOn(&same.Verdict, branch, branch, rounds); same.Convergence.Round != 7 {
+		t.Fatalf("placed on its own branch: %+v", same.Convergence)
+	}
+}
+
+// A review that is already a round leaves that round's findings, and the
+// reason given for them, as they are.
+func TestARoundsFindingsAreNeverReplaced(t *testing.T) {
+	_, store, commit := roundsRepo(t)
+	tree := commit(numbered(40, 0))
+	first := findingsRecord(tree, "- [P2] One `code.go:3-4`\nFirst point.\n- [P2] Two `code.go:9-9`\nSecond point.")
+	first.Convergence = &Convergence{Round: 1}
+	if err := store.Save(first); err != nil {
+		t.Fatal(err)
+	}
+	shorter := findingsRecord(tree, "- [P2] One `code.go:3-4`\nFirst point.")
+	shorter.Convergence = &Convergence{Round: 1}
+	if err := store.Save(shorter); err != nil {
+		t.Fatal(err)
+	}
+	if rounds, err := store.Rounds(); err != nil || len(rounds) != 1 || len(rounds[0].Findings) != 2 {
+		t.Fatalf("rounds: %+v, %v", rounds, err)
+	}
+}

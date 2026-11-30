@@ -1,5 +1,7 @@
 package review
 
+import "reflect"
+
 // A fix-and-check loop on one change converges when each round raises fewer
 // new points, and churns when reviewers keep finding new objections to the
 // same lines or raise again what the author already fixed. Convergence says
@@ -92,6 +94,25 @@ func (v *Verdict) converge(root string, rounds []Round) {
 		}
 	}
 	v.Convergence = c
+}
+
+// placeOn makes a reused review v, which ran on branch from, a review of
+// branch, whose rounds are rounds. The reuse key leaves the branch out, and a
+// round is its branch's: on another branch, v is that branch's round of the
+// same tree and findings when it has one, and otherwise its next round, so
+// no round of that branch, or its override reason, is taken for v's.
+func (s *Store) placeOn(v *Verdict, from, branch string, rounds []Round) {
+	if from == branch {
+		return
+	}
+	v.Capture.Branch = branch
+	v.Convergence = &Convergence{Round: nextRound(rounds)}
+	findings := s.recordFindings(Record{Verdict: *v})
+	for _, r := range rounds {
+		if len(findings) > 0 && sameTree(r.Capture, v.Capture) && reflect.DeepEqual(r.Findings, findings) {
+			v.Convergence.Round = r.Number
+		}
+	}
 }
 
 // nextRound is the number of a review that runs after rounds.
