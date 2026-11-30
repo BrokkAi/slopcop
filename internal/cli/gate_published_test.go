@@ -43,6 +43,13 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 	gitAt(t, repo, "remote", "add", "mirror", remote)
 	gitAt(t, repo, "config", "--add", "remote.mirror.pushurl", remote)
 	gitAt(t, repo, "config", "--add", "remote.mirror.pushurl", empty)
+	// Chained rewrites: the push goes to the empty repository, which a
+	// second insteadOf would turn back into origin's.
+	middle := t.TempDir()
+	gitAt(t, middle, "init", "--bare")
+	gitAt(t, repo, "remote", "add", "chain", "alias:repo")
+	gitAt(t, repo, "config", "url."+middle+".insteadOf", "alias:repo")
+	gitAt(t, repo, "config", "url."+remote+".insteadOf", middle)
 
 	for _, tc := range []struct {
 		command string
@@ -72,6 +79,7 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 		{"git push nosuchremote " + published + ":staging", true},
 		// Every push URL must hold the commit.
 		{"git push mirror " + published + ":staging", true},
+		{"git push chain " + published + ":staging", true},
 		// A literal URL may be rewritten by pushInsteadOf; only a
 		// configured remote is read.
 		{"git push " + remote + " " + published + ":staging", true},

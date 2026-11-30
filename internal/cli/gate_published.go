@@ -137,6 +137,12 @@ func remoteTips(dir, url string) ([]string, bool) {
 	if url == "" {
 		return nil, false
 	}
+	// get-url has already applied the rewrites; ls-remote would apply
+	// insteadOf again and could ask a different repository than the push
+	// reaches. A URL that would be rewritten once more is not read.
+	if asked, err := gitx.Run(dir, "ls-remote", "--get-url", "--", url); err != nil || asked != url {
+		return nil, false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), lsRemoteTimeout)
 	defer cancel()
 	env := append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
