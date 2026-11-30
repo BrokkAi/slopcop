@@ -444,6 +444,36 @@ func TestAStampCutShortLeavesNoTrace(t *testing.T) {
 	}
 }
 
+// TestSyncLeavesATrackedFolderOfTheNewSkillsName covers the same home
+// directory with a tracked folder where the new skill would go, holding no
+// skill: it is the user's, and the skill is not written into it.
+func TestSyncLeavesATrackedFolderOfTheNewSkillsName(t *testing.T) {
+	home := isolateAgentHome(t)
+	gitAt(t, home, "init")
+	repo := skillRepoRoot(home)
+	if repo == "" {
+		t.Fatal("the home directory is not a checkout")
+	}
+	t.Setenv("HOME", repo)
+	t.Setenv("USERPROFILE", repo)
+	skillsDir := filepath.Join(repo, ".agents/skills")
+	installedByAnEarlierRelease(t, skillsDir, skillName, auditSkillName)
+	notes := filepath.Join(skillsDir, buildOrAdoptSkillName, "notes.md")
+	makeHarness(t, filepath.Dir(notes))
+	if err := os.WriteFile(notes, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitAt(t, repo, "add", "-f", ".agents/skills/slopcop-build-or-adopt/notes.md")
+	for range 2 {
+		if updates, said := syncAs(t, repo, "v0.0.99"); len(updates) != 0 || said != "" {
+			t.Fatalf("the sync wrote %v and said %q", updates, said)
+		}
+	}
+	if data, _ := os.ReadFile(notes); string(data) != "mine\n" || skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
+		t.Errorf("the tracked folder was written: %q", data)
+	}
+}
+
 // TestAFailedInstallIsTriedAgain holds the order the record is written in: a
 // new skill that could not be written is not recorded as offered, so the next
 // run installs it rather than taking it for removed.

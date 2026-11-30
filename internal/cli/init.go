@@ -284,8 +284,7 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 		if !state.present[skill.name] {
 			continue
 		}
-		dir := filepath.Join(skillsDir, skill.name)
-		if repoRoot != "" && strings.HasPrefix(dir, repoRoot+string(filepath.Separator)) && gitTracked(repoRoot, dir) {
+		if trackedByCheckout(repoRoot, filepath.Join(skillsDir, skill.name)) {
 			install = false
 			continue
 		}
@@ -307,8 +306,13 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 			// The record grows one installed skill at a time, and reaches
 			// the stamps of the skills already there only once every new one
 			// is written: a failed install is tried again by the next run.
-			state.offered[skill.name] = true
 			dir := filepath.Join(skillsDir, skill.name)
+			// A folder of the skill's name that the checkout tracks is the
+			// user's, with or without a skill in it.
+			if trackedByCheckout(repoRoot, dir) {
+				continue
+			}
+			state.offered[skill.name] = true
 			update, installed, err := installNewSkill(dir, skill.files, version, sortedNames(state.offered))
 			if installed {
 				updates = append(updates, update)
@@ -329,6 +333,12 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 		}
 	}
 	return updates, nil
+}
+
+// trackedByCheckout reports whether dir is inside the checked repository and
+// holds a file its Git tracks.
+func trackedByCheckout(repoRoot, dir string) bool {
+	return repoRoot != "" && strings.HasPrefix(dir, repoRoot+string(filepath.Separator)) && gitTracked(repoRoot, dir)
 }
 
 // installNewSkill writes a skill into dir, which holds none, and reports
