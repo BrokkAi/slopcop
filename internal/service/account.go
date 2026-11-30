@@ -11,6 +11,9 @@ const (
 	workspacePath       = "/v1/workspace"
 	repositoriesPath    = "/v1/repositories"
 	repositoryStatePath = "/v1/repositories/state"
+	// pullRequestChecksPath turns one repository's Check pull requests
+	// setting on or off in the login's workspace.
+	pullRequestChecksPath = "/v1/repositories/pull-request-checks"
 )
 
 // Account is the person behind a login.
@@ -55,6 +58,11 @@ type Repository struct {
 	// that does not say, null when no workspace checks them. Read it with
 	// PullRequestCheckWorkspace.
 	PullRequestChecks json.RawMessage `json:"pullRequestChecks,omitempty"`
+	// PullRequestChecksEnabled is this workspace's own Check pull requests
+	// setting, which may be on while another workspace, which turned it on
+	// first, checks the pull requests. It is nil from a service that does
+	// not say.
+	PullRequestChecksEnabled *bool `json:"pullRequestChecksEnabled,omitempty"`
 }
 
 // PullRequestCheckWorkspace is the workspace that checks a repository's pull
@@ -73,11 +81,31 @@ type PullRequestCheckWorkspace struct {
 // service did not say, or said something this version cannot read; a nil
 // workspace with known true means no workspace checks the pull requests.
 func (r Repository) PullRequestCheckWorkspace() (workspace *PullRequestCheckWorkspace, known bool) {
-	if len(r.PullRequestChecks) == 0 {
+	return decodePullRequestCheckWorkspace(r.PullRequestChecks)
+}
+
+// PullRequestCheckSetting is the POST /v1/repositories/pull-request-checks
+// answer: the workspace's own setting after the change, and the workspace
+// that checks the pull requests after it, which the first workspace to turn
+// the setting on stays until its setting goes off.
+type PullRequestCheckSetting struct {
+	RepositoryID             string          `json:"repositoryId"`
+	FullName                 string          `json:"fullName"`
+	PullRequestChecksEnabled bool            `json:"pullRequestChecksEnabled"`
+	PullRequestChecks        json.RawMessage `json:"pullRequestChecks"`
+}
+
+// PullRequestCheckWorkspace reads PullRequestChecks, as Repository's does.
+func (s PullRequestCheckSetting) PullRequestCheckWorkspace() (workspace *PullRequestCheckWorkspace, known bool) {
+	return decodePullRequestCheckWorkspace(s.PullRequestChecks)
+}
+
+func decodePullRequestCheckWorkspace(raw json.RawMessage) (workspace *PullRequestCheckWorkspace, known bool) {
+	if len(raw) == 0 {
 		return nil, false
 	}
 	var decoded *PullRequestCheckWorkspace
-	if err := json.Unmarshal(r.PullRequestChecks, &decoded); err != nil {
+	if err := json.Unmarshal(raw, &decoded); err != nil {
 		return nil, false
 	}
 	if decoded != nil && decoded.WorkspaceID == "" {
@@ -142,6 +170,18 @@ func (c *Client) Repositories(ctx context.Context) (RepositoryList, error) {
 func (c *Client) SetRepositoryEnabled(ctx context.Context, repositoryID string, enabled bool) (RepositoryState, error) {
 	var decoded RepositoryState
 	err := c.write(ctx, repositoryStatePath, struct {
+		RepositoryID string `json:"repositoryId"`
+		Enabled      bool   `json:"enabled"`
+	}{repositoryID, enabled}, &decoded)
+	return decoded, err
+}
+
+// SetPullRequestChecks turns the login's workspace's Check pull requests
+// setting for one repository on or off. Only the workspace's owner or a
+// manager may.
+func (c *Client) SetPullRequestChecks(ctx context.Context, repositoryID string, enabled bool) (PullRequestCheckSetting, error) {
+	var decoded PullRequestCheckSetting
+	err := c.write(ctx, pullRequestChecksPath, struct {
 		RepositoryID string `json:"repositoryId"`
 		Enabled      bool   `json:"enabled"`
 	}{repositoryID, enabled}, &decoded)

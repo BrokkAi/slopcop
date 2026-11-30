@@ -161,6 +161,8 @@ type workspaceRepository struct {
 	// PullRequests is what that workspace's listing said about the
 	// workspace that checks the repository's pull requests.
 	PullRequests pullRequestOwner
+	// Repository is the listing's record of it there.
+	Repository statusRepository
 }
 
 // repositoryElsewhere asks each of the account's workspaces, other than the
@@ -175,7 +177,7 @@ func repositoryElsewhere(ctx context.Context, client *service.Client, workspaces
 		}
 		other.Workspace = workspace.ID
 		repository, err := repositoryStatus(ctx, &other, repoURL)
-		asked = append(asked, workspaceRepository{Workspace: workspace, State: repository.State, Err: err, PullRequests: repository.pullRequests})
+		asked = append(asked, workspaceRepository{Workspace: workspace, State: repository.State, Err: err, PullRequests: repository.pullRequests, Repository: repository})
 	}
 	return asked
 }

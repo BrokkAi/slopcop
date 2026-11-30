@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -25,6 +26,21 @@ type mapService struct {
 	// pullRequestChecks is every listed repository's pullRequestChecks, as
 	// the service sends it; empty leaves it out, as an older service does.
 	pullRequestChecks string
+	// pullRequestsOn, when not nil, are the workspaces whose own Check pull
+	// requests setting is on, in the order they turned it on. The listing
+	// then sends each workspace's own setting, and the first of them as
+	// pullRequestChecks, and the setting can be changed.
+	pullRequestsOn []string
+	// undelivered says no workspace in pullRequestsOn can deliver the pull
+	// requests, so none checks them.
+	undelivered bool
+	// disabled are the workspaces that have their repositories disabled.
+	disabled map[string]bool
+	// settingRefusals answer a change of the setting in a workspace with
+	// this error code.
+	settingRefusals map[string]string
+	// settings are the changes of the setting sent.
+	settings []settingChange
 	// ignores are the SlopCop-Workspace headers of the ignores sent.
 	ignores []string
 	// checks are the SlopCop-Workspace headers of the checks sent; empty is
@@ -63,12 +79,41 @@ func (s *mapService) start(t *testing.T, repo string) *httptest.Server {
 			s.lists++
 			listed := service.RepositoryList{WorkspaceID: workspace}
 			for _, name := range s.repositories[workspace] {
-				listed.Repositories = append(listed.Repositories, service.Repository{
-					ID: name, Provider: "github", FullName: name, Enabled: true, Active: true,
+				repository := service.Repository{
+					ID: name, Provider: "github", FullName: name, Enabled: !s.disabled[workspace], Active: !s.disabled[workspace],
 					PullRequestChecks: json.RawMessage(s.pullRequestChecks),
-				})
+				}
+				if s.pullRequestsOn != nil {
+					enabled := slices.Contains(s.pullRequestsOn, workspace)
+					repository.PullRequestChecksEnabled = &enabled
+					repository.PullRequestChecks = s.pullRequestWinner()
+				}
+				listed.Repositories = append(listed.Repositories, repository)
 			}
 			_ = json.NewEncoder(w).Encode(listed)
+		case "/v1/repositories/pull-request-checks":
+			var body struct {
+				RepositoryID string `json:"repositoryId"`
+				Enabled      bool   `json:"enabled"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			s.settings = append(s.settings, settingChange{workspace, body.RepositoryID, body.Enabled})
+			if code := s.settingRefusals[workspace]; code != "" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"code":"` + code + `","message":"Refused.","remedy":"Ask a manager.","retryable":false}`))
+				return
+			}
+			on := slices.Contains(s.pullRequestsOn, workspace)
+			switch {
+			case body.Enabled && !on:
+				s.pullRequestsOn = append(s.pullRequestsOn, workspace)
+			case !body.Enabled && on:
+				s.pullRequestsOn = slices.DeleteFunc(s.pullRequestsOn, func(id string) bool { return id == workspace })
+			}
+			_ = json.NewEncoder(w).Encode(service.PullRequestCheckSetting{
+				RepositoryID: body.RepositoryID, FullName: body.RepositoryID,
+				PullRequestChecksEnabled: body.Enabled, PullRequestChecks: s.pullRequestWinner(),
+			})
 		case "/v1/ignore":
 			s.ignores = append(s.ignores, r.Header.Get("SlopCop-Workspace"))
 			var body map[string]string
@@ -96,6 +141,28 @@ func (s *mapService) start(t *testing.T, repo string) *httptest.Server {
 	}))
 	t.Cleanup(server.Close)
 	return server
+}
+
+// settingChange is one change of a repository's Check pull requests setting.
+type settingChange struct {
+	workspace, repositoryID string
+	enabled                 bool
+}
+
+// pullRequestWinner is the pullRequestChecks the service sends for
+// pullRequestsOn: the first workspace to turn the setting on.
+func (s *mapService) pullRequestWinner() json.RawMessage {
+	if s.undelivered || len(s.pullRequestsOn) == 0 {
+		return json.RawMessage(checkedNowhere)
+	}
+	switch s.pullRequestsOn[0] {
+	case personalID:
+		return json.RawMessage(checkedInPersonal)
+	case teamID:
+		return json.RawMessage(checkedInTeam)
+	default:
+		return json.RawMessage(checkedByStranger)
+	}
 }
 
 // mapTo writes a mapping straight into the stored configuration, as a

@@ -67,6 +67,9 @@ var personCodes = map[string]bool{
 	"active_repository_limit_reached":    true,
 	"owner_required":                     true,
 	"browser_required":                   true,
+	"manager_required":                   true,
+	"github_not_connected":               true,
+	"repository_not_reachable":           true,
 }
 
 // ServiceUnreachable is the local code for a request that never reached the
