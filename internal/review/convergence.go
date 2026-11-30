@@ -8,9 +8,11 @@ package review
 // Convergence places a review in the rounds of its branch since the last
 // clean review, and sorts its findings by what they repeat.
 type Convergence struct {
-	// Round is this review's round: 1 for the first review since the last
-	// clean one. A clean review closes the loop at its round; the next
-	// review is round 1 again.
+	// Round is this review's round on its branch: the round after the
+	// newest one on record, as the reviewers' prompt numbers them. A clean
+	// review closes the loop at its round and clears the rounds, so the next
+	// review is round 1 again, unless a round whose override still holds was
+	// kept; then the numbering goes on from it.
 	Round int `json:"round"`
 	// New counts the findings that repeat no earlier round's finding.
 	New int `json:"new"`

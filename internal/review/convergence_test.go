@@ -1,8 +1,11 @@
 package review
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/BrokkAi/slopcop/internal/gitx"
 )
 
 func TestConvergenceSortsFindingsByWhatTheyRepeat(t *testing.T) {
@@ -170,5 +173,39 @@ func TestAFreshReviewWithTheSameFindingsIsARoundOfItsOwn(t *testing.T) {
 	}
 	if rounds, _ := store.Rounds(); len(rounds) != 2 {
 		t.Fatalf("legacy record: %+v", rounds)
+	}
+}
+
+// A review is reused on another branch with the same tree, since the reuse
+// key leaves the branch out, but its round is the branch it ran on's: on the
+// other branch it is that branch's first round, and stays so when reused
+// again.
+func TestAReviewReusedOnAnotherBranchIsPlacedInThatBranchsRounds(t *testing.T) {
+	root, capture, store := reviewRepo(t)
+	run := func(c Capture, intent string) Verdict {
+		t.Helper()
+		o := Options{Root: root, Intent: intent, Settings: Settings{Reviewers: []Family{Terra}, Adapters: map[string][]string{"codex": fakeAdapter("findings", "gpt-6.10-terra", "")}}}
+		return Run(context.Background(), store, c, o)
+	}
+	if v := run(capture, "first"); v.Convergence == nil || v.Convergence.Round != 1 {
+		t.Fatalf("first review: %+v", v.Convergence)
+	}
+	// A fresh review of the same tree is the next round.
+	if v := run(capture, "second"); v.Reused || v.Convergence.Round != 2 || v.Convergence.StillOpen != 1 {
+		t.Fatalf("second review: %+v", v.Convergence)
+	}
+	if _, err := gitx.Run(root, "checkout", "-b", "other"); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := NewCapture(root, capture.BaseCommit, capture.Tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		v := run(moved, "second")
+		rounds, err := store.Rounds()
+		if !v.Reused || v.Convergence.Round != 1 || err != nil || len(rounds) != 1 || rounds[0].Number != 1 {
+			t.Fatalf("reused on another branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
+		}
 	}
 }
