@@ -549,21 +549,32 @@ func placedIn(root string, round Round, capture Capture) []acceptedFinding {
 			files[f.Path] = hunks
 		}
 		touched := slices.ContainsFunc(hunks, func(h hunk) bool { return touches(h.oldStart, h.oldCount, *f.StartLine, *f.EndLine) })
-		// The start moves by what the changes wholly before it add, and the
-		// end also by the changes that touch the lines, so a range a change
-		// grew or shrank covers its lines as they are now. Lines no change
-		// touches move as one.
+		// Lines no change touches move by what the changes wholly before
+		// them add. A range a change touches grows or shrinks by it, and an
+		// end that a change overlaps moves to where that change now is, so
+		// the range covers its lines as they are now.
 		shift, grown := 0, 0
+		var overlaps []hunk
 		for _, h := range hunks {
 			switch {
 			case (h.oldCount == 0 && h.oldStart < *f.StartLine) || (h.oldCount > 0 && h.oldStart+h.oldCount-1 < *f.StartLine):
 				shift += h.newCount - h.oldCount
 			case touches(h.oldStart, h.oldCount, *f.StartLine, *f.EndLine):
 				grown += h.newCount - h.oldCount
+				overlaps = append(overlaps, h)
 			}
 		}
-		start := max(*f.StartLine+shift, 1)
-		end := max(*f.EndLine+shift+grown, start)
+		start, end := *f.StartLine+shift, *f.EndLine+shift+grown
+		for _, h := range overlaps {
+			if h.oldCount > 0 && h.oldStart < *f.StartLine {
+				start = h.newStart
+			}
+			if h.oldCount > 0 && h.oldStart+h.oldCount-1 > *f.EndLine {
+				end = h.newStart + max(h.newCount, 1) - 1
+			}
+		}
+		start = max(start, 1)
+		end = max(end, start)
 		now := f
 		now.StartLine, now.EndLine = &start, &end
 		placed = append(placed, acceptedFinding{round: round.Number, finding: f, now: now, hunks: hunks, changed: touched})

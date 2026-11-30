@@ -194,3 +194,28 @@ func TestARangeAChangeGrewStillMatches(t *testing.T) {
 		t.Fatalf("a repeat at a grown range: %+v", c)
 	}
 }
+
+// A deletion that starts before a cited range and ends inside it moves the
+// range's surviving lines to where the deletion was.
+func TestARangeADeletionOverlapsStillMatches(t *testing.T) {
+	root, store, commit := roundsRepo(t)
+	const raised = "- [P2] Pack provenance should count as certification `code.go:%s`\nA pack that declares complete provenance for the callable should certify the identity, so the resolver binds the selected declaration."
+	first := commit(numbered(200, 0))
+	if err := store.Save(findingsRecord(first, strings.Replace(raised, "%s", "100-104", 1))); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := store.Rounds()
+	if err != nil || len(rounds) != 1 {
+		t.Fatalf("rounds: %+v, %v", rounds, err)
+	}
+	lines := strings.SplitAfter(numbered(200, 0), "\n")
+	// Delete old lines 50-103: old line 104 is now line 50.
+	second := commit(strings.Join(lines[:49], "") + strings.Join(lines[103:], ""))
+	v := findingsRecord(second, strings.Replace(raised, "%s", "50-50", 1)).Verdict
+	v.Reviewers[0].Status = StatusFindings
+	v.Convergence = &Convergence{Round: nextRound(rounds)}
+	v.converge(root, rounds)
+	if c := v.Convergence; c.Reraised != 1 || c.New != 0 {
+		t.Fatalf("a repeat after an overlapping deletion: %+v", c)
+	}
+}
