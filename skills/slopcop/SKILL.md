@@ -707,7 +707,8 @@ or `.git/slopcop` yourself; the gate blocks any command that could, and blocks
 `slopcop override --accept`, which only the user runs. Naming them as text is
 fine: a `grep` pattern, `echo`, a `gh` body, a commit message, an override's
 `--reason`. So is `git push` in a Python or Node edit script that starts no
-process, whether it comes from a heredoc or a file the command writes.
+process, whether it comes from a heredoc or a file the command writes with
+`cat > edit.py <<'EOF'` just before running it.
 After checking a dirty tree, commit exactly that state,
 including untracked files, before pushing. The gate judges a whole command
 line before any of it runs. It lets `slopcop override --reason "..." && git push`
