@@ -244,7 +244,7 @@ func TestWorkspaceMapNamesTheWorkspaceThatChecksPullRequests(t *testing.T) {
 
 	typed(t, "y\n")
 	code, _, stderr := runCLI(t, "workspace", "map", "Acme team", "--root", repo, "--service", server.URL)
-	want := "slopcop: the mapping affects local checks only; pull request checks are unaffected: pull requests of Acme/widgets are still checked in \"Dave\", with its ignores, not this workspace's\n"
+	want := "slopcop: the mapping affects local checks only; pull request checks are unaffected: pull requests of Acme/widgets are still checked in \"Dave\", with its ignores, not this workspace's; `slopcop workspace move` moves them\n"
 	if code != 0 || !strings.Contains(stderr, want) {
 		t.Errorf("exit = %d, stderr = %q", code, stderr)
 	}

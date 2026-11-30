@@ -114,7 +114,7 @@ gates on this machine. Pull request checks are unaffected. Each workspace
 turns them on for a repository in the web app, and they keep running in the
 workspace that has them on, with that workspace's ignores, whatever this
 machine maps. 'slopcop status' names the workspace that checks the
-repository's pull requests.
+repository's pull requests, and 'slopcop workspace move' moves them.
 
 It decides which workspace pays, so it asks whoever runs it to confirm, and
 refuses when stdin is not a terminal.`,
@@ -458,6 +458,6 @@ func mappedPullRequestsText(name string, checks *statusPullRequestChecks) string
 	case checks.SameWorkspace:
 		return prefix + "they already run in this workspace"
 	default:
-		return prefix + fmt.Sprintf("pull requests of %s are still checked in %s, with its ignores, not this workspace's", name, checks.workspaceText())
+		return prefix + fmt.Sprintf("pull requests of %s are still checked in %s, with its ignores, not this workspace's; `slopcop workspace move` moves them", name, checks.workspaceText())
 	}
 }

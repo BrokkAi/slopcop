@@ -117,7 +117,11 @@ pull requests, which does not follow the workspace `status` prints: `the
 workspace above`, another workspace with the `-w` that gives the pull request
 check's answer locally, or `not checked`. `json` carries it as
 `pullRequestChecks` (`on`, `workspaceId`, `workspaceName`, `workspaceKind`,
-`member`, `sameWorkspace`, `selector`). A service that does not say prints
+`member`, `sameWorkspace`, `selector`). When more than one of the account's
+workspaces has **Check pull requests** on, a `PR also on` line names those
+whose setting does nothing, `pullRequestChecksAlsoOn` (`id`, `name`) in
+`json`, and `pullRequestChecksEnabled` on `repository` and on each of
+`otherWorkspaces` is that workspace's own setting. A service that does not say prints
 the line only when other workspaces have the repository, and says where to
 look instead. See
 [Pull request checks have their own workspace](/account/workspaces/#pull-request-checks-have-their-own-workspace).
@@ -182,6 +186,7 @@ login to another of them. See
 | `workspace list [--format human\|json]` | the account's workspaces; `*` marks this login's |
 | `workspace use <name\|id> [--format human\|json]` | bind this login to another workspace; moves every agent and script using the login, so it asks `[y/N]` and refuses when stdin is not a terminal |
 | `workspace map <name\|id> [--root PATH]` | check this checkout's repository in that workspace from now on, on this machine; it decides which workspace pays, so it asks `[y/N]` and refuses when stdin is not a terminal. It affects local checks only: pull request checks are unaffected, and it says so and names the workspace that checks them |
+| `workspace move <name\|id> [--root PATH]` | make that workspace check this checkout's GitHub repository's pull requests: turns **Check pull requests** on there, then off in the account's other workspaces that have it on, then offers to map the checkout there too. It asks `[y/N]` and refuses when stdin is not a terminal; it needs the repository added to that workspace and a manager of each workspace it changes, and says when a workspace it cannot change still checks the pull requests |
 | `workspace unmap [--root PATH]` | forget the mapping, so the repository checks in the login's workspace again; asks `[y/N]` at a terminal |
 | `workspace mappings [--format human\|json]` | the repositories this machine maps, and to which workspace |
 

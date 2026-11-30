@@ -201,7 +201,11 @@ workspace map', or 'slopcop enable'), and the workspace the login is bound
 to. The login's is the one active in the browser when the login was
 approved, until 'slopcop workspace use' moves it; moving it changes this
 login only, never the browser. 'slopcop status' shows which one a checkout
-gets and why.`,
+gets and why.
+
+Pull request checks run in the workspace that turned Check pull requests on
+for the repository first, whatever a checkout checks in. 'slopcop workspace
+move' moves them.`,
 		Args: cobra.NoArgs,
 	}
 	command.AddCommand(
@@ -209,6 +213,7 @@ gets and why.`,
 		newWorkspaceUseCommand(serviceURL, version),
 		newWorkspaceMapCommand(serviceURL, version),
 		newWorkspaceUnmapCommand(serviceURL),
+		newWorkspaceMoveCommand(serviceURL, version),
 		newWorkspaceMappingsCommand(serviceURL, version),
 	)
 	return command

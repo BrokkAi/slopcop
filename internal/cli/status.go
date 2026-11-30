@@ -62,6 +62,17 @@ type statusReport struct {
 	// requests, which may not be Workspace. It is absent when the service
 	// did not say.
 	PullRequestChecks *statusPullRequestChecks `json:"pullRequestChecks,omitempty"`
+	// PullRequestChecksAlsoOn are the account's workspaces whose own Check
+	// pull requests setting is on but that do not check the pull requests,
+	// because another workspace turned the setting on first, or because none
+	// that has it on can deliver them.
+	PullRequestChecksAlsoOn []statusWorkspaceRef `json:"pullRequestChecksAlsoOn,omitempty"`
+}
+
+// statusWorkspaceRef names one workspace of the account.
+type statusWorkspaceRef struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // statusLogin is the workspace the login is bound to, and that workspace's
@@ -80,6 +91,9 @@ type statusElsewhere struct {
 	Kind  string `json:"kind"`
 	Role  string `json:"role"`
 	State string `json:"state"`
+	// PullRequestChecksEnabled is that workspace's own Check pull requests
+	// setting, absent when the service did not say.
+	PullRequestChecksEnabled *bool `json:"pullRequestChecksEnabled,omitempty"`
 }
 
 // statusRepository is the checkout's repository, with the workspace's record
@@ -92,6 +106,9 @@ type statusRepository struct {
 	ID       string `json:"id,omitempty"`
 	Enabled  bool   `json:"enabled"`
 	Active   bool   `json:"active"`
+	// PullRequestChecksEnabled is the workspace's own Check pull requests
+	// setting for the repository, absent when the service did not say.
+	PullRequestChecksEnabled *bool `json:"pullRequestChecksEnabled,omitempty"`
 	// listedIn is the workspace whose listing this is: the one the command
 	// ran in. It is empty when the service was not asked.
 	listedIn string
@@ -125,6 +142,10 @@ for a repository in the web app, and a pull request's findings, and the
 ignores that apply to them, are that workspace's. When it is another
 workspace, the line gives the --workspace that makes a local check give the
 pull request check's answer.
+
+"PR also on" names the account's workspaces whose own Check pull requests
+setting is on but does nothing, because the workspace above it turned the
+setting on first. 'slopcop workspace move' keeps it on in one workspace.
 
 A repository that is not added is added by its first check. A disabled one is not checked; the workspace's owner
 enables it with 'slopcop repo enable'. SlopCop checks repositories on
@@ -203,6 +224,7 @@ func runStatus(cmd *cobra.Command, opts *statusOptions, serviceFlag, version str
 	}
 	if repository.Provider == "github" {
 		answer.PullRequestChecks = resolvePullRequestChecks(owner, workspace.ID, whoami.Workspaces)
+		answer.PullRequestChecksAlsoOn = pullRequestChecksAlsoOn(answer)
 	}
 	if opts.format == "json" {
 		return writeJSON(cmd.OutOrStdout(), answer)
@@ -235,6 +257,7 @@ func otherWorkspaces(ctx context.Context, client *service.Client, workspaces []s
 		others = append(others, statusElsewhere{
 			ID: asked.Workspace.ID, Name: asked.Workspace.Name,
 			Kind: asked.Workspace.Kind, Role: asked.Workspace.Role, State: state,
+			PullRequestChecksEnabled: asked.Repository.PullRequestChecksEnabled,
 		})
 	}
 	return others, owner
@@ -273,6 +296,7 @@ func repositoryStatus(ctx context.Context, client *service.Client, repoURL strin
 			repository.Enabled = candidate.Enabled
 			repository.Active = candidate.Active
 			repository.State = statusState(candidate)
+			repository.PullRequestChecksEnabled = candidate.PullRequestChecksEnabled
 			repository.pullRequests.workspace, repository.pullRequests.known = candidate.PullRequestCheckWorkspace()
 			break
 		}
@@ -336,8 +360,14 @@ func writeStatus(out io.Writer, answer statusReport) {
 		fmt.Fprintf(out, "Also in:    %s\n", strings.Join(others, ", "))
 	}
 	switch {
+	case answer.PullRequestChecks != nil && !answer.PullRequestChecks.On && len(answer.PullRequestChecksAlsoOn) > 0:
+		fmt.Fprintf(out, "PR checks:  %s\n", pullRequestChecksUndeliveredText)
+		fmt.Fprintf(out, "PR also on: %s\n", joinWorkspaceRefs(answer.PullRequestChecksAlsoOn))
 	case answer.PullRequestChecks != nil:
 		fmt.Fprintf(out, "PR checks:  %s\n", answer.PullRequestChecks.statusLineText())
+		if len(answer.PullRequestChecksAlsoOn) > 0 {
+			fmt.Fprintf(out, "PR also on: %s\n", alsoOnText(answer.PullRequestChecksAlsoOn, answer.PullRequestChecks))
+		}
 	case len(answer.OtherWorkspaces) > 0 && answer.Repository.Provider == "github":
 		fmt.Fprintf(out, "PR checks:  %s\n", pullRequestChecksText)
 	}
@@ -348,6 +378,53 @@ func writeStatus(out io.Writer, answer statusReport) {
 		fmt.Fprintf(out, "Plan:       %s\n", planName(answer.Plan))
 	}
 	fmt.Fprintf(out, "Service:    %s\n", answer.Service)
+}
+
+// pullRequestChecksUndeliveredText is what status says of pull request
+// checks when some workspace has Check pull requests on, but none checks
+// them.
+const pullRequestChecksUndeliveredText = "not checked: Check pull requests is on in the workspaces below, but none of them can deliver this repository's pull requests; a workspace needs a GitHub connection that includes the repository, and the repository enabled"
+
+// pullRequestChecksAlsoOn are the account's workspaces, the one status ran
+// in among them, whose own Check pull requests setting is on but that do not
+// check the repository's pull requests.
+func pullRequestChecksAlsoOn(answer statusReport) []statusWorkspaceRef {
+	winner := ""
+	if checks := answer.PullRequestChecks; checks != nil && checks.On {
+		winner = checks.WorkspaceID
+	}
+	var alsoOn []statusWorkspaceRef
+	add := func(id, name string, enabled *bool) {
+		if enabled != nil && *enabled && !strings.EqualFold(id, winner) {
+			alsoOn = append(alsoOn, statusWorkspaceRef{ID: id, Name: name})
+		}
+	}
+	add(answer.Workspace.ID, answer.Workspace.Name, answer.Repository.PullRequestChecksEnabled)
+	for _, other := range answer.OtherWorkspaces {
+		add(other.ID, other.Name, other.PullRequestChecksEnabled)
+	}
+	return alsoOn
+}
+
+// joinWorkspaceRefs is the workspaces' quoted names in a sentence.
+func joinWorkspaceRefs(workspaces []statusWorkspaceRef) string {
+	names := make([]string, len(workspaces))
+	for index, workspace := range workspaces {
+		names[index] = fmt.Sprintf("%q", workspace.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// alsoOnText is status's "PR also on" line: the workspaces whose Check pull
+// requests setting is on and does nothing, while checks' workspace checks
+// the pull requests.
+func alsoOnText(alsoOn []statusWorkspaceRef, checks *statusPullRequestChecks) string {
+	verb := "has"
+	if len(alsoOn) > 1 {
+		verb = "have"
+	}
+	return fmt.Sprintf("%s %s Check pull requests on too, which does nothing while %s, which turned it on first, checks them; `slopcop workspace move <name|id>` keeps it on in one workspace only",
+		joinWorkspaceRefs(alsoOn), verb, checks.workspaceText())
 }
 
 // pullRequestChecksText is what status says of pull request checks when

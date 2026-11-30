@@ -413,6 +413,7 @@ slopcop status                     # this checkout's repository, and whether the
 slopcop enable                     # optional: add this checkout's repository now, and say which workspace
 slopcop workspace list             # the account's workspaces; * marks this login's
 slopcop workspace map "Acme team"  # check this checkout's repository there from now on, at a terminal
+slopcop workspace move "Acme team" # check this repository's pull requests there, at a terminal
 slopcop workspace unmap            # go back to the login's workspace for this repository
 slopcop workspace mappings         # the repositories this machine maps, and to which workspace
 slopcop workspace use "Acme team"  # move this login (not the browser) to another, by name or id
@@ -449,7 +450,9 @@ checkout gets and a `Chosen by` line saying why. Pull request checks do not
 follow the mapping: each workspace turns them on for a repository in the web
 app, `status` names the one that checks them on its `PR checks` line, and
 `check` and `ignore` warn when it is not the workspace they ran in, since
-ignores made in one do not apply to the other. A mapping to a workspace that
+ignores made in one do not apply to the other. `workspace move <name|id>`
+moves them: it turns **Check pull requests** on in that workspace and off in
+your others, and offers to map the checkout there too. A mapping to a workspace that
 was archived, or that your account left, stops the check with
 `workspace_not_found` instead of falling back to another workspace. The first
 check of a repository with no mapping, when your account has more than one

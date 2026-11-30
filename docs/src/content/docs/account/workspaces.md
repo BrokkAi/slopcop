@@ -118,12 +118,25 @@ To see which workspace checks the pull requests:
   workspace the service would not answer for is listed as `could not be
   asked`, `unknown` in `json`.
 
-To move it, a manager or owner turns **Check pull requests** off in the
-repository's **Settings** in the workspace that runs them now, and on in the
-one that should; then `slopcop workspace map <name>` in the checkout moves the
-local checks to match. The CLI cannot change the setting, and `workspace map`
-affects local checks only: it says so, and names the workspace that still
-checks the pull requests.
+- When more than one of your workspaces has **Check pull requests** on for
+  the repository, `status` prints a `PR also on` line naming the ones whose
+  setting does nothing, because another turned it on first, and
+  `pullRequestChecksAlsoOn` in `json` (`id`, `name`). `json` also carries
+  each workspace's own setting as `pullRequestChecksEnabled`, on
+  `repository` and on each of `otherWorkspaces`.
+
+To move them, run `slopcop workspace move <name>` in the checkout. It turns
+**Check pull requests** on in that workspace, then off in every other
+workspace of your account that has it on, so the pull requests stay checked
+throughout, and then offers to map the checkout there too, so local checks
+give the same answer. It asks you to confirm at a terminal, and it needs the
+repository added to that workspace and active there (`slopcop enable -w <name>`) and a
+manager or owner of each workspace it changes. A workspace your account is
+not in can only be changed by its own managers: if it turned the setting on
+first, it still checks the pull requests, and `workspace move` says so. You
+can also turn the setting off and on in each repository's **Settings** in the
+web app. `workspace map` affects local checks only: it says so, and names the
+workspace that still checks the pull requests.
 
 ## Moving the login
 
