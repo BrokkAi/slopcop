@@ -153,7 +153,15 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	// checks leaves nothing to send or review, so it neither waits for the
 	// review store nor spends a hosted check. The first check 'enable' runs
 	// is still sent, since that is how the repository gets added.
-	if err == nil && opts.enable == nil && prepared.onlyExcluded() {
+	nothingToCheck := func() (bool, error) {
+		if err != nil || opts.enable != nil {
+			return false, nil
+		}
+		return prepared.nothingInScope(mode)
+	}
+	if skip, skipErr := nothingToCheck(); skipErr != nil {
+		return skipErr
+	} else if skip {
 		return excludedOnlyCheck(cmd, opts, prepared, mode, fallback, format, reportOptions)
 	}
 	// The review store is taken before anything is sent, so a check that
@@ -169,6 +177,13 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		defer store.Close()
 		if waited && storeErr == nil {
 			prepared, err = prepareCheck(&effectiveOpts, cfg, serviceFlag, version, failOn)
+			// The checkout may have moved on to a change with nothing left
+			// in scope while this check waited.
+			if skip, skipErr := nothingToCheck(); skipErr != nil {
+				return skipErr
+			} else if skip {
+				return excludedOnlyCheck(cmd, opts, prepared, mode, fallback, format, reportOptions)
+			}
 		}
 	}
 	if cmd.Context().Err() != nil {
@@ -1316,6 +1331,29 @@ func (p preparedCheck) onlyExcluded() bool {
 		}
 	}
 	return true
+}
+
+// nothingInScope says the check has nothing to send or review: every changed
+// file of the patch is excluded, and, in a mode with a review, the review's
+// own diff is empty too. The review can read from another baseline than the
+// patch (see localReviewBase), and changes it would read keep the check from
+// being skipped.
+func (p preparedCheck) nothingInScope(mode string) (bool, error) {
+	if !p.onlyExcluded() {
+		return false, nil
+	}
+	if mode == modeStatic {
+		return true, nil
+	}
+	baseTree := p.reviewBaseTree
+	if baseTree == "" {
+		tree, err := gitx.Run(p.repoRoot, "rev-parse", "--verify", "--quiet", p.request.BaseCommit+"^{tree}")
+		if err != nil {
+			return false, err
+		}
+		baseTree = strings.TrimSpace(tree)
+	}
+	return p.reviewTree == baseTree, nil
 }
 
 // allFilesExcludedCode is the skip of a change whose every changed file
