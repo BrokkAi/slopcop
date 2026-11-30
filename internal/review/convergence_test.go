@@ -208,4 +208,48 @@ func TestAReviewReusedOnAnotherBranchIsPlacedInThatBranchsRounds(t *testing.T) {
 			t.Fatalf("reused on another branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
 		}
 	}
+	// Back on the first branch, the review is its round 2 again, and adds
+	// no round.
+	if _, err = gitx.Run(root, "checkout", "-"); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		v := run(capture, "second")
+		rounds, err := store.Rounds()
+		if !v.Reused || v.Convergence.Round != 2 || err != nil || len(rounds) != 2 {
+			t.Fatalf("reused back on the first branch: %+v, rounds %+v, %v", v.Convergence, rounds, err)
+		}
+	}
+}
+
+// An override's reason goes on the round of the review it accepts: a round
+// of another branch with the same tree and number is not that review's.
+func TestAnOverrideReasonStaysOnItsOwnBranchsRound(t *testing.T) {
+	_, store, commit := roundsRepo(t)
+	const (
+		mine   = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity."
+		theirs = "- [P2] Alias lookup panics on an empty pack name `code.go:30-31`\nThe alias table is indexed by the first byte of the pack name."
+	)
+	first := commit(numbered(40, 0))
+	record := func(text string) Record {
+		r := findingsRecord(first, text)
+		r.Convergence = &Convergence{Round: 1}
+		return r
+	}
+	// This branch's round 1 has a finding of its own.
+	if err := store.Save(record(theirs)); err != nil {
+		t.Fatal(err)
+	}
+	// The review overridden ran on another branch, with another finding at
+	// round 1 of the same tree.
+	accepted := record(mine)
+	accepted.Capture.Branch = "elsewhere"
+	if err := store.overrideRound(accepted, "by design"); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := store.Rounds()
+	if err != nil || len(rounds) != 2 || rounds[0].Override != "" ||
+		rounds[1].Override != "by design" || !strings.Contains(rounds[1].Findings[0].Title, "provenance") {
+		t.Fatalf("rounds: %+v, %v", rounds, err)
+	}
 }

@@ -183,7 +183,7 @@ func (s *Store) recordRound(branch string, r Record) error {
 	if err != nil {
 		return err
 	}
-	if n := len(rounds); n > 0 && isRoundOf(rounds[n-1], r, findings) {
+	if n := len(rounds); n > 0 && isRoundOf(rounds[n-1], branch, r, findings) {
 		if reflect.DeepEqual(rounds[n-1].Findings, findings) {
 			return nil
 		}
@@ -193,17 +193,18 @@ func (s *Store) recordRound(branch string, r Record) error {
 	return s.writeRounds(branch, appendRound(rounds, r, findings))
 }
 
-// isRoundOf reports whether round is the one review r made. A review knows
-// its round once it has run, so a fresh review of the same tree with the
-// same findings, as after the intent changed, is a round of its own. A
-// record from before Convergence is its round when the tree and findings
-// are the same.
-func isRoundOf(round Round, r Record, findings []Finding) bool {
+// isRoundOf reports whether round, of the named branch, is the one review r
+// made. A review knows its round once it has run, so a fresh review of the
+// same tree with the same findings, as after the intent changed, is a round
+// of its own; a review that ran on another branch is none of this branch's
+// rounds, whatever its number. A record from before Convergence is its round
+// when the tree and findings are the same.
+func isRoundOf(round Round, branch string, r Record, findings []Finding) bool {
 	if !sameTree(round.Capture, r.Capture) {
 		return false
 	}
 	if r.Convergence != nil {
-		return round.Number == r.Convergence.Round
+		return r.Capture.Branch == branch && round.Number == r.Convergence.Round
 	}
 	return reflect.DeepEqual(round.Findings, findings)
 }
@@ -247,7 +248,7 @@ func (s *Store) overrideRound(r Record, reason string) error {
 	}
 	findings := s.recordFindings(r)
 	n := len(rounds)
-	if n == 0 || !isRoundOf(rounds[n-1], r, findings) {
+	if n == 0 || !isRoundOf(rounds[n-1], branch, r, findings) {
 		rounds = appendRound(rounds, r, findings)
 		n = len(rounds)
 	}

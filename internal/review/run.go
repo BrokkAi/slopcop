@@ -96,8 +96,10 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 		v.applyOverrides(overrides, accepted)
 		// The reuse key leaves the branch out, and a round is the branch's:
-		// a review reused on another branch is placed in that branch's rounds.
+		// a review reused on another branch is that branch's review now, and
+		// is placed in its rounds.
 		if previous.Capture.Branch != branch {
+			v.Capture.Branch = branch
 			v.Convergence = nil
 		}
 		v.converge(opts.Root, rounds)
