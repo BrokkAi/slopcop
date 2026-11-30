@@ -341,8 +341,16 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 
 // trackedByCheckout reports whether dir is inside the checked repository and
 // holds a file its Git tracks.
+//
+// Whether it is inside is asked of the paths, not of their text: on Windows
+// Git names the checkout with forward slashes and dir has backslashes, so a
+// prefix of one is never a prefix of the other.
 func trackedByCheckout(repoRoot, dir string) bool {
-	return repoRoot != "" && strings.HasPrefix(dir, repoRoot+string(filepath.Separator)) && gitTracked(repoRoot, dir)
+	if repoRoot == "" {
+		return false
+	}
+	relative, err := filepath.Rel(repoRoot, dir)
+	return err == nil && relative != "." && filepath.IsLocal(relative) && gitTracked(repoRoot, dir)
 }
 
 // installNewSkill writes a skill into dir, which holds none, and reports
