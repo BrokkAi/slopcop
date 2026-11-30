@@ -171,9 +171,9 @@ func (s *Store) recordFindings(r Record) []Finding {
 }
 
 // recordRound adds a review's findings to the named branch's rounds as a
-// round of its own. A review without findings adds nothing, and neither does
-// one that repeats the newest round's findings for the same tree, as when a
-// review is reused.
+// round of its own. A review without findings adds nothing. A review that is
+// already the newest round, as when it is reused, updates that round's
+// findings instead, which a finding override made since may have shortened.
 func (s *Store) recordRound(branch string, r Record) error {
 	findings := s.recordFindings(r)
 	if len(findings) == 0 {
@@ -183,10 +183,29 @@ func (s *Store) recordRound(branch string, r Record) error {
 	if err != nil {
 		return err
 	}
-	if n := len(rounds); n > 0 && sameTree(rounds[n-1].Capture, r.Capture) && reflect.DeepEqual(rounds[n-1].Findings, findings) {
-		return nil
+	if n := len(rounds); n > 0 && isRoundOf(rounds[n-1], r, findings) {
+		if reflect.DeepEqual(rounds[n-1].Findings, findings) {
+			return nil
+		}
+		rounds[n-1].Findings = findings
+		return s.writeRounds(branch, rounds)
 	}
 	return s.writeRounds(branch, appendRound(rounds, r, findings))
+}
+
+// isRoundOf reports whether round is the one review r made. A review knows
+// its round once it has run, so a fresh review of the same tree with the
+// same findings, as after the intent changed, is a round of its own. A
+// record from before Convergence is its round when the tree and findings
+// are the same.
+func isRoundOf(round Round, r Record, findings []Finding) bool {
+	if !sameTree(round.Capture, r.Capture) {
+		return false
+	}
+	if r.Convergence != nil {
+		return round.Number == r.Convergence.Round
+	}
+	return reflect.DeepEqual(round.Findings, findings)
 }
 
 // sameTree reports whether two captures reviewed the same content.
@@ -228,7 +247,7 @@ func (s *Store) overrideRound(r Record, reason string) error {
 	}
 	findings := s.recordFindings(r)
 	n := len(rounds)
-	if n == 0 || !sameTree(rounds[n-1].Capture, r.Capture) || !reflect.DeepEqual(rounds[n-1].Findings, findings) {
+	if n == 0 || !isRoundOf(rounds[n-1], r, findings) {
 		rounds = appendRound(rounds, r, findings)
 		n = len(rounds)
 	}

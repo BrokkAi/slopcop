@@ -137,3 +137,38 @@ func TestConvergenceCountsOverriddenRepeats(t *testing.T) {
 		t.Fatalf("overridden repeat: %+v, status %s", c, v.Status)
 	}
 }
+
+func TestAFreshReviewWithTheSameFindingsIsARoundOfItsOwn(t *testing.T) {
+	_, store, commit := roundsRepo(t)
+	const raised = "- [P2] Pack provenance should count as certification `code.go:3-4`\nA pack that declares complete provenance for the callable should certify the identity, so the resolver binds the selected declaration."
+	first := commit(numbered(40, 0))
+	record := func(round int) Record {
+		r := findingsRecord(first, raised)
+		r.Convergence = &Convergence{Round: round}
+		return r
+	}
+	for _, step := range []struct {
+		round, want int
+	}{
+		{1, 1}, // the first review
+		{1, 1}, // reused: still that round
+		{2, 2}, // fresh, as after the intent changed: the next round
+		{2, 2}, // reused again
+	} {
+		if err := store.Save(record(step.round)); err != nil {
+			t.Fatal(err)
+		}
+		rounds, err := store.Rounds()
+		if err != nil || len(rounds) != step.want || rounds[len(rounds)-1].Number != step.round {
+			t.Fatalf("after round %d: %+v, %v", step.round, rounds, err)
+		}
+	}
+	// A record from before Convergence with the same tree and findings is
+	// the newest round.
+	if err := store.Save(findingsRecord(first, raised)); err != nil {
+		t.Fatal(err)
+	}
+	if rounds, _ := store.Rounds(); len(rounds) != 2 {
+		t.Fatalf("legacy record: %+v", rounds)
+	}
+}
