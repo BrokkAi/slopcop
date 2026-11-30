@@ -324,31 +324,6 @@ func TestSyncAddsNoSkillNextToATrackedCopy(t *testing.T) {
 	}
 }
 
-// TestSyncAddsNoSkillNextToACopyTrackedElsewhere is the same home directory
-// kept in Git, with the check run in some other repository: the tracked copy
-// still keeps a new skill out, on every run.
-func TestSyncAddsNoSkillNextToACopyTrackedElsewhere(t *testing.T) {
-	home := isolateAgentHome(t)
-	gitAt(t, home, "init")
-	skillsDir := filepath.Join(home, ".agents/skills")
-	installedByAnEarlierRelease(t, skillsDir, skillName, auditSkillName)
-	gitAt(t, home, "add", "-f", ".agents/skills/slopcop-audit")
-	repo := testInitRepo(t)
-	for range 2 {
-		if updates, said := syncAs(t, repo, "v0.0.99"); len(updates) != 0 || said != "" {
-			t.Fatalf("the sync wrote %v and said %q", updates, said)
-		}
-		if skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
-			t.Fatal("a skill was installed next to a tracked copy")
-		}
-	}
-	// Once Git no longer tracks the copy, the directory is like any other.
-	gitAt(t, home, "rm", "-r", "-f", "--cached", "-q", ".agents/skills/slopcop-audit")
-	if updates, _ := syncAs(t, repo, "v0.0.99"); !reflect.DeepEqual(updates, []string{filepath.Join(skillsDir, buildOrAdoptSkillName)}) {
-		t.Fatalf("updates: %v", updates)
-	}
-}
-
 // TestInitRecordsWhatItOfferedInTheSkillsAlreadyThere reruns init after an
 // upgrade, which installs the new skill, and then removes that skill before
 // any check runs. Its stamp went with it, so the record has to be in the
@@ -377,8 +352,19 @@ func TestInitRecordsWhatItOfferedInTheSkillsAlreadyThere(t *testing.T) {
 			t.Errorf("init changed the file record: %v", stamp.Files)
 		}
 	}
-	if _, stamped := readSkillStamp(byHand); stamped {
-		t.Error("init stamped a skill it did not write")
+	// The skill written by hand carries the record alone: it is still read
+	// as unstamped, and is as it was.
+	if _, stamped := readSkillStamp(byHand); stamped || !reflect.DeepEqual(readOffered(byHand), wholeBundleOffered()) {
+		t.Errorf("the skill written by hand: stamped %v, offered %v", stamped, readOffered(byHand))
+	}
+	if data, _ := os.ReadFile(filepath.Join(byHand, skillFileName)); string(data) != "mine\n" {
+		t.Errorf("init changed a skill it did not write: %q", data)
+	}
+	claude := filepath.Join(home, ".claude/skills")
+	for _, name := range []string{auditSkillName, buildOrAdoptSkillName} {
+		if err := os.RemoveAll(filepath.Join(claude, name)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.RemoveAll(filepath.Join(skillsDir, buildOrAdoptSkillName)); err != nil {
 		t.Fatal(err)
@@ -391,6 +377,70 @@ func TestInitRecordsWhatItOfferedInTheSkillsAlreadyThere(t *testing.T) {
 	}
 	if skillInstalled(t, skillsDir, buildOrAdoptSkillName) {
 		t.Fatal("the removed skill came back")
+	}
+	for _, name := range []string{auditSkillName, buildOrAdoptSkillName} {
+		if skillInstalled(t, claude, name) {
+			t.Errorf("%s came back next to the skill written by hand", name)
+		}
+	}
+}
+
+// TestAFailedInitRecordsNothing stops init before it has written the new
+// skill. The skills already there must not say it was offered, or the sync
+// would take it for removed and never install it.
+func TestAFailedInitRecordsNothing(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that refuses new entries")
+	}
+	home := isolateAgentHome(t)
+	skillsDir := filepath.Join(home, ".agents/skills")
+	installedByAnEarlierRelease(t, skillsDir, skillName, auditSkillName)
+	if err := os.Chmod(skillsDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(skillsDir, 0o755) })
+	var stdout, stderr bytes.Buffer
+	if code := execute(context.Background(), []string{"init", "--no-reviewers", "--no-hooks"}, "v0.0.99", &stdout, &stderr); code == 0 {
+		t.Fatalf("init wrote into a read-only directory: %s", stdout.String())
+	}
+	for _, name := range []string{skillName, auditSkillName} {
+		if offered := readOffered(filepath.Join(skillsDir, name)); len(offered) != 0 {
+			t.Errorf("%s records %v after a failed init", name, offered)
+		}
+	}
+	if err := os.Chmod(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if updates, _ := syncAs(t, testInitRepo(t), "v0.0.99"); !reflect.DeepEqual(updates, []string{filepath.Join(skillsDir, buildOrAdoptSkillName)}) {
+		t.Fatalf("the sync wrote %v", updates)
+	}
+}
+
+// TestAStampCutShortLeavesNoTrace covers the stamp's own write: it leaves no
+// temporary file, and one a killed run left is not taken for a local edit.
+func TestAStampCutShortLeavesNoTrace(t *testing.T) {
+	home := isolateAgentHome(t)
+	repo := testInitRepo(t)
+	skillsDir := filepath.Join(home, ".agents/skills")
+	installedByAnEarlierRelease(t, skillsDir, bundledSkillNames...)
+	leftover := filepath.Join(skillsDir, skillName, skillStampTemp+"123")
+	if err := os.WriteFile(leftover, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if updates, said := syncAs(t, repo, "v0.0.99"); len(updates) != 0 || said != "" {
+		t.Fatalf("the sync wrote %v and said %q", updates, said)
+	}
+	entries, err := os.ReadDir(filepath.Join(skillsDir, auditSkillName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), skillStampTemp) {
+			t.Errorf("the stamp's write left %s", entry.Name())
+		}
+	}
+	if stamp, stamped := readSkillStamp(filepath.Join(skillsDir, auditSkillName)); !stamped || stamp.Version != "v0.0.99" {
+		t.Errorf("stamp: %+v, %v", stamp, stamped)
 	}
 }
 
@@ -443,19 +493,21 @@ func TestSyncSkillsCommandInstallsANewSkill(t *testing.T) {
 // TestInstallNewSkillIsWholeOrNotAtAll covers two checks installing the same
 // new skill at once, as an audit's parallel checks do: the second finds the
 // first one's skill in place, installs nothing and leaves it as it is. A
-// folder of the skill's name that holds something else gets the skill written
-// into it. Neither leaves its staging folder behind.
+// folder of the skill's name that holds something else gets the skill, and a
+// copy of what it held is kept. Neither leaves its staging folder behind.
 func TestInstallNewSkillIsWholeOrNotAtAll(t *testing.T) {
+	isolateAgentHome(t)
 	skillsDir := t.TempDir()
 	files, err := bundledSkillFiles(buildOrAdoptSkillName)
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(skillsDir, buildOrAdoptSkillName)
-	if installed, err := installNewSkill(dir, files, "v0.0.99", wholeBundleOffered()); err != nil || !installed {
-		t.Fatalf("installNewSkill = %v, %v", installed, err)
+	update, installed, err := installNewSkill(dir, files, "v0.0.99", wholeBundleOffered())
+	if err != nil || !installed || update.Dir != dir || update.From != "" || update.Backup != "" {
+		t.Fatalf("installNewSkill = %+v, %v, %v", update, installed, err)
 	}
-	if info, err := os.Stat(dir); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
+	if info, err := os.Stat(dir); err != nil || runtime.GOOS != "windows" && info.Mode().Perm()&0o055 != 0o055 {
 		t.Errorf("skill folder: %v, %v", info, err)
 	}
 	if stamp, stamped := readSkillStamp(dir); !stamped || stamp.Version != "v0.0.99" || !reflect.DeepEqual(stamp.Offered, wholeBundleOffered()) {
@@ -463,7 +515,7 @@ func TestInstallNewSkillIsWholeOrNotAtAll(t *testing.T) {
 	}
 
 	// The other run's skill is already there.
-	if installed, err := installNewSkill(dir, files, "v0.0.100", nil); err != nil || installed {
+	if _, installed, err := installNewSkill(dir, files, "v0.0.100", nil); err != nil || installed {
 		t.Fatalf("a second install = %v, %v, want nothing written", installed, err)
 	}
 	if stamp, _ := readSkillStamp(dir); stamp.Version != "v0.0.99" {
@@ -471,19 +523,25 @@ func TestInstallNewSkillIsWholeOrNotAtAll(t *testing.T) {
 	}
 
 	occupied := filepath.Join(skillsDir, auditSkillName)
-	if err := os.MkdirAll(occupied, 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(occupied, "agents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(occupied, "notes.md"), []byte("mine\n"), 0o644); err != nil {
+	// One of the folder's files is where a bundled one goes.
+	if err := os.WriteFile(filepath.Join(occupied, "agents", "openai.yaml"), []byte("mine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if installed, err := installNewSkill(occupied, files, "v0.0.99", nil); err != nil || !installed {
-		t.Fatalf("install into an occupied folder = %v, %v", installed, err)
+	update, installed, err = installNewSkill(occupied, files, "v0.0.99", nil)
+	if err != nil || !installed || update.From != "" || update.Backup == "" {
+		t.Fatalf("install into an occupied folder = %+v, %v, %v", update, installed, err)
 	}
-	for _, name := range []string{skillFileName, "notes.md"} {
-		if _, err := os.Stat(filepath.Join(occupied, name)); err != nil {
-			t.Errorf("occupied folder: %v", err)
-		}
+	if data, err := os.ReadFile(filepath.Join(update.Backup, "agents", "openai.yaml")); err != nil || string(data) != "mine\n" {
+		t.Errorf("backup: %q, %v", data, err)
+	}
+	if notice := skillNotice(update); !strings.Contains(notice, "a folder of that name held other files; a copy is at "+update.Backup) {
+		t.Errorf("notice %q does not say where the copy is", notice)
+	}
+	if !skillInstalled(t, skillsDir, auditSkillName) {
+		t.Error("the occupied folder did not get the skill")
 	}
 
 	entries, err := os.ReadDir(skillsDir)

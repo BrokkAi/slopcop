@@ -131,7 +131,8 @@ A check installs nothing else:
   that was offered it is taken as removed, not as new. `slopcop init` puts it
   back.
 - Copies in a checkout from the per-repository releases are updated, and none
-  is added. Nor is one added next to a copy that Git tracks.
+  is added. A user-level copy that the checked repository tracks, as in a home
+  directory kept in Git, is left as it is, and no skill is added next to it.
 - Codex reads `~/.agents/skills`, so a Codex-specific copy under
   `CODEX_HOME/skills` is updated and no skill is added there.
 

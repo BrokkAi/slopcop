@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -101,9 +100,9 @@ func readInstalledSkills(skillsDir string) (installedSkills, error) {
 			return state, fmt.Errorf("stat %s: %w", dir, err)
 		}
 		state.present[name] = true
-		offered := skillsBeforeOffered
-		if stamp, stamped := readSkillStamp(dir); stamped && len(stamp.Offered) > 0 {
-			offered = stamp.Offered
+		offered := readOffered(dir)
+		if len(offered) == 0 {
+			offered = skillsBeforeOffered
 		}
 		for _, other := range offered {
 			state.offered[other] = true
@@ -137,39 +136,81 @@ func writeSkillStamp(dir, version string, files []skillFile, offered []string) e
 	return saveSkillStamp(dir, stamp)
 }
 
+// saveSkillStamp writes the stamp file whole: under a temporary name, then
+// moved into place. Checks run side by side, and one that read a stamp cut
+// short by another's write would take it for no stamp and lose the offered
+// record with it.
 func saveSkillStamp(dir string, stamp skillStamp) error {
 	data, err := json.MarshalIndent(stamp, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode the skill stamp: %w", err)
 	}
+	data = append(data, '\n')
 	path := filepath.Join(dir, skillStampName)
-	if err := os.WriteFile(path, append(data, '\n'), 0o644); err != nil {
+	if writeFileWhole(path, data) == nil {
+		return nil
+	}
+	// Where the move is refused, as it can be on Windows while another
+	// process has the stamp open, the stamp is written in place.
+	if err := os.WriteFile(path, data, 0o644); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
 }
 
-// recordOffered brings the offered record in dir's stamp to offered, and
-// leaves the version and file hashes it holds, and the skill, as they are. A
-// skill without a stamp gets none: a stamp would claim its files for a
-// release.
+// skillStampTemp is the name prefix of a stamp being written. readSkillDir
+// leaves such files out, so one a killed run left behind is not taken for a
+// local edit.
+const skillStampTemp = skillStampName + "."
+
+// writeFileWhole writes data beside path and renames it over path.
+func writeFileWhole(path string, data []byte) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	_, err = temp.Write(data)
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(temp.Name(), 0o644)
+	}
+	if err == nil {
+		err = os.Rename(temp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(temp.Name())
+	}
+	return err
+}
+
+// readOffered reads the offered record in dir's stamp file. Unlike
+// readSkillStamp it does not need the rest of a stamp, since a skill slopcop
+// did not write carries the record alone (see recordOffered).
+func readOffered(dir string) []string {
+	var stamp skillStamp
+	data, err := os.ReadFile(filepath.Join(dir, skillStampName))
+	if err != nil || json.Unmarshal(data, &stamp) != nil {
+		return nil
+	}
+	return stamp.Offered
+}
+
+// recordOffered brings the offered record in dir's stamp file to offered,
+// and leaves the version and file hashes it holds, and the skill, as they
+// are. A skill without a stamp gets the record alone: with no file hashes it
+// is still read as unstamped, so it is not claimed for any release.
 func recordOffered(dir string, offered []string) error {
-	stamp, stamped := readSkillStamp(dir)
-	if !stamped || slices.Equal(stamp.Offered, offered) {
+	var stamp skillStamp
+	if data, err := os.ReadFile(filepath.Join(dir, skillStampName)); err == nil && json.Unmarshal(data, &stamp) != nil {
+		stamp = skillStamp{}
+	}
+	if slices.Equal(stamp.Offered, offered) {
 		return nil
 	}
 	stamp.Offered = offered
 	return saveSkillStamp(dir, stamp)
-}
-
-// skillsTracked reports whether Git tracks any of the named skills in
-// skillsDir, in whichever repository holds that directory, such as a home
-// directory kept in Git. It asks from inside the directory, so it does not
-// depend on which checkout the check runs in.
-func skillsTracked(skillsDir string, names []string) bool {
-	args := append([]string{"-C", skillsDir, "ls-files", "--cached", "--"}, names...)
-	out, err := exec.Command("git", args...).Output()
-	return err == nil && len(strings.TrimSpace(string(out))) > 0
 }
 
 // readSkillStamp reads the stamp in dir. A missing or unreadable stamp is
@@ -201,7 +242,7 @@ func readSkillDir(dir string) (map[string]string, error) {
 		if err != nil {
 			return err
 		}
-		if relative == skillStampName {
+		if relative == skillStampName || strings.HasPrefix(relative, skillStampTemp) {
 			return nil
 		}
 		data, err := os.ReadFile(path)
