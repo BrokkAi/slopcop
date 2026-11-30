@@ -457,11 +457,16 @@ func writeExclusions(out *strings.Builder, exclusions *service.Exclusions, verbo
 	if exclusions == nil {
 		return
 	}
-	fmt.Fprintf(
-		out,
-		"Excluded by %s: %d changed file(s) for every rule, %d (file, rule) pair(s) for named rules\n",
-		printable(exclusions.Config), exclusions.ExcludedFiles, exclusions.ExcludedPairs,
-	)
+	// A request with include is answered exclusions even when the tree has
+	// no [check]; then only what it brought back is worth a line.
+	if exclusions.Included == nil || len(exclusions.Scopes) > 0 || exclusions.ExcludedFiles > 0 || exclusions.ExcludedPairs > 0 {
+		fmt.Fprintf(
+			out,
+			"Excluded by %s: %d changed file(s) for every rule, %d (file, rule) pair(s) for named rules\n",
+			printable(exclusions.Config), exclusions.ExcludedFiles, exclusions.ExcludedPairs,
+		)
+	}
+	writeIncluded(out, exclusions.Included, verbose)
 	for _, scope := range exclusions.Scopes {
 		rules := "every rule"
 		if !scope.AllRules {
@@ -495,6 +500,30 @@ func writeExclusions(out *strings.Builder, exclusions *service.Exclusions, verbo
 	}
 	if !verbose && len(exclusions.Scopes) > 0 {
 		out.WriteString("  --verbose lists the files and rules each one resolved to.\n")
+	}
+}
+
+// writeIncluded names the excluded files --include brought back into the
+// hosted check. The rule scopes of [[check.exclude_rules]] still apply to
+// them, so the line says so.
+func writeIncluded(out *strings.Builder, included *service.IncludedFiles, verbose bool) {
+	if included == nil || included.FileCount == 0 {
+		return
+	}
+	fmt.Fprintf(
+		out,
+		"Checked because --include brought them back: %d changed file(s) that .bifrostignore or [check] exclude keeps out of checks; [[check.exclude_rules]] still apply to them\n",
+		included.FileCount,
+	)
+	for i, file := range included.Files {
+		if i == listedExcluded && !verbose {
+			fmt.Fprintf(out, "  ... and %d more; --verbose or --format json lists them.\n", included.FileCount-i)
+			return
+		}
+		fmt.Fprintf(out, "  %s\n", printable(file))
+	}
+	if extra := more(included.FileCount, len(included.Files)); extra != "" {
+		fmt.Fprintf(out, "  ...%s\n", extra)
 	}
 }
 
@@ -2013,6 +2042,16 @@ func writeSARIF(w io.Writer, response service.Response, options Options) error {
 			notifications = append(notifications, sarifNotification{
 				Level:   "note",
 				Message: sarifMessage{Text: "Nothing checked: every changed file is excluded by .slopcop/config.toml"},
+			})
+		}
+		if included := exclusions.Included; included != nil && included.FileCount > 0 {
+			notifications = append(notifications, sarifNotification{
+				Level: "note",
+				Message: sarifMessage{Text: fmt.Sprintf(
+					"Checked %d changed file(s) that .bifrostignore or [check] exclude keeps out of checks, because --include brought them back; [[check.exclude_rules]] still apply to them",
+					included.FileCount,
+				)},
+				Properties: map[string]any{"slopcop.includedFiles": included.Files},
 			})
 		}
 	}

@@ -167,10 +167,15 @@ name the unverified files to the user.
 Use repeatable `--include` paths or globs when particular data files need review,
 for example `--include config/settings.json --include 'models/**/*.json'`.
 Patterns are repository-relative and override the size filter; they do not
-restrict the remaining source scope. A path `.bifrostignore` or `[check] exclude`
-keeps out of checks is brought back into the local review only, never the
-hosted policies, and `omittedFiles` marks it `reviewed: true`; use this when a
-change's code or docs sit in an excluded folder, rather than editing the config. Quote globs so the shell does not
+restrict the remaining source scope. A changed path `.bifrostignore` or `[check] exclude`
+keeps out of checks is brought back into this one check, hosted policies and
+local review both; use this when a change's code or docs sit in an excluded
+folder, rather than editing the config. The hosted check reads the patterns
+as gitignore lines from the repository root, lists what it brought back in
+`exclusions.included`, and still applies `[[check.exclude_rules]]` to those
+files. If stderr says the service cannot check them yet, only the local review
+read them, and `omittedFiles` marks them `reviewed: true`. At most 64 patterns
+of at most 256 bytes. Quote globs so the shell does not
 expand them. Including either path of a rename includes the complete rename.
 The service's overall payload limit still applies. Reviewers read the filtered
 captured diff; approval and overrides still bind the complete snapshot identity.

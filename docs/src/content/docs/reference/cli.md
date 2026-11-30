@@ -45,7 +45,7 @@ slopcop --root ../repo --base origin/main
 | `--root PATH` | repository path to check (default `.`) |
 | `--base REV` | branch or revision the change started from; the base is its merge base with `HEAD` (default: merge base with the upstream branch, then with `origin/HEAD`, then `HEAD`) |
 | `--base-exact REV` | exact base commit or revision, used without taking a merge base |
-| `--include PATH_OR_GLOB` | opt matching files back into upload and local review when the default 500,000-byte JSON/binary filter would omit them; repository-relative, repeatable, quote globs |
+| `--include PATH_OR_GLOB` | opt matching files back into upload and local review when the default 500,000-byte JSON/binary filter would omit them, or when `.bifrostignore` or `[check] exclude` keeps them out of checks; the hosted check reads it as a gitignore line from the repository root, and `[[check.exclude_rules]]` still apply; repository-relative, repeatable (at most 64, 256 bytes each), quote globs |
 | `--format human\|json\|sarif` | report format (default `human`) |
 | `--sarif-file PATH` | also write the report as SARIF to this file, so one check gives `json` on stdout and SARIF for a code scanning upload |
 | `--fail-on never\|finding\|note\|warning\|error` | exit `1` when a new static finding is at or above this level (default the repository's `[check] fail_on`, else `finding`), or when a reviewer reported any finding (every level but `never`) |

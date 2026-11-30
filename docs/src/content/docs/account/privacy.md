@@ -19,6 +19,9 @@ sidebar:
   list the omitted files; their contents were not analyzed. Repeatable
   `--include` paths or globs opt selected files back in. See
   [Run a check](/checks/run-a-check/).
+- **Excluded files stay local**: changed files `.bifrostignore` or
+  `[check] exclude` keep out of checks are not uploaded, unless `--include`
+  brings them back, which uploads the ones it matches and sends its patterns.
 - **The policy selection** and the `--fail-on` level.
 - **The bearer token** of the login.
 

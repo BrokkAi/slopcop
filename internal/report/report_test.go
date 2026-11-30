@@ -2746,3 +2746,38 @@ func TestARepeatIsMarkedOnItsOwnReviewersFinding(t *testing.T) {
 		t.Fatalf("human: %s", out.String())
 	}
 }
+
+// The excluded files a request's include brought back are named as checked.
+// A tree with no [check] still answers an exclusions block for such a
+// request, and then only the brought-back files get a line.
+func TestWriteExclusionsNamesIncludedFiles(t *testing.T) {
+	files := make([]string, 12)
+	for i := range files {
+		files[i] = fmt.Sprintf("research/%02d.py", i)
+	}
+	included := &service.IncludedFiles{Paths: []string{"research/*.py"}, Files: files, FileCount: 20}
+
+	var out strings.Builder
+	writeExclusions(&out, &service.Exclusions{Config: ".slopcop/config.toml", Scopes: []service.ExclusionScope{}, Included: included}, false)
+	got := out.String()
+	if strings.Contains(got, "Excluded by") {
+		t.Errorf("no-[check] exclusions printed a scope header:\n%s", got)
+	}
+	if !strings.Contains(got, "Checked because --include brought them back: 20 changed file(s)") || !strings.Contains(got, "  research/09.py\n") ||
+		strings.Contains(got, "research/10.py") || !strings.Contains(got, "... and 10 more") {
+		t.Errorf("brief:\n%s", got)
+	}
+
+	out.Reset()
+	writeExclusions(&out, &service.Exclusions{Config: ".slopcop/config.toml", ExcludedFiles: 1, Scopes: []service.ExclusionScope{{Paths: []string{"research/**"}, AllRules: true, FileCount: 1}}, Included: included}, true)
+	got = out.String()
+	if !strings.Contains(got, "Excluded by .slopcop/config.toml: 1 changed file(s)") || !strings.Contains(got, "  research/11.py\n") || !strings.Contains(got, "  ... and 8 more\n") {
+		t.Errorf("verbose:\n%s", got)
+	}
+
+	out.Reset()
+	writeExclusions(&out, &service.Exclusions{Config: ".slopcop/config.toml", Scopes: []service.ExclusionScope{}}, false)
+	if !strings.Contains(out.String(), "Excluded by .slopcop/config.toml: 0") {
+		t.Errorf("a [check] without include keeps its header:\n%s", out.String())
+	}
+}
