@@ -453,9 +453,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	reviewPassed := reviewPasses(mode, verdict, prepared)
 	staticPassed := staticPasses(static, mode, blockLevel)
 	nonempty := (prepared.bytes > 0 || excludedOnly) && (static.response != nil || (reviewPassed && mode != modeStatic))
-	if prepared.bytes > 0 && (static.response != nil || mode != modeStatic) {
+	if prepared.bytes > 0 && (static.response != nil || static.pending != nil || mode != modeStatic) {
 		// A static-only check keeps no review record; this note tells an
-		// override that a check of some kind ran here.
+		// override that a check of some kind ran here, a pending one too.
 		if err := review.NoteChecked(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
 			return err
 		}
