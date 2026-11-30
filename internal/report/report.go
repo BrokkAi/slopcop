@@ -65,8 +65,9 @@ type Options struct {
 	// added one.
 	AddedTo *AddedWorkspace
 	// OmittedFiles lists files left out of both hosted upload and local review
-	// because of their size. The report only describes this scope; it does not
-	// affect the check's status or approval.
+	// because of their size or the repository's exclusions, and the excluded
+	// files --include had the local review read. The report only describes
+	// this scope; it does not affect the check's status or approval.
 	OmittedFiles []OmittedFile
 	// BinaryFiles lists the changed binary files that stayed in scope. Like
 	// OmittedFiles, it describes the check and does not affect its status or
@@ -145,11 +146,14 @@ const (
 	ExitReasonStaticAndReviewFindings = "static_and_review_findings"
 )
 
-// OmittedFile is a file left out of both hosted upload and local review.
+// OmittedFile is a file left out of both hosted upload and local review,
+// except that an excluded file --include named is Reviewed: it is left out of
+// the upload, but the local reviewers read it.
 type OmittedFile struct {
-	Path   string `json:"path"`
-	Bytes  int64  `json:"bytes"`
-	Reason string `json:"reason"`
+	Path     string `json:"path"`
+	Bytes    int64  `json:"bytes"`
+	Reason   string `json:"reason"`
+	Reviewed bool   `json:"reviewed,omitempty"`
 }
 
 // BinaryFile is a changed file git calls binary. Verified says every version
@@ -333,13 +337,17 @@ func human(response service.Response, options Options) string {
 // Files the repository's exclusions cover are counted and named only up to
 // listedExcluded, since removing an excluded folder can touch thousands.
 func omittedFilesHuman(options Options) string {
-	var large, excluded []OmittedFile
-	var largeBytes, excludedBytes int64
+	var large, excluded, reviewed []OmittedFile
+	var largeBytes, excludedBytes, reviewedBytes int64
 	for _, file := range options.OmittedFiles {
-		if file.Reason == gitx.OmittedExcluded {
+		switch {
+		case file.Reason == gitx.OmittedExcluded && file.Reviewed:
+			reviewed = append(reviewed, file)
+			reviewedBytes += file.Bytes
+		case file.Reason == gitx.OmittedExcluded:
 			excluded = append(excluded, file)
 			excludedBytes += file.Bytes
-		} else {
+		default:
 			large = append(large, file)
 			largeBytes += file.Bytes
 		}
@@ -360,13 +368,14 @@ func omittedFilesHuman(options Options) string {
 			"Files left out of both hosted upload and local review because .bifrostignore or [check] exclude keeps them out of checks: %d file(s), %d bytes total.\n",
 			len(excluded), excludedBytes,
 		)
-		for i, file := range excluded {
-			if i == listedExcluded {
-				fmt.Fprintf(&out, "  ... and %d more; --format json lists them all.\n", len(excluded)-i)
-				break
-			}
-			fmt.Fprintf(&out, "  %s (%d bytes)\n", printable(file.Path), file.Bytes)
-		}
+		listExcludedFiles(&out, excluded)
+	}
+	if len(reviewed) > 0 {
+		fmt.Fprintf(&out,
+			"Files .bifrostignore or [check] exclude keeps out of the hosted check that --include had the local review read: %d file(s), %d bytes total. No hosted policy checked them.\n",
+			len(reviewed), reviewedBytes,
+		)
+		listExcludedFiles(&out, reviewed)
 	}
 	if unverified := UnverifiedBinaryFiles(options.BinaryFiles); len(unverified) > 0 {
 		fmt.Fprintf(&out,
@@ -391,6 +400,18 @@ func omittedFilesHuman(options Options) string {
 // listedExcluded is how many excluded or unverified files the human report
 // names.
 const listedExcluded = 10
+
+// listExcludedFiles names the first listedExcluded files with their sizes and
+// counts the rest.
+func listExcludedFiles(out *strings.Builder, files []OmittedFile) {
+	for i, file := range files {
+		if i == listedExcluded {
+			fmt.Fprintf(out, "  ... and %d more; --format json lists them all.\n", len(files)-i)
+			return
+		}
+		fmt.Fprintf(out, "  %s (%d bytes)\n", printable(file.Path), file.Bytes)
+	}
+}
 
 // writeHumanOmittedAndReview preserves the usual review output while making
 // omitted analysis scope visible for result shapes with no static summary.

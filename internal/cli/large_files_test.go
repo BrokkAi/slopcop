@@ -545,3 +545,136 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 		})
 	}
 }
+
+// --include brings files the repository's [check] exclude keeps out of checks
+// back into the local review, and only there: the upload still leaves them
+// out, since the service reads the exclusions itself, and the report marks
+// them reviewed only when a review runs. A change of nothing but excluded
+// files is then still reviewed, while a static-only check of it is skipped.
+func TestIncludeBringsExcludedFilesIntoTheReviewOnly(t *testing.T) {
+	isolateUserConfig(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"research/**\"]\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-qm", "config")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+	writeFile(t, repo, "research/run.py", "print('run')\n")
+	writeFile(t, repo, "research/probe.txt", "probe\n")
+
+	prepare := func(include ...string) preparedCheck {
+		t.Helper()
+		prepared, err := prepareCheck(&checkOptions{root: repo, base: base, mode: modeAI, include: include}, config.Config{}, "", "test", "finding")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prepared
+	}
+	reviewed := func(files []report.OmittedFile) []string {
+		var paths []string
+		for _, file := range files {
+			if file.Reviewed {
+				paths = append(paths, file.Path)
+			}
+		}
+		return paths
+	}
+
+	prepared := prepare("research/*.py")
+	if prepared.bytes != 0 || len(prepared.omittedFiles) != 2 || !prepared.onlyExcluded() {
+		t.Fatalf("upload: bytes=%d omitted=%+v; want both research files left out", prepared.bytes, prepared.omittedFiles)
+	}
+	if got := runGit(t, repo, "diff", "--name-only", base, prepared.reviewTree); strings.TrimSpace(got) != "research/run.py" {
+		t.Errorf("review reads %q; want only research/run.py", got)
+	}
+	if got := reviewed(prepared.omittedFor(modeAI)); len(got) != 1 || got[0] != "research/run.py" {
+		t.Errorf("reviewed in ai mode = %q; want research/run.py", got)
+	}
+	if got := reviewed(prepared.omittedFor(modeStatic)); len(got) != 0 {
+		t.Errorf("reviewed in static mode = %q; want none", got)
+	}
+	if notice := omittedFilesNotice(prepared.omittedFor(modeBoth)); !strings.Contains(notice, "left 1 changed file(s) (6 bytes)") ||
+		!strings.Contains(notice, "left 1 changed file(s) (13 bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include asks the local review to read them") {
+		t.Errorf("notice = %q", notice)
+	}
+	for mode, want := range map[string]bool{modeAI: false, modeBoth: false, modeStatic: true} {
+		if skip, err := prepared.nothingInScope(mode); err != nil || skip != want {
+			t.Errorf("%s: nothingInScope = %v, %v; want %v", mode, skip, err, want)
+		}
+	}
+
+	// A static-only check skips the change and says --include had nothing
+	// to read it.
+	called := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; http.Error(w, "unexpected request", 500) }))
+	defer server.Close()
+	code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--mode", "static", "--include", "research/*.py", "--service", server.URL, "--format", "json")
+	if code != 0 || called || !strings.Contains(out, `"all_files_excluded"`) || strings.Contains(out, `"reviewed"`) ||
+		!strings.Contains(stderr, "--include named 1 changed file(s)") || !strings.Contains(stderr, "this check runs no review") {
+		t.Errorf("static: exit=%d called=%v\n%s\n%s", code, called, out, stderr)
+	}
+
+	// Without --include the review reads nothing and the check is skipped.
+	prepared = prepare()
+	if len(prepared.reviewIncluded) != 0 || len(reviewed(prepared.omittedFor(modeAI))) != 0 {
+		t.Errorf("without --include: reviewIncluded=%q omitted=%+v", prepared.reviewIncluded, prepared.omittedFiles)
+	}
+	if skip, err := prepared.nothingInScope(modeAI); err != nil || !skip {
+		t.Errorf("without --include: nothingInScope = %v, %v; want the check skipped", skip, err)
+	}
+}
+
+// A binary --include brings back into the review is inspected like any other
+// binary the review reads, in both modes that review.
+func TestIncludedExcludedBinaryIsInspected(t *testing.T) {
+	isolateUserConfig(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"research/**\"]\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-qm", "config")
+	base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+	writeFile(t, repo, "research/blob.bin", "\x00\x01binary")
+	for _, mode := range []string{modeAI, modeBoth} {
+		prepared, err := prepareCheck(&checkOptions{root: repo, base: base, mode: mode, include: []string{"research/blob.bin"}}, config.Config{}, "", "test", "finding")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prepared.binaryFiles) != 1 || prepared.binaryFiles[0].Path != "research/blob.bin" {
+			t.Errorf("%s: binaryFiles = %+v; want research/blob.bin", mode, prepared.binaryFiles)
+		}
+	}
+}
+
+// The report marks an excluded file --include brought back reviewed only
+// when the review finished: a failed review read nothing.
+func TestIncludedExcludedFileIsReviewedOnlyByAFinishedReview(t *testing.T) {
+	for _, tc := range []struct {
+		agent        string
+		wantReviewed bool
+	}{{"clean", true}, {"empty", false}} {
+		t.Run(tc.agent, func(t *testing.T) {
+			isolateUserConfig(t)
+			t.Setenv("SLOPCOP_FAKE_ACP", "1")
+			cfg := config.Config{Mode: "ai", Review: &config.Review{Reviewers: []string{"terra"}, Adapters: map[string]config.Adapter{"codex": {Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=" + tc.agent}}}}}
+			if _, err := config.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"research/**\"]\n")
+			runGit(t, repo, "add", "-A")
+			runGit(t, repo, "commit", "-qm", "config")
+			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+			writeFile(t, repo, "research/run.py", "print('run')\n")
+			_, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--include", "research/run.py", "--format", "json")
+			var doc struct {
+				Omitted []report.OmittedFile `json:"omittedFiles"`
+			}
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatalf("%v: %s\n%s", err, out, stderr)
+			}
+			if len(doc.Omitted) != 1 || doc.Omitted[0].Reviewed != tc.wantReviewed {
+				t.Errorf("omittedFiles = %+v; want reviewed=%v\n%s", doc.Omitted, tc.wantReviewed, stderr)
+			}
+		})
+	}
+}

@@ -701,12 +701,23 @@ slopcop check --include config/settings.json --include 'models/**/*.json'
 ```
 
 Patterns are relative to the repository root; quote globs so the shell does
-not expand them. They only override the size filter and do not exclude other
+not expand them. They override the size filter and do not exclude other
 changed source files. Service payload limits still apply to the resulting patch.
 
 Changed files that `.bifrostignore` or `[check] exclude` keep out of every
 check are left out of the upload and local review too, listed in
-`omittedFiles` with reason `excluded`; `--include` does not bring them back.
+`omittedFiles` with reason `excluded`. `--include` brings such a file back into
+the local review only: the service reads the exclusions itself, so no hosted
+policy checks it. This lets a reviewer read, say, the scripts and docs beside
+deliberately rule-breaking fixtures without changing the team's config:
+
+```console
+slopcop check --include 'research/**/*.py' --include 'research/**/*.md'
+```
+
+The report marks each such file `reviewed: true` in `omittedFiles`, and the
+human output lists them apart. A static-only check has no review to read them,
+and says so.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits
