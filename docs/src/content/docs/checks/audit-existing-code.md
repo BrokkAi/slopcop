@@ -176,3 +176,8 @@ The `slopcop-audit` [skill](/agents/skill/) takes an agent through the whole
 of it: proposing what to exclude as a `.slopcop/config.toml`, proposing a
 module map, agreeing the cost, running the audit, and triaging every finding
 into a fix plan.
+
+An agent that cannot run the CLI, such as one inside an app builder, audits
+through the [MCP `audit` tool](/agents/app-builders/#audit-existing-code)
+instead. It plans in the service and runs one slice per call, for GitHub
+repositories.

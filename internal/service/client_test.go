@@ -553,6 +553,8 @@ func TestOnlyPersonCodesNeedAPerson(t *testing.T) {
 		"repository_add_unconfirmed": true,
 		"insufficient_credits":       true,
 		"auth_expired":               true,
+		"bitbucket_not_added":        true,
+		"bitbucket_not_connected":    true,
 		"base_not_found":             false,
 		"payload_too_large":          false,
 		"service_unavailable":        false,

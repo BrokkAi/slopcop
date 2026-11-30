@@ -88,8 +88,9 @@ longer recorded. A repository the workspace does not have answers
 
 ## MCP
 
-`POST /v1/mcp` serves the same check, ignore, unignore, and ignored routes as
-[Model Context Protocol](https://modelcontextprotocol.io) tools, over
+`POST /v1/mcp` serves the same check, ignore, unignore, ignored, account, and
+dictionary routes as [Model Context Protocol](https://modelcontextprotocol.io)
+tools, plus an `audit` tool that plans an audit in the service, over
 streamable HTTP with no session, for agents that cannot run the CLI. It takes
 the same bearer token. See [Lovable, Bolt, and MCP clients](/agents/app-builders/).
 

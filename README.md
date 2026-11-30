@@ -979,7 +979,8 @@ disabled it is the one this login is bound to, and `--workspace` after
 `owner_required`. A failed check exits `4` when only a person can clear the
 refusal (`auth_required`, `auth_expired`, `account_required`,
 `repo_not_indexed`, `app_not_installed`, `app_no_repo_access`,
-`gitlab_not_connected`, `no_access`, `insufficient_credits`,
+`gitlab_not_connected`, `bitbucket_not_connected`, `bitbucket_not_added`,
+`no_access`, `insufficient_credits`,
 `repository_disabled`, `repository_add_unconfirmed`, `workspace_repository_limit_reached`,
 `active_repository_limit_reached`, `owner_required`, and `browser_required`),
 so a script can stop instead of retrying, and `2` otherwise. The CLI refuses a
