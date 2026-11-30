@@ -198,6 +198,23 @@ func stopHook(ctx context.Context, input hookInput, serviceURL, version string) 
 		saveHookState(path, state)
 		return hookOutput{SystemMessage: boundedHookText(hookOmittedFilesNotice(prepared.omittedFiles) + "\nslopcop: " + omittedOnlyOutcome(prepared).skipped.Message)}
 	}
+	// A change whose every file the repository's exclusions keep out of
+	// checks has nothing in scope, so it is not sent, as a check by hand
+	// does not send it. The hook is static-only.
+	if skip, err := prepared.nothingInScope(modeStatic); err == nil && skip {
+		if !fresh && !scopeChanged {
+			return hookOutput{}
+		}
+		paths, source, err := excludedOnlySource(ctx, prepared)
+		if err != nil {
+			return hookOutput{}
+		}
+		state.Fingerprint, state.Status = prepared.fingerprint, "skipped"
+		state.OmittedScope = omittedScope
+		state.Findings = nil
+		saveHookState(path, state)
+		return hookOutput{SystemMessage: boundedHookText("slopcop: " + excludedOnlySummary(len(paths), source) + "; nothing to check.")}
+	}
 	if fresh {
 		prepared.request.Attribution = attributed
 		if message, ok := sendHookCheck(ctx, prepared, &state); !ok {
