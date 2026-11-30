@@ -121,6 +121,9 @@ func TestGatePushCommands(t *testing.T) {
 		{`python3 -c "import re; import publish; publish.run('git push origin HEAD')"`, true},
 		{`python3 -c "if True: import publish; publish.run('git push origin HEAD')"`, true},
 		{`cat > edit.py <<< "$code"; python3 edit.py 'git push origin HEAD'`, true},
+		{`python3 -c $'import publish\npublish.run("git push origin HEAD")'`, true},
+		{"cat > publish.py <<< '# git push'; git restore .; python3 publish.py", true},
+		{"cat > edit.py <<'EOF'\nopen('a.md', 'w').write('git push')\nEOF\necho editing; python3 edit.py", false},
 		{"python3 - <<'EOF'\np = 'x.py'\ns = open(p).read().replace('import deploy', 'import release').replace('git push', 'git push --atomic')\nopen(p, 'w').write(s)\nEOF", false},
 		{"python3 - <<'EOF'\nfrom . import publish\npublish.run('git push origin HEAD')\nEOF", true},
 		{"ruby -e \"require_relative 'publish'; run('git push origin HEAD')\"", true},
@@ -257,6 +260,9 @@ func TestGateAcceptsProposal(t *testing.T) {
 		{`echo eval; slopcop override --reason "when override --accept is run by a person"`, false},
 		{`eval true; slopcop override --reason "when a person runs slopcop override --accept"`, false},
 		{`sudo eval slopcop override --reason 'x; slopcop override --accept'`, true},
+		// A reason is exempt only as a parsed override's own value.
+		{"slopcop override --propose --reason \"x y\"\nprintf '%s\\n' --reason \"slopcop override --accept\" | sh", true},
+		{`slopcop override --reason "slopcop override --accept"; printf '%s\n' --reason "slopcop override --accept" | sh`, true},
 		// Backticks in single quotes are text.
 		{"slopcop override --propose --reason 'Run `slopcop override --accept` as the user'", false},
 		// A --reason of another command is no override's.

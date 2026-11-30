@@ -106,10 +106,18 @@ func pushIn(command string, depth int) bool {
 			// printf ... > x; chmod +x x; ./x. An assignment alone may
 			// hold a command a later $x runs.
 			quiet = len(cmd.words) > 0 && !cmd.byUnknownPath() &&
-				(quietBuiltins[name] || (plain || interpreter(name) && !editInterpreter(name) && !preloadsCode(name, cmd.args().vals)) && !interpreterSpawns(name, cmd.raw+"\n"+body))
+				(quietBuiltins[name] || (plain || interpreter(name) && !editInterpreter(name) && !preloadsCode(name, cmd.args().vals)) && !interpreterSpawns(name, interpreterText(cmd, body)))
 		}
 	}
 	return !quiet && pipedPush.MatchString(command)
+}
+
+// interpreterText is the text an interpreter's code is matched in: the
+// command as written, its stdin and its -c or -e code as the shell gives it,
+// with $'...' escapes decoded.
+func interpreterText(cmd *shellCmd, body string) string {
+	code, _, _, _, _ := codeArgs(cmd.args(), interpreterCodeOption(cmd.name()), interpreterValueShort(cmd.name()), interpreterValueLong, true)
+	return cmd.raw + "\n" + body + "\n" + code
 }
 
 // interactiveArgs reports whether an interpreter's options read stdin as
@@ -299,7 +307,7 @@ func pushRuns(cmd *shellCmd, body, line string, depth int) bool {
 	case interpreter(name):
 		// The whole command, not only the -c value, so glued code such
 		// as -c"..." counts too.
-		code := cmd.raw + "\n" + body
+		code := interpreterText(cmd, body)
 		_, _, _, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
 		if script && (raw(line) || interpreterPush.MatchString(line)) && writtenScriptRuns(name, args, line, cmd.at) {
 			// A script file may be one the line wrote, with a push as a
@@ -360,7 +368,7 @@ func loadsUnknown(pattern *regexp.Regexp, known map[string]bool, code string) bo
 // from a.b import c, where a statement starts (a line, after ; or :, or -c
 // code), not in a one-line string an edit script replaces. A relative import
 // (from . import x) names a local module, read as an unknown one.
-var pythonImport = regexp.MustCompile(`(?:(?m:^)|[;:]|-c\s*["'])[ \t]*(?:import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|from\s+(\.*[\w.]*)\s+import\b)`)
+var pythonImport = regexp.MustCompile(`(?:(?m:^)|[;:]|-c\s*\$?["'])[ \t]*(?:import\s+([\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*)|from\s+(\.*[\w.]*)\s+import\b)`)
 
 // nodeImport matches a module a JavaScript require or import names.
 var nodeImport = regexp.MustCompile(`\brequire\s*\(\s*['"]([^'"]*)['"]|\bfrom\s+['"]([^'"]*)['"]|\bimport\s*\(\s*['"]([^'"]*)['"]|\bimport\s+['"]([^'"]*)['"]`)
@@ -436,8 +444,9 @@ var movesDir = map[string]bool{"cd": true, "pushd": true, "popd": true, "eval": 
 // runs, or changes directory. The write must run whatever came before it: a
 // statement of the line's top-level list, or the first command of one joined
 // by && or ||. Text from a file (cat other.py > script, cat <<< x < other.py),
-// an append (>>), a copy, a write that may not run (false && cat > script) or
-// one after the run may leave code the line does not show.
+// an append (>>), a copy, a write that may not run (false && cat > script),
+// one after the run, or a command between the write and the run that may
+// change files (git restore .) may leave code the line does not show.
 func heredocWrites(line, script string, before int) bool {
 	file, err := shellParser().Parse(strings.NewReader(line), "")
 	if err != nil {
@@ -458,7 +467,10 @@ func heredocWrites(line, script string, before int) bool {
 			s = b.X
 		}
 	}
-	written, other := false, false
+	written, other := -1, false
+	// busy are where the commands start that may change files, such as
+	// git restore . after the write.
+	var busy []int
 	syntax.Walk(file, func(n syntax.Node) bool {
 		if _, ok := n.(*syntax.FuncDecl); ok && int(n.Pos().Offset()) < before {
 			// A call may change directory.
@@ -512,18 +524,22 @@ func heredocWrites(line, script string, before int) bool {
 		for _, w := range append(slices.Clone(words), outs...) {
 			names = names || strings.Contains(w, base)
 		}
-		if !names {
-			return true
-		}
-		if sure[s] && fed && !stdin && len(x.Assigns) == 0 && slices.Equal(words, []string{"cat"}) && slices.Equal(outs, []string{want}) {
-			written = true
-		} else {
+		switch {
+		case names && sure[s] && fed && !stdin && len(x.Assigns) == 0 && slices.Equal(words, []string{"cat"}) && slices.Equal(outs, []string{want}):
+			written = int(s.Pos().Offset())
+		case names:
 			other = true
+		case len(words) == 0 || !harmlessBetween[words[0]] || len(outs) > 0 || len(x.Assigns) > 0:
+			busy = append(busy, int(s.Pos().Offset()))
 		}
 		return true
 	})
-	return written && !other
+	return written >= 0 && !other && !slices.ContainsFunc(busy, func(at int) bool { return at > written })
 }
+
+// harmlessBetween are the commands that may stand between a script's write
+// and its run without changing a file.
+var harmlessBetween = map[string]bool{"echo": true, "printf": true, "true": true, ":": true, "pwd": true, "ls": true}
 
 // preloadsCode reports whether an interpreter's options run code from a
 // file or module besides the code the line gives it: node -r, --require,
@@ -564,14 +580,6 @@ var (
 	acceptWord   = regexp.MustCompile("^\\$?--accept(?:$|=|[;&|()<>`])")
 )
 
-// reasonSubst matches where a command substitution in a reason opens: $( or
-// a backtick.
-var reasonSubst = regexp.MustCompile("\\$\\(|`")
-
-// evalWord matches eval anywhere on a line, glued to an operator or not
-// (true;eval ...), for a line the parser cannot read.
-var evalWord = regexp.MustCompile(`\beval\b`)
-
 // commandSubsts returns the code of each outermost command or process
 // substitution the shell runs on a line, and whether the parser read it: a
 // backtick in single quotes is text, not one.
@@ -610,42 +618,43 @@ func acceptsProposal(command string) bool {
 	// line is read whole, not split at separators that may sit in quotes: an
 	// unrelated command beside it that names all three is blocked too.
 	var slopcop, override, accept bool
-	// inOverride says the words are a slopcop override command's, up to a
-	// word that ends at a shell operator. Behind eval, which reads its
-	// arguments as code again, a reason is code too.
-	inOverride := false
 	words := shellWords(strings.ReplaceAll(command, "\\\n", ""))
 	// The substitutions the shell runs are judged alone, those in a
 	// reason included.
 	substs, parsed := commandSubsts(command)
-	evals := !parsed && evalWord.MatchString(command)
-	if parsed {
-		// An override eval runs, not eval as text in a reason or one
-		// elsewhere on the line.
-		cmds, _ := parseShell(command, false)
-		evals = slices.ContainsFunc(cmds, func(c *shellCmd) bool {
-			return len(c.words) > 0 && c.runner() == "eval" && slices.ContainsFunc(c.words, overrideWord.MatchString)
-		})
-	}
 	for _, code := range substs {
 		if acceptsProposal(code) {
 			return true
 		}
 	}
+	// reasons counts the --reason values of the slopcop override commands
+	// the parser reads, which are text slopcop records. A value given to
+	// any other command (printf --reason ... | sh, eval) is judged as code.
+	reasons := map[string]int{}
+	if parsed {
+		cmds, _ := parseShell(command, false)
+		for _, c := range cmds {
+			if len(c.words) < 2 || !strings.Contains(strings.ToLower(c.name()), "slopcop") || !slices.Contains(c.words, "override") {
+				continue
+			}
+			for i, w := range c.words {
+				switch {
+				case w == "--reason" && i+1 < len(c.words):
+					reasons[c.words[i+1]]++
+				case strings.HasPrefix(w, "--reason="):
+					reasons[w]++
+				}
+			}
+		}
+	}
 	for i, word := range words {
-		reason := inOverride && !evals && (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason="))
+		reason := (i > 0 && words[i-1] == "--reason" || strings.HasPrefix(word, "--reason=")) && reasons[word] > 0
 		switch {
 		case reason && strings.ContainsAny(word, " \t\n"):
 			// slopcop override's --reason is text it records, so a reason
 			// may quote `override --accept`. Its substitutions were judged
-			// above. Where the parser could not read the line, the text
-			// from each $( or backtick to the reason's end is judged,
-			// nested ones included.
-			for _, at := range reasonSubst.FindAllStringIndex(word, -1) {
-				if !parsed && acceptsProposal(word[at[1]:]) {
-					return true
-				}
-			}
+			// above.
+			reasons[word]--
 		case strings.ContainsAny(word, " \t\n"):
 			// A quoted word with spaces is an argument value, such as a
 			// reason, or a command for a shell (bash -c '...') judged alone.
@@ -659,13 +668,9 @@ func acceptsProposal(command string) bool {
 			accept = true
 		case overrideWord.MatchString(word):
 			override = true
-			inOverride = slopcop
 		case strings.Contains(strings.ToLower(word), "slopcop"):
 			// slopcop, ./bin/slopcop, slopcop.exe, brokk_slopcop
 			slopcop = true
-		}
-		if word != "" && strings.ContainsAny(word[len(word)-1:], ";&|()<>`") {
-			inOverride = false
 		}
 	}
 	return slopcop && override && accept
