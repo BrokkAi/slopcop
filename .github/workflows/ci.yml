@@ -39,7 +39,9 @@ jobs:
         run: go vet ./...
       - name: Test
         shell: bash
-        run: go test ./...
+        # internal/cli takes about 450s on the Windows runner, close to go
+        # test's 10m default per package.
+        run: go test -timeout 20m ./...
 
   release:
     name: release config

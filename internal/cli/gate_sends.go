@@ -185,7 +185,12 @@ func gateSource(root, remote, src string) error {
 	if head, err := gitx.Run(root, "rev-parse", "--verify", "HEAD^{commit}"); err == nil && head == commit {
 		return gateTree(root)
 	}
-	tree, err := gitx.Run(root, "rev-parse", "--verify", commit+"^{tree}")
+	// The tree the push sends, not a replacement's.
+	out, err = gitx.RunBytes(root, asPushed(), "rev-parse", "--verify", commit+"^{tree}")
+	tree := strings.TrimSpace(string(out))
+	if err == nil && tree == "" {
+		err = errors.New("no tree")
+	}
 	if err != nil {
 		return unreviewedSource{fmt.Errorf("slopcop: push blocked: cannot read the tree of %s (commit %s) that this push sends from %s: %w", src, commit, root, err)}
 	}

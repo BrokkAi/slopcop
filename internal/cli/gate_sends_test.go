@@ -140,7 +140,8 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 	if blocked, stderr := runGateHook(t, repo, "git push origin v1"); !blocked || !strings.Contains(stderr, "sends v1") {
 		t.Fatalf("a remote with several URLs: blocked %v: %s", blocked, stderr)
 	}
-	gitAt(t, repo, "remote", "set-url", "--delete", "origin", mirror)
+	// set-url --delete takes a regex, which a Windows path breaks.
+	gitAt(t, repo, "config", "--fixed-value", "--unset", "remote.origin.url", mirror)
 	if blocked, stderr := runGateHook(t, repo, "git push origin v1"); blocked {
 		t.Fatalf("v1 after the remote's URLs were restored: %s", stderr)
 	}
