@@ -367,6 +367,8 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 		wantSkipped bool
 		wantNotice  string
 		wantCount   int
+		// unpushed leaves the base on no remote-tracking ref.
+		unpushed bool
 	}{
 		{name: "excluded by config", mode: "both", files: map[string]string{"records/a.json": "{}\n"}, wantSkipped: true,
 			wantNotice: "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check.", wantCount: 1},
@@ -376,6 +378,7 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			wantNotice: "slopcop: all 2 changed files are excluded by .bifrostignore and .slopcop/config.toml; nothing to check.", wantCount: 2},
 		{name: "no reviewers configured", files: map[string]string{"records/a.json": "{}\n"}, wantSkipped: true,
 			wantNotice: "slopcop: all 1 changed file is excluded by .slopcop/config.toml; nothing to check.", wantCount: 1},
+		{name: "unpushed base", mode: "static", files: map[string]string{"records/a.json": "{}\n"}, unpushed: true},
 		{name: "mixed", mode: "static", files: map[string]string{"records/a.json": "{}\n", "main.go": "package main\n"}},
 		{name: "empty", mode: "static"},
 	}
@@ -391,6 +394,9 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			runGit(t, repo, "add", "-A")
 			runGit(t, repo, "commit", "-qm", "config")
 			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+			if !tc.unpushed {
+				runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+			}
 			for name, content := range tc.files {
 				writeFile(t, repo, name, content)
 			}
@@ -447,6 +453,8 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 				t.Fatalf("exit %d: %s\n%s", code, out, stderr)
 			}
 			if !tc.wantSkipped {
+				// An unpushed base is the service's to judge: it says
+				// "Nothing checked" for an empty patch it can apply.
 				if !called || doc.Status != "clean" || doc.Code != "" || (doc.Exclusions != nil && doc.Exclusions.OnlyExcluded) {
 					t.Fatalf("called=%v report=%s\n%s", called, out, stderr)
 				}
@@ -481,6 +489,9 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			}
 			if approved, err := review.Reviewed(repo, snapshot.Tree); err != nil || !approved {
 				t.Fatalf("recorded approval=%v err=%v", approved, err)
+			}
+			if !gateArmed(repo) {
+				t.Fatal("the skip left the push gate unarmed")
 			}
 			sarifOut, err := os.ReadFile(sarif)
 			if err != nil {

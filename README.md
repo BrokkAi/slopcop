@@ -706,7 +706,8 @@ check are left out of the upload and local review too, listed in
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits
-`0` and approves the tree for push, since nothing in it is in scope.
+`0` and approves the tree for push, since nothing in it is in scope. A base
+that is on no remote-tracking ref yet is still sent, for the service to judge.
 A deleted file is sent without its old content, so removing a large folder
 does not cost its size.
 

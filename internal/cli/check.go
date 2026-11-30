@@ -1344,13 +1344,22 @@ func (p preparedCheck) onlyExcluded() bool {
 }
 
 // nothingInScope says the check has nothing to send or review: every changed
-// file of the patch is excluded, and, in a mode with a review, the review's
+// file of the patch is excluded, its base is on a remote, and, in a mode with
+// a review, the review's
 // own diff is empty too, with no file the size filter left unread. The review can read from another baseline than the
 // patch (see localReviewBase), and changes it would read keep the check from
 // being skipped.
 func (p preparedCheck) nothingInScope(mode string) (bool, error) {
 	if !p.onlyExcluded() {
 		return false, nil
+	}
+	// The skip approves the whole tree, so its base must already be on a
+	// remote, as the service would require of it: an unpushed base, as
+	// --base-exact can name, would carry unchecked commits into the
+	// approval. Such a check is sent, and the service judges the base.
+	pushed, err := gitx.Run(p.repoRoot, "for-each-ref", "--count=1", "--format=%(refname)", "--contains", p.request.BaseCommit, "refs/remotes/")
+	if err != nil || pushed == "" {
+		return false, err
 	}
 	if mode == modeStatic {
 		return true, nil
@@ -1402,6 +1411,11 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 		for _, note := range prepared.base.notes {
 			fmt.Fprintln(cmd.ErrOrStderr(), note)
 		}
+	}
+	// The first check of a checkout arms the push gate, as one that opens
+	// the review store does.
+	if err := review.EnsureDir(prepared.repoRoot); err != nil {
+		return err
 	}
 	if err := review.MarkReviewed(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
 		return err
