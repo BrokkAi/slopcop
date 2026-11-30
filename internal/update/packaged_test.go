@@ -1,6 +1,8 @@
 package update
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,24 +28,134 @@ func withLauncherPython(t *testing.T, python string) {
 	t.Cleanup(func() { launcherPython = saved })
 }
 
+// withProbe has fake answer each query of a package manager or Python.
+func withProbe(t *testing.T, fake func(argv []string) (string, error)) {
+	t.Helper()
+	saved := probe
+	probe = fake
+	t.Cleanup(func() { probe = saved })
+}
+
+// pythonAnswers answers the install-paths query as a Python whose pip
+// installs into site and whose user site is user.
+func pythonAnswers(site, user string, configured ...string) func([]string) (string, error) {
+	return func(argv []string) (string, error) {
+		if len(argv) != 3 || argv[1] != "-c" {
+			return "", errors.New("unexpected query")
+		}
+		out, err := json.Marshal(map[string]any{"site": []string{site, site}, "user": user, "configured": configured})
+		return string(out), err
+	}
+}
+
 func TestPackageUpgradeRunsTheChannelsOwnCommand(t *testing.T) {
 	withLauncherPython(t, "")
-	venv := t.TempDir()
-	pipBinary := filepath.Join(venv, "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
+	root := t.TempDir()
+	pipxHome := filepath.Join(root, "pipx")
+	uvTools := filepath.Join(root, "uv", "tools")
+	venv := filepath.Join(root, "venv")
+	site := filepath.Join(venv, "lib", "python3.12", "site-packages")
+	pipBinary := filepath.Join(site, "brokk_slopcop", "_bin", "slopcop")
 	python := filepath.Join(venv, "bin", "python3.12")
 	touch(t, python)
+	pipxBinary := filepath.Join(pipxHome, "venvs", "brokk-slopcop", "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
+	uvBinary := filepath.Join(uvTools, "brokk-slopcop", "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
+	for _, binary := range []string{pipBinary, pipxBinary, uvBinary} {
+		touch(t, binary)
+	}
+	withProbe(t, func(argv []string) (string, error) {
+		switch argv[0] {
+		case "pipx":
+			return pipxHome, nil
+		case "uv":
+			return uvTools, nil
+		}
+		return pythonAnswers(site, "")(argv)
+	})
 	for _, test := range []struct {
 		executable string
 		want       []string
 	}{
-		{"/home/a/.local/share/pipx/venvs/brokk-slopcop/lib/python3.12/site-packages/brokk_slopcop/_bin/slopcop", []string{"pipx", "upgrade", "brokk-slopcop"}},
-		{"/home/a/.local/share/uv/tools/brokk-slopcop/lib/python3.12/site-packages/brokk_slopcop/_bin/slopcop", []string{"uv", "tool", "upgrade", "brokk-slopcop"}},
-		{pipBinary, []string{python, "-m", "pip", "install", "--upgrade", "brokk-slopcop==0.0.28"}},
+		{pipxBinary, []string{"pipx", "upgrade", "brokk-slopcop"}},
+		{uvBinary, []string{"uv", "tool", "upgrade", "brokk-slopcop"}},
+		{pipBinary, []string{python, "-m", "pip", "install", "--upgrade", "--no-user", "brokk-slopcop==0.0.28"}},
 	} {
 		got, err := PackageUpgrade(test.executable, "v0.0.28")
 		if err != nil || !reflect.DeepEqual(got, test.want) {
 			t.Errorf("PackageUpgrade(%q) = %q, %v; want %q", test.executable, got, err, test.want)
 		}
+	}
+}
+
+func TestAToolInstallInAnotherHomeIsNotUpgraded(t *testing.T) {
+	root := t.TempDir()
+	tail := filepath.Join("brokk-slopcop", "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
+	pipxHome := filepath.Join(root, "custom", "pipx")
+	otherPipx := filepath.Join(root, "home", ".local", "share", "pipx")
+	uvTools := filepath.Join(root, "custom", "uv", "tools")
+	otherUV := filepath.Join(root, "home", ".local", "share", "uv", "tools")
+	pipxBinary := filepath.Join(pipxHome, "venvs", tail)
+	uvBinary := filepath.Join(uvTools, tail)
+	// A pipx install that is not under venvs/ is no layout pipx makes.
+	strayBinary := filepath.Join(root, "pipx", tail)
+	for _, file := range []string{pipxBinary, uvBinary, strayBinary} {
+		touch(t, file)
+	}
+	for _, dir := range []string{otherPipx, otherUV} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The same home spelled through a link is the same home.
+	linkedPipx := filepath.Join(root, "linked-pipx")
+	if err := os.Symlink(pipxHome, linkedPipx); err != nil {
+		t.Skip("cannot make a link here:", err)
+	}
+	pipx := []string{"pipx", "upgrade", "brokk-slopcop"}
+	uv := []string{"uv", "tool", "upgrade", "brokk-slopcop"}
+	for _, test := range []struct {
+		name       string
+		executable string
+		answer     string // what the tool says its home is; "" fails the query
+		envName    string
+		envValue   string
+		want       []string // nil wants an error naming wantCommand
+		wantInErr  string
+	}{
+		{"pipx home is this one", pipxBinary, pipxHome, "", "", pipx, ""},
+		{"pipx home through a link", pipxBinary, linkedPipx, "", "", pipx, ""},
+		{"pipx home elsewhere", pipxBinary, otherPipx, "", "", nil, envCommandLine([]string{"PIPX_HOME=" + pipxHome}, pipx, runtime.GOOS)},
+		{"old pipx, PIPX_HOME elsewhere", pipxBinary, "", "PIPX_HOME", otherPipx, nil, envCommandLine([]string{"PIPX_HOME=" + pipxHome}, pipx, runtime.GOOS)},
+		{"old pipx, PIPX_HOME this one", pipxBinary, "", "PIPX_HOME", pipxHome, pipx, ""},
+		{"old pipx, no PIPX_HOME", pipxBinary, "", "", "", pipx, ""},
+		{"pipx without venvs", strayBinary, pipxHome, "", "", nil, "cannot tell which pipx home"},
+		{"uv tool dir is this one", uvBinary, uvTools, "", "", uv, ""},
+		{"uv tool dir elsewhere", uvBinary, otherUV, "", "", nil, envCommandLine([]string{"UV_TOOL_DIR=" + uvTools}, uv, runtime.GOOS)},
+		{"old uv, UV_TOOL_DIR elsewhere", uvBinary, "", "UV_TOOL_DIR", otherUV, nil, envCommandLine([]string{"UV_TOOL_DIR=" + uvTools}, uv, runtime.GOOS)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("PIPX_HOME", "")
+			t.Setenv("UV_TOOL_DIR", "")
+			if test.envName != "" {
+				t.Setenv(test.envName, test.envValue)
+			}
+			withProbe(t, func([]string) (string, error) {
+				if test.answer == "" {
+					return "", errors.New("unknown command")
+				}
+				return test.answer, nil
+			})
+			got, err := PackageUpgrade(test.executable, "v0.0.28")
+			if test.want != nil {
+				if err != nil || !reflect.DeepEqual(got, test.want) {
+					t.Fatalf("PackageUpgrade = %q, %v; want %q", got, err, test.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.wantInErr) {
+				t.Fatalf("PackageUpgrade = %q, %v; want an error naming %q", got, err, test.wantInErr)
+			}
+		})
 	}
 }
 
@@ -142,40 +254,119 @@ func TestAPipInstallIsUpgradedByThePythonThatOwnsIt(t *testing.T) {
 	}
 }
 
-func TestAUserSiteInstallIsUpgradedWithUser(t *testing.T) {
-	home := t.TempDir()
-	appData := filepath.Join(home, "AppData", "Roaming")
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	t.Setenv("APPDATA", appData)
-	t.Setenv("PYTHONUSERBASE", "")
-	python := filepath.Join(t.TempDir(), "python3")
+func TestAPipInstallIsUpgradedOnlyWherePipInstalls(t *testing.T) {
+	root := t.TempDir()
+	python := filepath.Join(root, "python3")
 	touch(t, python)
 	withLauncherPython(t, python)
-	userBase := filepath.Join(t.TempDir(), "userbase")
-	for _, test := range []struct {
-		site     string
-		userBase string
-		user     bool
-	}{
-		{filepath.Join(home, ".local", "lib", "python3.12", "site-packages"), "", true},
-		{filepath.Join(home, "Library", "Python", "3.12", "lib", "python", "site-packages"), "", true},
-		{filepath.Join(appData, "Python", "Python312", "site-packages"), "", true},
-		{filepath.Join(userBase, "lib", "python3.12", "site-packages"), userBase, true},
-		// With $PYTHONUSERBASE elsewhere, --user would install there.
-		{filepath.Join(home, ".local", "lib", "python3.12", "site-packages"), userBase, false},
-		// A virtual environment in the home directory is not the user site.
-		{filepath.Join(home, ".venv", "lib", "python3.12", "site-packages"), "", false},
-		{filepath.Join(home, "project", ".venv", "Lib", "site-packages"), "", false},
-	} {
-		t.Setenv("PYTHONUSERBASE", test.userBase)
-		binary := filepath.Join(test.site, "brokk_slopcop", "_bin", "slopcop")
-		want := []string{python, "-m", "pip", "install", "--upgrade", "brokk-slopcop==0.0.28"}
-		if test.user {
-			want = []string{python, "-m", "pip", "install", "--upgrade", "--user", "brokk-slopcop==0.0.28"}
+	sitePackages := filepath.Join(root, "prefix", "lib", "python3.12", "site-packages")
+	userSite := filepath.Join(root, "home", ".local", "lib", "python3.12", "site-packages")
+	otherUser := filepath.Join(root, "userbase", "lib", "python3.12", "site-packages")
+	target := filepath.Join(root, "tools")
+	for _, dir := range []string{sitePackages, userSite, otherUser, target} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
 		}
-		if got, err := PackageUpgrade(binary, "v0.0.28"); err != nil || !reflect.DeepEqual(got, want) {
-			t.Errorf("PackageUpgrade(%q) = %q, %v; want %q", binary, got, err, want)
+	}
+	upgrade := []string{python, "-m", "pip", "install", "--upgrade", "--no-user", "brokk-slopcop==0.0.28"}
+	user := []string{python, "-m", "pip", "install", "--upgrade", "--user", "brokk-slopcop==0.0.28"}
+	inPlace := func(site string) string {
+		return CommandLine([]string{python, "-m", "pip", "install", "--upgrade", "--no-user", "--target", site, "brokk-slopcop==0.0.28"})
+	}
+	for _, test := range []struct {
+		name      string
+		site      string   // holds brokk_slopcop
+		pipSite   string   // where the Python's pip installs; "" fails the query
+		pipUser   string   // its user site; "" when off
+		settings  []string // pip settings that choose where it installs
+		want      []string
+		wantInErr string
+	}{
+		{"its own site-packages", sitePackages, sitePackages, userSite, nil, upgrade, ""},
+		{"the user site", userSite, sitePackages, userSite, nil, user, ""},
+		// pip install --target tools, run through PYTHONPATH.
+		{"a --target folder", target, sitePackages, userSite, nil, nil, inPlace(target)},
+		// A user site run through PYTHONPATH while PYTHONUSERBASE names another.
+		{"a user site PYTHONUSERBASE does not name", userSite, sitePackages, otherUser, nil, nil, inPlace(userSite)},
+		// In a virtual environment the user site is off.
+		{"a user site with the user site off", userSite, sitePackages, "", nil, nil, inPlace(userSite)},
+		{"a Python that cannot say", sitePackages, "", "", nil, nil, "cannot ask " + python},
+		// $PIP_TARGET or a pip.conf prefix sends the install elsewhere.
+		{"PIP_TARGET set", sitePackages, sitePackages, userSite, []string{"PIP_TARGET"}, nil, "settings (PIP_TARGET)"},
+		{"PIP_PREFIX set", sitePackages, sitePackages, userSite, []string{"PIP_PREFIX"}, nil, "Clear them, then upgrade"},
+		{"a pip.conf prefix", sitePackages, sitePackages, userSite, []string{"install.prefix"}, nil, inPlace(sitePackages)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			withProbe(t, func(argv []string) (string, error) {
+				if test.pipSite == "" {
+					return "", errors.New("exit status 1")
+				}
+				return pythonAnswers(test.pipSite, test.pipUser, test.settings...)(argv)
+			})
+			binary := filepath.Join(test.site, "brokk_slopcop", "_bin", "slopcop")
+			got, err := PackageUpgrade(binary, "v0.0.28")
+			if test.want != nil {
+				if err != nil || !reflect.DeepEqual(got, test.want) {
+					t.Fatalf("PackageUpgrade = %q, %v; want %q", got, err, test.want)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), test.wantInErr) {
+				t.Fatalf("PackageUpgrade = %q, %v; want an error naming %q", got, err, test.wantInErr)
+			}
+		})
+	}
+}
+
+func TestPipIsGivenATemporaryFolderOnTheBinarysVolume(t *testing.T) {
+	prefix := t.TempDir()
+	binary := filepath.Join(prefix, "Lib", "site-packages", "brokk_slopcop", "_bin", "slopcop.exe")
+	touch(t, binary)
+	lib := filepath.Join(prefix, "Lib")
+	// One an earlier update left behind goes.
+	stale := filepath.Join(lib, pipTempPrefix+"old")
+	touch(t, filepath.Join(stale, "slopcop.exe"))
+	env, cleanup := pipTempOnVolume(binary)
+	if len(env) != 3 {
+		t.Fatalf("env = %q", env)
+	}
+	dir := strings.TrimPrefix(env[0], "TMPDIR=")
+	if want := []string{"TMPDIR=" + dir, "TEMP=" + dir, "TMP=" + dir}; !reflect.DeepEqual(env, want) {
+		t.Fatalf("env = %q, want %q", env, want)
+	}
+	if filepath.Dir(dir) != lib {
+		t.Fatalf("temporary folder %s is not beside the package in %s", dir, lib)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("temporary folder: %v", err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale folder: %v", err)
+	}
+	cleanup()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("temporary folder after cleanup: %v", err)
+	}
+
+	// With no folder outside the package, pip keeps its own.
+	if env, _ := pipTempOnVolume("slopcop.exe"); env != nil {
+		t.Fatalf("env = %q", env)
+	}
+}
+
+func TestEnvCommandLineSetsEachVariableForTheShell(t *testing.T) {
+	argv := []string{"pipx", "upgrade", "brokk-slopcop"}
+	for _, test := range []struct {
+		goos string
+		env  []string
+		want string
+	}{
+		{"linux", []string{"PIPX_HOME=/opt/pipx"}, "PIPX_HOME=/opt/pipx pipx upgrade brokk-slopcop"},
+		{"darwin", []string{"PIPX_HOME=/Users/a/my pipx"}, "PIPX_HOME='/Users/a/my pipx' pipx upgrade brokk-slopcop"},
+		{"windows", []string{`PIPX_HOME=C:\Users\it's\pipx`}, `$env:PIPX_HOME = 'C:\Users\it''s\pipx'; pipx upgrade brokk-slopcop`},
+	} {
+		if got := envCommandLine(test.env, argv, test.goos); got != test.want {
+			t.Errorf("envCommandLine(%q, %s) = %s, want %s", test.env, test.goos, got, test.want)
 		}
 	}
 }

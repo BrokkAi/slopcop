@@ -174,10 +174,14 @@ file; it gets the notice above. `slopcop update` runs that tool for it, with
 the tool's output shown as it goes: `npm install --global
 @brokkai/slopcop@<release>`, `pipx upgrade brokk-slopcop`, `uv tool upgrade
 brokk-slopcop`, or `<python> -m pip install --upgrade brokk-slopcop==<release>`
-with the Python that owns the install (adding `--user` for a user-site
-install). It then checks the new binary's version.
+with the Python that owns the install (with `--user` for a user-site install,
+and `--no-user` otherwise). It then checks the new binary's version.
 When the tool fails, for example because a global install needs `sudo`,
-`slopcop update` exits non-zero and names the command to run by hand. An `npx`
+`slopcop update` exits non-zero and names the command to run by hand. It does
+the same, without running the tool, when the tool would install somewhere other
+than where this slopcop lives: a `pip install --target` folder or a copy run
+through `$PYTHONPATH`, or a pipx home or uv tool directory other than the one
+configured. An `npx`
 run always fetches the latest release, so it has nothing to update.
 `slopcop update --check` only reports, for any install: it exits `0` when up
 to date and `1` when a newer release is available. Nothing updates

@@ -484,7 +484,11 @@ its output shown: `npm install --global @brokkai/slopcop@<release>`, `pipx
 upgrade brokk-slopcop`, `uv tool upgrade brokk-slopcop`, or `<python> -m pip
 install --upgrade brokk-slopcop==<release>` with the Python that owns the
 install. slopcop then checks the new binary's version. When the tool fails, it
-exits non-zero and names the command to run by hand. An `npx` run always runs
+exits non-zero and names the command to run by hand. When the tool would
+install somewhere other than where this slopcop lives (a `pip install --target`
+folder or a copy run through `$PYTHONPATH`, or a pipx home or uv tool directory
+other than the configured one), slopcop does not run it, exits non-zero, and
+names the command that upgrades this copy. An `npx` run always runs
 the latest release, and a project's npm dependency is left to the project. See
 [Automatic updates](/get-started/install/#automatic-updates).
 
