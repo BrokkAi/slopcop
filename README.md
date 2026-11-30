@@ -234,9 +234,9 @@ what each file held, in `.slopcop-skill.json` in the skill folder. A check
 also installs a skill that is new in its release, in each user-level directory
 that already holds one of the skills, so a later skill reaches a machine
 without init run again; `slopcop update` does the same. A directory with none
-of the skills gets none, and a skill you removed stays removed: the same file
-records the skills its directory has been offered, and `slopcop init` puts a
-removed one back. Only a
+of the skills gets none, and a skill you removed stays removed:
+`.slopcop-skills.json` in the skills directory records the skills it has been
+offered, and `slopcop init` puts a removed one back. Only a
 release build (`vX.Y.Z`) updates or installs on a check: a development build
 or a pre-release leaves installed copies alone. An update
 names the version it replaces, the new one and the files that changed, for

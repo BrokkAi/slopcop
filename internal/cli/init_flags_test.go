@@ -21,7 +21,7 @@ func TestInitNoHooksNoSkillKeepUserLevelInstalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := installSkillAt(filepath.Join(home, ".claude", "skills"), skillName, files, "test", nil); err != nil {
+	if _, err := installSkillAt(filepath.Join(home, ".claude", "skills"), skillName, files, "test"); err != nil {
 		t.Fatal(err)
 	}
 	settings := filepath.Join(home, ".claude", "settings.json")

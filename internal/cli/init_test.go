@@ -56,7 +56,7 @@ func TestInitInstallsOnceAndMigratesLegacyRepository(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := writeSkill(filepath.Join(repo, target, "skills", skillName), files, "v0.0.17", nil); err != nil {
+		if err := writeSkill(filepath.Join(repo, target, "skills", skillName), files, "v0.0.17"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -308,10 +308,10 @@ func TestMatchingSkillOnlyGetsANewStamp(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(t.TempDir(), "skills", "slopcop")
-	if err := writeSkill(dir, files, "v0.0.9", nil); err != nil {
+	if err := writeSkill(dir, files, "v0.0.9"); err != nil {
 		t.Fatal(err)
 	}
-	if _, wrote, err := syncSkillAt(dir, files, "v0.0.10", nil); err != nil || wrote {
+	if _, wrote, err := syncSkillAt(dir, files, "v0.0.10"); err != nil || wrote {
 		t.Fatalf("syncSkillAt = %v, %v, want nothing written", wrote, err)
 	}
 	if stamp, _ := readSkillStamp(dir); stamp.Version != "v0.0.10" {
@@ -426,17 +426,26 @@ func TestInitWithOnlyClaudeInstallsSharedAndClaudeSkills(t *testing.T) {
 	}
 }
 
-// writeStampedSkill lays out one skill as version wrote it, in a directory
-// already offered the whole bundle, so that a sync has only this skill to
-// bring up to date. The tests about a skill that is new to a directory are in
-// skill_install_test.go.
+// writeStampedSkill lays out one skill as version wrote it, in a skills
+// directory recorded as offered the whole bundle, so that a sync has only
+// this skill to bring up to date. The tests about a skill that is new to a
+// directory are in skill_install_test.go.
 func writeStampedSkill(t *testing.T, dir, version string, contents map[string]string) {
 	t.Helper()
 	var files []skillFile
 	for name, content := range contents {
 		files = append(files, skillFile{relative: filepath.FromSlash(name), data: []byte(content)})
 	}
-	if err := writeSkill(dir, files, version, wholeBundleOffered()); err != nil {
+	if err := writeSkill(dir, files, version); err != nil {
+		t.Fatal(err)
+	}
+	offeredTheWholeBundle(t, filepath.Dir(dir))
+}
+
+// offeredTheWholeBundle records skillsDir as offered every bundled skill.
+func offeredTheWholeBundle(t *testing.T, skillsDir string) {
+	t.Helper()
+	if err := writeSkillRecord(skillsDir, wholeBundleOffered()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -574,9 +583,10 @@ func TestReleaseReplacesASkillADevBuildStamped(t *testing.T) {
 		t.Fatal(err)
 	}
 	matching := filepath.Join(home, ".claude/skills/slopcop")
-	if err := writeSkill(matching, files, "v0.0.23-4-gabc1234", wholeBundleOffered()); err != nil {
+	if err := writeSkill(matching, files, "v0.0.23-4-gabc1234"); err != nil {
 		t.Fatal(err)
 	}
+	offeredTheWholeBundle(t, filepath.Dir(matching))
 	var out, errOut bytes.Buffer
 	updates := syncSkillAndReport(&out, &errOut, repo, "v0.0.99")
 	if len(updates) != 1 || updates[0].Dir != stale || updates[0].From != "dev" || updates[0].Backup != "" {

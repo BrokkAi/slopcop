@@ -26,7 +26,7 @@ func seedLegacyRepositoryInstall(t *testing.T, repo string) (claudeSettings, cod
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSkill(skill, files, "v0.0.17", nil); err != nil {
+	if err := writeSkill(skill, files, "v0.0.17"); err != nil {
 		t.Fatal(err)
 	}
 	return claudeSettings, codexSettings, skill

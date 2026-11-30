@@ -120,13 +120,11 @@ type skillInstall struct {
 // for that build's skill. The copy is stamped with the build's version, so
 // the next release's check replaces it (see syncSkillAt).
 //
-// It records the whole bundle as offered to each directory, since init leaves
-// every bundled skill there: one the user removes afterwards is then left out
-// by the sync (see syncSkillsIn). The record goes into the stamp of each
-// skill it writes and of each one already there, whose files and version it
-// leaves alone, so that removing the skill init has just added does not
-// remove the only record of it. It is written last, once every skill is in
-// place: after a failed init the sync still takes a missing skill for new.
+// It then records the whole bundle as offered to each directory, since init
+// leaves every bundled skill there: one the user removes afterwards is left
+// out by the sync (see syncSkillsIn). The record is written last, once every
+// skill is in place: after a failed init the sync still takes a missing skill
+// for new.
 func installBundledSkill(version string) (skillInstall, error) {
 	var result skillInstall
 	targets, err := skillTargets()
@@ -137,21 +135,10 @@ func installBundledSkill(version string) (skillInstall, error) {
 	if err != nil {
 		return result, err
 	}
-	offered := map[string][]string{}
-	for _, root := range targets {
-		state, err := readInstalledSkills(root.dir)
-		if err != nil {
-			return result, err
-		}
-		for _, name := range bundledSkillNames {
-			state.offered[name] = true
-		}
-		offered[root.dir] = sortedNames(state.offered)
-	}
 	for _, skill := range bundle {
 		for _, root := range targets {
 			dir := filepath.Join(root.dir, skill.name)
-			written, err := installSkillAt(root.dir, skill.name, skill.files, version, nil)
+			written, err := installSkillAt(root.dir, skill.name, skill.files, version)
 			if err != nil {
 				return result, err
 			}
@@ -163,34 +150,48 @@ func installBundledSkill(version string) (skillInstall, error) {
 		}
 	}
 	for _, root := range targets {
-		for _, skill := range bundle {
-			if err := recordOffered(filepath.Join(root.dir, skill.name), offered[root.dir]); err != nil {
-				return result, err
-			}
+		state, err := readInstalledSkills(root.dir)
+		if err != nil {
+			return result, err
+		}
+		if err := recordOffered(root.dir, state, bundledSkillNames); err != nil {
+			return result, err
 		}
 	}
 	return result, nil
 }
 
+// recordOffered adds names to what skillsDir has been offered, and writes
+// the record when that changes it.
+func recordOffered(skillsDir string, state installedSkills, names []string) error {
+	for _, name := range names {
+		state.offered[name] = true
+	}
+	offered := sortedNames(state.offered)
+	if slices.Equal(state.recorded, offered) {
+		return nil
+	}
+	return writeSkillRecord(skillsDir, offered)
+}
+
 // installSkillAt writes the bundled skill name into a skills directory unless
 // a skill is already there. The boolean reports whether it wrote.
-func installSkillAt(root, name string, files []skillFile, version string, offered []string) (bool, error) {
+func installSkillAt(root, name string, files []skillFile, version string) (bool, error) {
 	dir := filepath.Join(root, name)
 	if _, err := os.Stat(filepath.Join(dir, skillFileName)); err == nil {
 		return false, nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return false, fmt.Errorf("stat %s: %w", dir, err)
 	}
-	if err := writeSkill(dir, files, version, offered); err != nil {
+	if err := writeSkill(dir, files, version); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
 // writeSkill writes the bundled skill files into dir, and the stamp that
-// records them as this version's and offered as what its skills directory
-// has been offered.
-func writeSkill(dir string, files []skillFile, version string, offered []string) error {
+// records them as this version's.
+func writeSkill(dir string, files []skillFile, version string) error {
 	for _, file := range files {
 		path := filepath.Join(dir, file.relative)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -200,7 +201,7 @@ func writeSkill(dir string, files []skillFile, version string, offered []string)
 			return fmt.Errorf("write %s: %w", path, err)
 		}
 	}
-	return writeSkillStamp(dir, version, files, offered)
+	return writeSkillStamp(dir, version, files)
 }
 
 // skillRepoRoot resolves the check's repository before syncing its installed
@@ -267,9 +268,9 @@ func syncBundledSkill(repoRoot, version string) ([]report.SkillUpdate, error) {
 // syncSkillsIn syncs the bundled skills in one skills directory and appends
 // what it wrote to updates. Each existing, untracked copy is brought to the
 // bundle's. With install, a bundled skill that is neither there nor on the
-// directory's offered record is new to it and is written too; one that is on
-// the record was removed by the user and stays removed. The record then takes
-// in the whole bundle.
+// directory's record of what it has been offered is new to it and is written
+// too; one that is on the record was removed by the user and stays removed.
+// The record then takes in the whole bundle.
 //
 // Nothing is installed into a directory that holds none of the bundled
 // skills, or one with a copy the checked repository tracks, which the user
@@ -293,38 +294,36 @@ func syncSkillsIn(updates []report.SkillUpdate, repoRoot, skillsDir string, bund
 	if len(present) == 0 {
 		return updates, nil
 	}
-	// A nil record leaves each stamp's own as it is.
-	var offered []string
 	if install {
-		for name := range state.present {
-			state.offered[name] = true
-		}
+		// A skill that is there has been offered, however it got there.
+		offered := sortedNames(state.present)
 		for _, skill := range bundle {
-			if state.offered[skill.name] {
+			if state.present[skill.name] || state.offered[skill.name] {
 				continue
 			}
-			// The record grows one installed skill at a time, and reaches
-			// the stamps of the skills already there only once every new one
-			// is written: a failed install is tried again by the next run.
 			dir := filepath.Join(skillsDir, skill.name)
 			// A folder of the skill's name that the checkout tracks is the
 			// user's, with or without a skill in it.
 			if trackedByCheckout(repoRoot, dir) {
 				continue
 			}
-			state.offered[skill.name] = true
-			update, installed, err := installNewSkill(dir, skill.files, version, sortedNames(state.offered))
+			update, installed, err := installNewSkill(dir, skill.files, version)
 			if installed {
 				updates = append(updates, update)
 			}
 			if err != nil {
+				// The record is left as it was, so the next run takes the
+				// skill for new again.
 				return updates, err
 			}
+			offered = append(offered, skill.name)
 		}
-		offered = sortedNames(state.offered)
+		if err := recordOffered(skillsDir, state, offered); err != nil {
+			return updates, err
+		}
 	}
 	for _, skill := range present {
-		update, wrote, err := syncSkillAt(filepath.Join(skillsDir, skill.name), skill.files, version, offered)
+		update, wrote, err := syncSkillAt(filepath.Join(skillsDir, skill.name), skill.files, version)
 		if wrote {
 			updates = append(updates, update)
 		}
@@ -350,7 +349,7 @@ func trackedByCheckout(repoRoot, dir string) bool {
 //
 // The staged skill sits one folder down, so that a run killed before the
 // move leaves nothing a harness would list as a second skill.
-func installNewSkill(dir string, files []skillFile, version string, offered []string) (report.SkillUpdate, bool, error) {
+func installNewSkill(dir string, files []skillFile, version string) (report.SkillUpdate, bool, error) {
 	update := report.SkillUpdate{Dir: dir, To: version, Changed: changedSkillFiles(nil, files)}
 	staging, err := os.MkdirTemp(filepath.Dir(dir), ".slopcop-install-")
 	if err != nil {
@@ -358,7 +357,7 @@ func installNewSkill(dir string, files []skillFile, version string, offered []st
 	}
 	defer os.RemoveAll(staging)
 	staged := filepath.Join(staging, filepath.Base(dir))
-	if err := writeSkill(staged, files, version, offered); err != nil {
+	if err := writeSkill(staged, files, version); err != nil {
 		return update, false, err
 	}
 	if os.Rename(staged, dir) == nil {
@@ -370,35 +369,30 @@ func installNewSkill(dir string, files []skillFile, version string, offered []st
 	// A folder of that name without the skill is in the way of the move. It
 	// gets the skill as an installed copy with local edits would: what it
 	// holds is copied to the backup directory first.
-	return syncSkillAt(dir, files, version, offered)
+	return syncSkillAt(dir, files, version)
 }
 
 // syncSkillAt brings the skill in dir to the bundled one. The boolean
 // reports whether it wrote any skill file; a skill that already matches only
-// has its stamp brought to this version and to offered, the record of what
-// its skills directory has been offered. A nil offered keeps the stamp's own.
+// has its stamp brought to this version.
 //
 // What is replaced does not depend on the version in the stamp: a skill a
 // development build stamped is replaced like an older release's, so a machine
 // left on one heals on its next release check. The stamp's file hashes decide
 // only whether the copy has local edits, which are backed up first.
-func syncSkillAt(dir string, files []skillFile, version string, offered []string) (report.SkillUpdate, bool, error) {
+func syncSkillAt(dir string, files []skillFile, version string) (report.SkillUpdate, bool, error) {
 	update := report.SkillUpdate{Dir: dir, To: version}
 	present, err := readSkillDir(dir)
 	if err != nil {
 		return update, false, err
 	}
 	stamp, stamped := readSkillStamp(dir)
-	recorded := readOffered(dir)
-	if offered == nil {
-		offered = recorded
-	}
 	update.Changed = changedSkillFiles(present, files)
 	if len(update.Changed) == 0 {
-		if stamped && stamp.Version == version && slices.Equal(recorded, offered) {
+		if stamped && stamp.Version == version {
 			return update, false, nil
 		}
-		return update, false, writeSkillStamp(dir, version, files, offered)
+		return update, false, writeSkillStamp(dir, version, files)
 	}
 	from, edited := skillOrigin(present, stamp, stamped)
 	if _, ok := present[skillFileName]; ok {
@@ -412,7 +406,7 @@ func syncSkillAt(dir string, files []skillFile, version string, offered []string
 	if err := removeUnbundled(dir, present, files); err != nil {
 		return update, true, err
 	}
-	return update, true, writeSkill(dir, files, version, offered)
+	return update, true, writeSkill(dir, files, version)
 }
 
 // syncSkillAndReport runs syncBundledSkill and says on out what it wrote,

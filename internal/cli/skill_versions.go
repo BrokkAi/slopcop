@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,35 +60,69 @@ var releasedSkillFiles = map[string]map[string]string{
 type skillStamp struct {
 	Version string            `json:"version"`
 	Files   map[string]string `json:"files"`
-	// Offered names, sorted, the bundled skills the skills directory this
-	// skill is in has been offered: each was installed there, or found there,
-	// by `slopcop init` or by a release's sync. It is what tells a skill that
-	// is new in a release, which the sync installs, from one the user
-	// removed, which stays removed. Empty means the stamp predates the record
-	// (see skillsBeforeOffered), or that it is in a directory the sync only
-	// updates.
-	Offered []string `json:"offered,omitempty"`
 }
 
-// skillsBeforeOffered are the bundled skills of the releases whose stamps
-// record no Offered list. Every one of them whose `slopcop init` wrote
-// user-level skills (v0.0.18 on) installed exactly these two, so a skills
-// directory with such a stamp has been offered both, and a later skill is new
-// to it. This list never grows: a release that adds a skill records it.
-var skillsBeforeOffered = []string{skillName, auditSkillName}
+// skillRecordName is the file in a skills directory, next to the skill
+// folders, that records which bundled skills the directory has been offered.
+// It is what tells a skill that is new in a release, which the sync installs,
+// from one the user removed, which stays removed.
+//
+// It is not in the skills' stamps because an older slopcop on the same
+// machine, such as one a project pins, rewrites those when it syncs and would
+// drop the record. No release from before the record touches this file.
+const skillRecordName = ".slopcop-skills.json"
+
+// skillRecord is the content of the record file. Offered names, sorted, each
+// bundled skill that `slopcop init` or a release's sync installed in the
+// directory or found there.
+type skillRecord struct {
+	Offered []string `json:"offered"`
+}
+
+// skillsBeforeRecord are the bundled skills of the releases that kept no
+// record. Every one of them whose `slopcop init` wrote user-level skills
+// (v0.0.18 on) installed exactly these two, so a skills directory with
+// skills and no record has been offered both, and a later skill is new to
+// it. This list never grows: a release that adds a skill records it.
+var skillsBeforeRecord = []string{skillName, auditSkillName}
+
+// readSkillRecord reads the skills directory's record. A missing or
+// unreadable one is reported as none.
+func readSkillRecord(skillsDir string) ([]string, bool) {
+	var record skillRecord
+	data, err := os.ReadFile(filepath.Join(skillsDir, skillRecordName))
+	if err != nil || json.Unmarshal(data, &record) != nil {
+		return nil, false
+	}
+	return record.Offered, true
+}
+
+// writeSkillRecord records offered as what skillsDir has been offered.
+func writeSkillRecord(skillsDir string, offered []string) error {
+	data, err := json.MarshalIndent(skillRecord{Offered: offered}, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode the skill record: %w", err)
+	}
+	path := filepath.Join(skillsDir, skillRecordName)
+	if err := writeFileWhole(path, append(data, '\n')); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
 
 // installedSkills is what one skills directory holds of the bundle.
 type installedSkills struct {
 	// present has the bundled skills that are in the directory.
 	present map[string]bool
-	// offered has the skills the stamps of the present ones record as
-	// offered to the directory.
+	// offered has the skills the directory has been offered: its record's,
+	// or without one those of the releases that kept none.
 	offered map[string]bool
+	// recorded is the record as the directory has it, nil without one.
+	recorded []string
 }
 
 // readInstalledSkills reports which bundled skills skillsDir holds and which
-// it has been offered. The stamps of all the skills present are read
-// together, so the record survives the removal of any one of them.
+// it has been offered.
 func readInstalledSkills(skillsDir string) (installedSkills, error) {
 	state := installedSkills{present: map[string]bool{}, offered: map[string]bool{}}
 	for _, name := range bundledSkillNames {
@@ -100,13 +133,15 @@ func readInstalledSkills(skillsDir string) (installedSkills, error) {
 			return state, fmt.Errorf("stat %s: %w", dir, err)
 		}
 		state.present[name] = true
-		offered := readOffered(dir)
-		if len(offered) == 0 {
-			offered = skillsBeforeOffered
-		}
-		for _, other := range offered {
-			state.offered[other] = true
-		}
+	}
+	offered, recorded := readSkillRecord(skillsDir)
+	if recorded {
+		state.recorded = offered
+	} else {
+		offered = skillsBeforeRecord
+	}
+	for _, name := range offered {
+		state.offered[name] = true
 	}
 	return state, nil
 }
@@ -126,10 +161,9 @@ func fileDigest(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// writeSkillStamp records files as what version wrote into dir, and offered
-// as the bundled skills its skills directory has been offered.
-func writeSkillStamp(dir, version string, files []skillFile, offered []string) error {
-	stamp := skillStamp{Version: version, Files: map[string]string{}, Offered: offered}
+// writeSkillStamp records files as what version wrote into dir.
+func writeSkillStamp(dir, version string, files []skillFile) error {
+	stamp := skillStamp{Version: version, Files: map[string]string{}}
 	for _, file := range files {
 		stamp.Files[filepath.ToSlash(file.relative)] = fileDigest(file.data)
 	}
@@ -138,8 +172,7 @@ func writeSkillStamp(dir, version string, files []skillFile, offered []string) e
 
 // saveSkillStamp writes the stamp file whole: under a temporary name, then
 // moved into place. Checks run side by side, and one that read a stamp cut
-// short by another's write would take it for no stamp and lose the offered
-// record with it.
+// short by another's write would take the skill for one with local edits.
 func saveSkillStamp(dir string, stamp skillStamp) error {
 	data, err := json.MarshalIndent(stamp, "", "  ")
 	if err != nil {
@@ -180,34 +213,6 @@ func writeFileWhole(path string, data []byte) error {
 		_ = os.Remove(temp.Name())
 	}
 	return err
-}
-
-// readOffered reads the offered record in dir's stamp file. Unlike
-// readSkillStamp it does not need the rest of a stamp, since a skill slopcop
-// did not write carries the record alone (see recordOffered).
-func readOffered(dir string) []string {
-	var stamp skillStamp
-	data, err := os.ReadFile(filepath.Join(dir, skillStampName))
-	if err != nil || json.Unmarshal(data, &stamp) != nil {
-		return nil
-	}
-	return stamp.Offered
-}
-
-// recordOffered brings the offered record in dir's stamp file to offered,
-// and leaves the version and file hashes it holds, and the skill, as they
-// are. A skill without a stamp gets the record alone: with no file hashes it
-// is still read as unstamped, so it is not claimed for any release.
-func recordOffered(dir string, offered []string) error {
-	var stamp skillStamp
-	if data, err := os.ReadFile(filepath.Join(dir, skillStampName)); err == nil && json.Unmarshal(data, &stamp) != nil {
-		stamp = skillStamp{}
-	}
-	if slices.Equal(stamp.Offered, offered) {
-		return nil
-	}
-	stamp.Offered = offered
-	return saveSkillStamp(dir, stamp)
 }
 
 // readSkillStamp reads the stamp in dir. A missing or unreadable stamp is

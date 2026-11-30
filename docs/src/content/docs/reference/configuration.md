@@ -35,10 +35,11 @@ Support/slopcop/` on macOS, `%AppData%\slopcop\` on Windows.
 
 In each agent's skills directory, every skill folder has a
 `.slopcop-skill.json`, such as `slopcop/.slopcop-skill.json`. It records the
-version that wrote the skill and what each file held, and under `offered` the
-bundled skills that directory has been offered. A release installs a bundled
-skill that is not on that list, and leaves out one that is on it and was
-removed. See [The agent skill](/agents/skill/#how-it-stays-current).
+version that wrote the skill and what each file held. Next to the skill
+folders, `.slopcop-skills.json` records under `offered` the bundled skills
+that directory has been offered. A release installs a bundled skill that is
+not on that list, and leaves out one that is on it and was removed. See
+[The agent skill](/agents/skill/#how-it-stays-current).
 
 ## Files the CLI edits
 

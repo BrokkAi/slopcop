@@ -126,10 +126,10 @@ A check installs nothing else:
 
 - A directory with none of the skills stays empty. That covers a machine where
   init never ran or ran with `--no-skill`. `slopcop login` installs no skill.
-- A skill you removed stays removed. `.slopcop-skill.json` also records the
-  skills its directory has been offered, so a skill missing from a directory
-  that was offered it is taken as removed, not as new. `slopcop init` puts it
-  back.
+- A skill you removed stays removed. Each skills directory has a
+  `.slopcop-skills.json` that records the skills it has been offered, so a
+  skill missing from a directory that was offered it is taken as removed, not
+  as new. `slopcop init` puts it back.
 - Copies in a checkout from the per-repository releases are updated, and none
   is added. A user-level copy that the checked repository tracks, as in a home
   directory kept in Git, is left as it is, and no skill is added next to it.
