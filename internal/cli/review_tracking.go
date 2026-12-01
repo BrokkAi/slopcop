@@ -16,8 +16,9 @@ import (
 )
 
 // reviewReportTimeout bounds everything one command sends about a local
-// review. Tracking must never hold up a check or an override.
-const reviewReportTimeout = 3 * time.Second
+// review. Tracking must never hold up a check or an override. A variable
+// so a test of a stalled report need not wait it out.
+var reviewReportTimeout = 3 * time.Second
 
 // workspaceLookupTimeout is the part of that a stalled workspace lookup can
 // use, so the report itself is still sent.

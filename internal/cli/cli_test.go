@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/BrokkAi/slopcop/internal/service"
+	"github.com/BrokkAi/slopcop/internal/testshard"
 	"github.com/BrokkAi/slopcop/internal/update"
 )
 
@@ -34,8 +36,14 @@ import (
 // gate see an active repository, as the service would for a repository the
 // workspace already checks. Tests about the gate stand the lookup in
 // themselves.
+//
+// The tests set environment variables and package variables, so they cannot
+// run in parallel in one process; testshard runs them in several.
 func TestMain(m *testing.M) {
 	reviewtest.Main()
+	if code, ran := testshard.Run(); ran {
+		os.Exit(code)
+	}
 	checkRepository = func(context.Context, *service.Client, string) (statusRepository, error) {
 		return statusRepository{State: statusActive, Enabled: true, Active: true}, nil
 	}
@@ -46,7 +54,11 @@ func TestMain(m *testing.M) {
 	separateShellLogins = func() bool { return false }
 	// Tests reach no remote; one about an origin with no branch says so.
 	originHasNoBranches = func(context.Context, string) bool { return false }
-	os.Exit(m.Run())
+	code := m.Run()
+	for _, dir := range testTempDirs {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
 }
 
 // realUnmappedNotice makes a check consider the note about an unmapped
@@ -103,20 +115,78 @@ func installUserGate(t *testing.T) {
 	}
 }
 
+// newRepo makes a repository on main with one commit of README.md, and an
+// origin when one is named. It copies a repository built once per test
+// binary: starting git costs far more on Windows than copying a few files,
+// and most tests start with this repository.
 func newRepo(t *testing.T, origin string) string {
 	t.Helper()
+	template := repoTemplate(t)
 	dir := t.TempDir()
-	runGit(t, dir, "init", "-q", "-b", "main", ".")
-	runGit(t, dir, "config", "user.email", "test@example.com")
-	runGit(t, dir, "config", "user.name", "Test")
-	if origin != "" {
-		runGit(t, dir, "remote", "add", "origin", origin)
+	if err := os.CopyFS(dir, os.DirFS(template)); err != nil {
+		t.Fatal(err)
 	}
-	writeFile(t, dir, "README.md", "hello\n")
-	runGit(t, dir, "add", "-A")
-	runGit(t, dir, "commit", "-qm", "base")
+	if origin != "" {
+		// What `git remote add origin <url>` writes.
+		config := filepath.Join(dir, ".git", "config")
+		file, err := os.OpenFile(config, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = fmt.Fprintf(file, "[remote \"origin\"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", origin)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	return dir
 }
+
+var repoTemplateOnce struct {
+	sync.Once
+	dir string
+	err error
+}
+
+// repoTemplate builds the repository newRepo copies, once per test binary.
+func repoTemplate(t *testing.T) string {
+	t.Helper()
+	repoTemplateOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "slopcop-repo-template-")
+		if err != nil {
+			repoTemplateOnce.err = err
+			return
+		}
+		testTempDirs = append(testTempDirs, dir)
+		repoTemplateOnce.dir = dir
+		git := func(args ...string) {
+			if repoTemplateOnce.err != nil {
+				return
+			}
+			out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+			if err != nil {
+				repoTemplateOnce.err = fmt.Errorf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+			}
+		}
+		git("init", "-q", "-b", "main", ".")
+		git("config", "user.email", "test@example.com")
+		git("config", "user.name", "Test")
+		if repoTemplateOnce.err == nil {
+			repoTemplateOnce.err = os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644)
+		}
+		git("add", "-A")
+		git("commit", "-qm", "base")
+	})
+	if repoTemplateOnce.err != nil {
+		t.Fatal(repoTemplateOnce.err)
+	}
+	return repoTemplateOnce.dir
+}
+
+// testTempDirs are removed when the test binary exits.
+var testTempDirs []string
 
 // privateTestHome makes a home directory below the real user cache. Reviewers
 // refuse a cache below a directory other users can write to, which the default
