@@ -459,13 +459,6 @@ func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal)
 	if closeErr != nil {
 		return closeErr
 	}
-	// Later rounds show reviewers the reason beside the findings it answers.
-	// A clean review has none, and the reason is about the static half.
-	if r.Verdict.Status == StatusFindings {
-		if err = s.overrideRound(*r, reason); err != nil {
-			return err
-		}
-	}
 	// Recorded before the approval: if the approval then fails, the record
 	// names an override that OverrideState reports as not in effect.
 	if err = s.write("last.json", accepted); err != nil {
@@ -488,6 +481,18 @@ func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal)
 			return err
 		}
 		return errors.New("a finding override this review relied on was undone while overriding; run slopcop check again")
+	}
+	// Later rounds show reviewers the reason beside the findings it answers,
+	// and leave out repeats of them at unchanged lines, so the round gets it
+	// only once the override has taken effect. A clean review has none, and
+	// the reason is about the static half. If the round cannot take it, the
+	// approval goes too, so the command fails as a whole. A crash between
+	// the approval and this leaves a round without the reason, which only
+	// shows later reviewers more.
+	if r.Verdict.Status == StatusFindings {
+		if err = s.overrideRound(*r, reason); err != nil {
+			return errors.Join(err, Unmark(s.root, currentTree))
+		}
 	}
 	return nil
 }
