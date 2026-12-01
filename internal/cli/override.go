@@ -429,13 +429,14 @@ func acceptProposal(out, errOut io.Writer, repo string) (*review.CheckRef, strin
 // acceptedLine is the closing line of a successful accept: what is approved,
 // where, and whether a push may go now.
 func acceptedLine(repo, id, tree string) string {
+	// The gate may still refuse an approval the review alone gave, committed
+	// or not.
+	if err := treeReviewStands(repo, tree, "tree "+tree); err != nil {
+		return fmt.Sprintf("slopcop: override %s accepted for tree %s in %s, but the push gate still refuses it: %s", id, tree, repo, strings.TrimPrefix(err.Error(), "slopcop: push blocked: "))
+	}
 	next := "commit the working tree unchanged, then push"
 	if head, err := gitx.Run(repo, "rev-parse", "--verify", "HEAD^{tree}"); err == nil && head == tree {
 		next = "HEAD has this tree, so a push from there is allowed now"
-		// The gate may still refuse an approval the review alone gave.
-		if err := treeReviewStands(repo, tree, "tree "+tree); err != nil {
-			next = "but the push gate still refuses it: " + strings.TrimPrefix(err.Error(), "slopcop: push blocked: ")
-		}
 	}
 	return fmt.Sprintf("slopcop: override %s accepted: tree %s in %s is approved for push; %s", id, tree, repo, next)
 }
