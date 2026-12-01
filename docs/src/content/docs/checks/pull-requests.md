@@ -1,6 +1,6 @@
 ---
 title: Check pull requests
-description: "Turn on pull request checks for a GitHub repository and every push gets a SlopCop check run, with each new finding annotated on its line. What it needs, what a pull request shows, and when it is not checked."
+description: "Turn on pull request checks for a GitHub repository, or merge request checks for a GitLab.com project, and every push is checked. What it needs, what a pull request or merge request shows, and when it is not checked."
 sidebar:
   order: 8
 ---
@@ -12,6 +12,11 @@ head: the change since the pull request branched, checked against every rule,
 your [repository's own rules](/checks/repository-rules/) included, with any new
 finding failing it. Nothing runs in your CI and no token is
 stored.
+
+A GitLab.com project's merge requests are checked the same way and show the
+result as a commit status: see
+[GitLab merge requests](#gitlab-merge-requests). The sections before that one
+describe GitHub.
 
 ## Turn it on
 
@@ -119,6 +124,106 @@ contributors without asking.
 
 Binary files are left out of the change: their content is not in GitHub's
 diff, and a binary file holds no finding's line.
+
+## GitLab merge requests
+
+Turn on merge request checks for a GitLab.com project, and every merge request
+opened, reopened, or pushed to is checked as a pull request is on GitHub: the
+same change, the same rules, and the same threshold. The result is a commit
+status named **SlopCop** on the merge request. Self-managed GitLab is not
+supported.
+
+### Turn it on
+
+1. Connect GitLab.com to the workspace from its settings in the web app, as a
+   member with the **Maintainer** role on the project. SlopCop reads the
+   project, adds its webhook, and sets the status through this connection. See
+   [Private repositories](/account/private-repositories/#gitlabcom-and-bitbucket-cloud).
+2. Check the project once so that it joins the workspace: run `slopcop check`
+   in a checkout of it. A private project needs a login approved with GitLab:
+   run `slopcop login` and sign in with GitLab on the approval page.
+3. Wait for SlopCop's webhook. Within ten minutes of the project joining the
+   workspace, SlopCop adds a webhook to it on GitLab. Until then the
+   repository's **Settings** say the webhook isn't on the project yet. If it
+   is still missing after that, disconnect GitLab and connect it again as a
+   Maintainer of the project.
+4. In the web app, open the repository's **Settings** and turn on **Check
+   merge requests**. A workspace owner or manager can change it.
+
+![The Merge requests section of a repository's Settings in the web app, with the Check merge requests box ticked.](/images/checks/gitlab-merge-request-setting.png)
+
+The next merge request opened or pushed to is checked. One that was already
+open is checked on its next push.
+
+### What a merge request shows
+
+GitLab shows the status in the merge request's pipeline widget, as a pipeline
+with one job named **SlopCop** in the stage `external`. Hover over the job to
+read the status's one line, such as "2 new findings". Click it to open the
+check's page in SlopCop.
+
+![A GitLab merge request's pipeline widget saying the pipeline failed, with the stage external open on one failed job named SlopCop.](/images/checks/gitlab-merge-request-status.png)
+
+| Status | Meaning |
+| --- | --- |
+| Pending, "SlopCop is checking this change" | The check is running. |
+| Passed, "No new findings" | Every rule completed for the files the merge request changes, and it adds no finding. |
+| Failed, "N new findings" | The merge request adds findings. The check's page in SlopCop lists them. |
+| Skipped, "Incomplete" | Some rule could not finish for the changed files. Not a pass. |
+| Skipped, "Not checked: …" | SlopCop did not check this push, and says why. |
+| Skipped, "Nothing checked: every changed file is excluded" | Every file the merge request changes is excluded from checks by `.bifrostignore` or `[check] exclude`. |
+
+GitLab records the status as set by the member who connected GitLab, and the
+repository's **Settings** name them.
+
+Nothing is written on the merge request itself: no comment and no discussion
+on a line. Findings are read on the check's page, which lists each new finding
+with its severity, rule, file, and line.
+
+![The check's page in SlopCop for a merge request: it reported 2 new findings, a warning and a note, each with its file and line, above a Check again button.](/images/checks/gitlab-merge-request-check-page.png)
+
+### Check again, and ignore a finding
+
+GitLab has no re-run for a commit status, so the check's page has **Check
+again**. It checks the merge request's current commit from the start, and the
+status goes back to pending until the check answers. Any member of the
+workspace who can read the repository can use it.
+
+[Ignoring a finding](/checks/false-positives/) in SlopCop sets the status
+again within seconds, from the check that already ran: nothing is checked or
+charged again, and a failed status passes once no new finding is left.
+
+### Block a merge on it
+
+SlopCop never changes a project's settings. To keep a merge request with new
+findings from merging, a Maintainer turns on **Pipelines must succeed** in the
+project's merge request settings on GitLab. Whether a skipped status then
+blocks a merge is GitLab's **Skipped pipelines are considered successful**
+setting.
+
+### More than one workspace
+
+As on GitHub, when more than one workspace turns **Check merge requests** on
+for the same project, the first to have turned it on checks its merge requests
+and pays for those checks. A commit has one status named SlopCop, and only
+that workspace sets it.
+
+### What differs from GitHub
+
+- **A fork's merge request gets no status.** It is checked when its author is
+  a member of the project, and the result is in SlopCop only. Anyone else's is
+  not checked.
+- **Setting a status needs the Developer role.** If the member who connected
+  GitLab cannot set one on the project, the check still runs and its result is
+  in SlopCop only.
+- **A project renamed or moved on GitLab** is followed when it is private. A
+  public one is not checked until it is added to SlopCop again under its new
+  name; its check says so.
+- **The setting is changed in the web app.** `slopcop workspace move` moves
+  pull request checks for GitHub repositories only.
+
+The reasons a push is [not checked](#when-a-push-is-not-checked) are the same,
+with GitLab in place of GitHub and "from outside the project" for a fork.
 
 ## What it costs
 
