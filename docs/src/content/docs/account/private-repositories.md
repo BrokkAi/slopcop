@@ -40,13 +40,24 @@ in the web app, and the connection's read access decides which private
 repositories its checks may use. Subgroup namespaces on GitLab are supported.
 Self-hosted GitLab and Bitbucket Server are not supported.
 
+Enabling or disabling a private GitLab or Bitbucket repository answers
+`browser_required`: only the web app can change it.
+
+The approval page of `slopcop login` lets you choose which identity approves
+the login: GitHub, GitLab, or Bitbucket (see [Sign in](/account/sign-in/)).
+
+### GitLab.com
+
+Only a login approved with GitLab checks a project that is not public. Any
+other login answers `gitlab_login_required`: run `slopcop login`, sign in with
+GitLab on the approval page, and check again.
+
 `gitlab_not_connected` means the workspace has no GitLab connection that can
 clone the project: there is none, it needs to be reconnected, or it cannot read
 this project. A workspace owner or manager connects GitLab again, with an
 account that can read the project, in the workspace's settings. When the
 workspace has no GitLab connection yet, a login approved with GitLab uses its
-person's own when they may manage the workspace. Enabling or disabling a private GitLab or Bitbucket
-repository answers `browser_required`: only the web app can change it.
+person's own when they may manage the workspace.
 
 ### Bitbucket Cloud
 
@@ -62,13 +73,13 @@ check depends on how it was approved:
   If the workspace has no Bitbucket connection yet, the person's own is used
   when they may manage the workspace.
 - **A login approved with GitHub or GitLab** carries no Bitbucket identity, so
-  it checks a private Bitbucket repository only once the workspace has added it
-  on the Repositories page, where the person adding it proves their own
-  Bitbucket access.
+  it checks a private Bitbucket repository only once the workspace has added it,
+  which that first check by a Bitbucket login does. After that any login in the
+  workspace can check it.
 
 | Code | Meaning |
 | --- | --- |
-| `bitbucket_not_added` | The repository is not public and the workspace has not added it. Add it on the Repositories page. |
+| `bitbucket_not_added` | The repository is not public and the workspace has not added it. Check it once with a login approved with Bitbucket: run `slopcop login`, sign in with Bitbucket on the approval page, and check again. |
 | `bitbucket_not_connected` | The workspace's Bitbucket connection is gone, was refused, or cannot read this repository. Connect Bitbucket again in the workspace's settings. |
 | `no_access` | The connection no longer reaches the repository, or a Bitbucket login's person cannot read it. |
 

@@ -755,6 +755,71 @@ func TestCheckPrintsRepoStateRemediesWithoutLoginHint(t *testing.T) {
 	}
 }
 
+// A GitLab or Bitbucket refusal needs a person and is printed as the service
+// sent it: no GitHub App install link, and no command the remedy already names.
+func TestCheckProviderRefusalsNeedAPerson(t *testing.T) {
+	isolateUserConfig(t)
+	previous := separateShellLogins
+	separateShellLogins = func() bool { return false }
+	t.Cleanup(func() { separateShellLogins = previous })
+	for _, test := range []struct {
+		status  int
+		code    string
+		message string
+		remedy  string
+	}{
+		{
+			status:  http.StatusForbidden,
+			code:    "bitbucket_not_connected",
+			message: "SlopCop cannot read this private Bitbucket repository because your workspace has no Bitbucket connection that reaches it.",
+			remedy:  "Ask your workspace's owner or a manager to connect Bitbucket in SlopCop with an account that can read this repository, then retry.",
+		},
+		{
+			status:  http.StatusConflict,
+			code:    "bitbucket_not_added",
+			message: "SlopCop cannot check this Bitbucket repository in this workspace.",
+			remedy:  "If the repository is private, check it once with a login approved with Bitbucket: run slopcop login, sign in with Bitbucket on the approval page, then retry.",
+		},
+		{
+			status:  http.StatusConflict,
+			code:    "gitlab_login_required",
+			message: "SlopCop cannot check this GitLab project with this login.",
+			remedy:  "If the project is private, check it with a login approved with GitLab: run slopcop login, sign in with GitLab on the approval page, then retry.",
+		},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+			writeFile(t, repo, "demo.go", "package demo\n")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(test.status)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code":      test.code,
+					"message":   test.message,
+					"remedy":    test.remedy,
+					"retryable": false,
+				})
+			}))
+			defer server.Close()
+
+			code, stdout, stderr := runCLI(t,
+				"check", "--root", repo, "--service", server.URL,
+			)
+			if code != service.ExitNeedsPerson {
+				t.Errorf("exit = %d, want %d", code, service.ExitNeedsPerson)
+			}
+			if stdout != "" {
+				t.Errorf("stdout = %q", stdout)
+			}
+			want := "slopcop: using service " + server.URL + "\n" +
+				"slopcop: " + test.code + ": " + test.message + "\n" + test.remedy + "\n"
+			if stderr != want {
+				t.Errorf("stderr = %q, want %q", stderr, want)
+			}
+		})
+	}
+}
+
 // A refusal the service marks not retryable is printed once; the CLI exits
 // instead of waiting or asking again.
 func TestNonRetryableRefusalExitsWithoutWaiting(t *testing.T) {

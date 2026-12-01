@@ -18,6 +18,9 @@ func TestRemedyTextAddsWindowsShellHint(t *testing.T) {
 	}{
 		{true, "repo_not_indexed", true},
 		{true, "app_no_repo_access", true},
+		{true, "bitbucket_not_added", true},
+		{true, "gitlab_login_required", true},
+		{true, "bitbucket_not_connected", false},
 		{true, "auth_required", true},
 		{true, "insufficient_credits", false},
 		{false, "repo_not_indexed", false},

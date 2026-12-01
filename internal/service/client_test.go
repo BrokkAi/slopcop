@@ -555,6 +555,8 @@ func TestOnlyPersonCodesNeedAPerson(t *testing.T) {
 		"auth_expired":               true,
 		"bitbucket_not_added":        true,
 		"bitbucket_not_connected":    true,
+		"gitlab_not_connected":       true,
+		"gitlab_login_required":      true,
 		"base_not_found":             false,
 		"payload_too_large":          false,
 		"service_unavailable":        false,
