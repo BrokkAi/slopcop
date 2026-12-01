@@ -116,8 +116,8 @@ func (v *Verdict) recount() {
 
 // groupRepeat is the repeat a group's merged finding is, from what repeatOf
 // says of each reviewer's finding in it: the newest round any repeats, and,
-// when several repeat that round, reraised if the lines of any finding they
-// repeat changed since, since the author acted on the point. It is named by
+// when several repeat that round, reraised, as a repeat of the finding whose
+// lines changed since, if any did: the author acted on the point. It is named by
 // the merged finding's id and reviewer, so it counts once.
 func groupRepeat(group []Finding, repeatOf func(Finding) (RepeatedFinding, bool)) (RepeatedFinding, bool) {
 	var repeat RepeatedFinding
@@ -128,8 +128,9 @@ func groupRepeat(group []Finding, repeatOf func(Finding) (RepeatedFinding, bool)
 		case !ok:
 		case !found || r.Round > repeat.Round:
 			repeat, found = r, true
-		case r.Round == repeat.Round && r.Fixed:
-			repeat.Fixed = true
+		case r.Round == repeat.Round && r.Fixed && !repeat.Fixed:
+			// Of then names the finding whose lines changed.
+			repeat = r
 		}
 	}
 	merged := mergeGroup(group)

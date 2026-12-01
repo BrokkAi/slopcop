@@ -268,7 +268,8 @@ func TestAMergedFindingIsReraisedWhenAnyRepeatedWordingWasFixed(t *testing.T) {
 		two.applyOverrides(nil, nil)
 		two.Convergence = &Convergence{Round: 2}
 		two.converge(root, rounds)
-		if c := two.Convergence; len(two.Findings()) != 1 || c.Reraised != 1 || c.StillOpen != 0 || c.New != 0 {
+		if c := two.Convergence; len(two.Findings()) != 1 || c.Reraised != 1 || c.StillOpen != 0 || c.New != 0 ||
+			len(c.Repeats) != 1 || c.Repeats[0].Of != rounds[0].Findings[1].ID || !c.Repeats[0].Fixed {
 			t.Fatalf("%v: convergence = %+v, findings %s", names, c, describe(two.Findings()))
 		}
 	}
