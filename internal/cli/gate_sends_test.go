@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ func TestReadPushSends(t *testing.T) {
 		args   []string
 		remote string
 		srcs   []string
+		tags   bool
 		head   bool
 	}{
 		{args: []string{"push"}, head: true},
@@ -21,7 +23,8 @@ func TestReadPushSends(t *testing.T) {
 		{args: []string{"push", "origin", "+main:main"}, head: true},
 		{args: []string{"push", "--force", "origin", "v1"}, head: true},
 		{args: []string{"push", "-fu", "origin", "v1"}, head: true},
-		{args: []string{"push", "--follow-tags", "origin", "v1"}, head: true},
+		{args: []string{"push", "--follow-tags", "origin", "v1"}, remote: "origin", srcs: []string{"v1"}},
+		{args: []string{"push", "--follow-tags", "origin"}, head: true},
 		{args: []string{"push", "origin", "3e0e78d4e6017b6417c117ad0ac4e529dc727b04"}, head: true},
 		{args: []string{"push", "origin", "@"}, remote: "origin", srcs: []string{"HEAD"}},
 		{args: []string{"push", "-o", "ci.skip", "origin", "v1"}, remote: "origin", srcs: []string{"v1"}},
@@ -31,7 +34,12 @@ func TestReadPushSends(t *testing.T) {
 		{args: []string{"push", "origin", "+:"}, head: true},
 		{args: []string{"push", "--delete", "origin", "old"}, remote: "origin"},
 		{args: []string{"push", "-qd", "origin", "tag", "v1"}, remote: "origin"},
-		{args: []string{"push", "--tags", "origin", "v1"}, head: true},
+		{args: []string{"push", "--tags", "origin", "v1"}, remote: "origin", srcs: []string{"v1"}, tags: true},
+		{args: []string{"push", "--tags", "origin"}, remote: "origin", tags: true},
+		{args: []string{"push", "origin", "--tags"}, remote: "origin", tags: true},
+		{args: []string{"push", "--tags"}, head: true},
+		{args: []string{"push", "--delete", "--tags", "origin"}, head: true},
+		{args: []string{"push", "--force", "--tags", "origin"}, head: true},
 		{args: []string{"push", "--all", "origin"}, head: true},
 		{args: []string{"push", "--mirror", "origin"}, head: true},
 		{args: []string{"push", "--recurse-submodules=on-demand", "origin", "v1"}, head: true},
@@ -47,8 +55,8 @@ func TestReadPushSends(t *testing.T) {
 		case tc.head:
 		case got == nil:
 			t.Errorf("%q: not read, want %s %q", tc.args, tc.remote, tc.srcs)
-		case got.remote != tc.remote || !slices.Equal(got.srcs, tc.srcs):
-			t.Errorf("%q: read %s %q, want %s %q", tc.args, got.remote, got.srcs, tc.remote, tc.srcs)
+		case got.remote != tc.remote || !slices.Equal(got.srcs, tc.srcs) || got.tags != tc.tags:
+			t.Errorf("%q: read %+v, want %s %q tags %v", tc.args, *got, tc.remote, tc.srcs, tc.tags)
 		}
 	}
 	// A word the shell expands cannot be read.
@@ -57,11 +65,56 @@ func TestReadPushSends(t *testing.T) {
 	}
 }
 
+func TestReadTagCreate(t *testing.T) {
+	const sha = "3e0e78d4e6017b6417c117ad0ac4e529dc727b04"
+	for _, tc := range []struct {
+		args      []string
+		name, rev string
+	}{
+		{args: []string{"tag", "v1"}, name: "v1", rev: "HEAD"},
+		{args: []string{"tag", "v1", "HEAD"}, name: "v1", rev: "HEAD"},
+		{args: []string{"tag", "v1", "@"}, name: "v1", rev: "HEAD"},
+		{args: []string{"tag", "v1", sha}, name: "v1", rev: sha},
+		{args: []string{"tag", "-a", "-m", "release v1", "v1"}, name: "v1", rev: "HEAD"},
+		{args: []string{"tag", "--annotate", "--message=x", "v1", "HEAD"}, name: "v1", rev: "HEAD"},
+		{args: []string{"tag", "-s", "-mx", "--", "v1"}, name: "v1", rev: "HEAD"},
+		{args: []string{"tag"}},
+		{args: []string{"tag", "-l"}},
+		{args: []string{"tag", "-f", "v1"}},
+		{args: []string{"tag", "--force", "v1", "HEAD"}},
+		{args: []string{"tag", "-d", "v1"}},
+		{args: []string{"tag", "-am", "x", "v1"}},
+		{args: []string{"tag", "v1", "main"}},
+		{args: []string{"tag", "v1", "HEAD~1"}},
+		{args: []string{"tag", "v1", "origin/master"}},
+		{args: []string{"tag", "v1", sha, "extra"}},
+		// An abbreviated id may name a tag the line makes first.
+		{args: []string{"tag", "v1", "cafe"}},
+		{args: []string{"tag", "v1", sha[:12]}},
+		{args: []string{"-C", "../x", "tag", "v1"}},
+		{args: []string{"push", "origin", "v1"}},
+	} {
+		got := readTagCreate(argv{vals: tc.args, dyn: make([]bool, len(tc.args))})
+		switch {
+		case tc.name == "" && got != nil:
+			t.Errorf("%q: read %+v, want it not read", tc.args, *got)
+		case tc.name == "":
+		case got == nil:
+			t.Errorf("%q: not read, want %s at %s", tc.args, tc.name, tc.rev)
+		case got.name != tc.name || got.rev != tc.rev:
+			t.Errorf("%q: read %s at %s, want %s at %s", tc.args, got.name, got.rev, tc.name, tc.rev)
+		}
+	}
+	if got := readTagCreate(argv{vals: []string{"tag", "v1"}, dyn: []bool{false, true}}); got != nil {
+		t.Errorf("a variable tag name was read: %+v", *got)
+	}
+}
+
 // sendsRepo is an armed checkout with an origin that has commit c2, tagged
 // v1, and a local commit c3 on top that origin lacks, tagged v2. HEAD is
 // detached at c1, an older commit with no approval, as in a worktree left on
 // an older master commit.
-func sendsRepo(t *testing.T) (repo, c1, c3Tree string) {
+func sendsRepo(t *testing.T) (repo, c1, c3, c3Tree string) {
 	t.Helper()
 	repo, _ = overrideGateRepo(t)
 	c1 = gitAt(t, repo, "rev-parse", "HEAD")
@@ -78,18 +131,21 @@ func sendsRepo(t *testing.T) (repo, c1, c3Tree string) {
 	gitAt(t, repo, "push", "-q", "origin", c2+":refs/heads/master")
 	gitAt(t, repo, "fetch", "-q", "origin")
 	gitAt(t, repo, "tag", "v1", c2)
-	c3 := commit("unreleased.txt")
+	c3 = commit("unreleased.txt")
 	gitAt(t, repo, "-c", "user.name=t", "-c", "user.email=t@t", "tag", "-a", "-m", "v2", "v2", c3)
 	gitAt(t, repo, "checkout", "-q", "--detach", c1)
-	return repo, c1, gitAt(t, repo, "rev-parse", c3+"^{tree}")
+	return repo, c1, c3, gitAt(t, repo, "rev-parse", c3+"^{tree}")
 }
 
 // A tag-only push is judged on what it sends, not on HEAD's tree: tagging a
 // commit the remote already has passes, and a tag of an unpushed commit
 // needs that commit's tree checked.
 func TestGateJudgesWhatAPushSends(t *testing.T) {
-	repo, _, c3Tree := sendsRepo(t)
+	repo, _, c3, c3Tree := sendsRepo(t)
 	headTree := gitAt(t, repo, "rev-parse", "HEAD^{tree}")
+	// Another checkout of the same repository, on the unpushed commit.
+	other := filepath.Join(t.TempDir(), "other")
+	gitAt(t, repo, "worktree", "add", "-q", "--detach", other, c3)
 	for _, tc := range []struct {
 		command string
 		blocked bool
@@ -101,7 +157,28 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		{"git push origin v1 && git push origin :refs/heads/old", false, nil},
 		{"git push origin HEAD:refs/heads/older", false, nil},
 		{"git push", true, []string{"HEAD's tree " + headTree}},
-		{"git push --tags origin", true, []string{"HEAD's tree " + headTree}},
+		// --tags sends every local tag, v2 among them.
+		{"git push --tags origin", true, []string{"sends refs/tags/v2", "tree " + c3Tree}},
+		{"git push --follow-tags origin v1", false, nil},
+		// A tag the line makes is judged on the commit it will name
+		// (#290): HEAD, c1, is one the remote has.
+		{"git tag v3 && git push origin refs/tags/v3", false, nil},
+		{"git tag -a -m 'release v3' v3 HEAD && git push origin tag v3", false, nil},
+		{"git tag v3 && git push origin v3 2>&1 | tail -3", false, nil},
+		{"git tag v3 && git push --tags origin v1", true, []string{"sends refs/tags/v2"}},
+		{"git tag v3 " + c3 + " && git push origin v3", true, []string{"the tag v3 this line makes", "tree " + c3Tree}},
+		// v1 exists, so git tag fails; joined by ; the push sends v1 as
+		// it is, and the commit the line asked for is judged too.
+		{"git tag v1 " + c3 + "; git push origin v1", true, []string{"the tag v1 this line makes"}},
+		{"git tag v1; git push origin v1", false, nil},
+		// A tag made in another checkout names that checkout's HEAD.
+		{"cd " + other + " && git tag v3 && cd " + repo + " && git push origin v3", true, []string{"the tag v3 this line makes", "tree " + c3Tree}},
+		{"git tag -f v3 && git push origin v3", true, []string{"HEAD's tree " + headTree}},
+		{"git tag v3 main && git push origin v3", true, []string{"HEAD's tree " + headTree}},
+		{"git tag v3 > .git/refs/tags/v1 && git push origin v1", true, []string{"HEAD's tree " + headTree}},
+		// A start point the gate cannot pin down blocks, whatever HEAD.
+		{"git tag v3 " + strings.Repeat("0", 40) + " && git push origin v3", true, []string{"the tag v3", "names no commit here"}},
+		{"git tag v3 " + strings.Repeat("a", 64) + " && git push origin v3", true, []string{"the tag v3", "not a full commit id"}},
 		{"git push origin v1 && git push", true, []string{"HEAD's tree " + headTree}},
 		{"git push origin refs/tags/v2", true, []string{"sends refs/tags/v2", "tree " + c3Tree, "not HEAD"}},
 		{"git push origin v1 v2", true, []string{"sends v2"}},
@@ -158,5 +235,27 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 	gitAt(t, repo, "update-ref", "-d", "refs/slopcop/reviewed/"+c3Tree)
 	if blocked, stderr := runGateHook(t, repo, "git push origin HEAD:refs/heads/next"); !blocked || !strings.Contains(stderr, "HEAD's tree "+c3Tree) {
 		t.Fatalf("an unpushed HEAD: blocked %v: %s", blocked, stderr)
+	}
+	// A tag of a tree is judged on HEAD, and the other tags still on their
+	// commits: HEAD's tree passing does not let v2 through.
+	gitAt(t, repo, "tag", "treetag", "HEAD^{tree}")
+	gitAt(t, repo, "checkout", "-q", "--detach", "v1")
+	v1Tree := gitAt(t, repo, "rev-parse", "HEAD^{tree}")
+	gitAt(t, repo, "update-ref", "refs/slopcop/reviewed/"+v1Tree, v1Tree)
+	if blocked, stderr := runGateHook(t, repo, "git push --tags origin"); !blocked || !strings.Contains(stderr, "sends refs/tags/v2") {
+		t.Fatalf("--tags with a tree tag: blocked %v: %s", blocked, stderr)
+	}
+	gitAt(t, repo, "tag", "-d", "treetag")
+	gitAt(t, repo, "update-ref", "-d", "refs/slopcop/reviewed/"+v1Tree)
+	// --tags with no refspec sends tags alone: once every tag names a
+	// commit the remote has, it passes whatever HEAD holds.
+	gitAt(t, repo, "tag", "-d", "v2")
+	if blocked, stderr := runGateHook(t, repo, "git push --tags origin"); blocked {
+		t.Fatalf("--tags of published commits was blocked: %s", stderr)
+	}
+	// A tag made in another repository is not one this push sends.
+	elsewhere, _ := overrideGateRepo(t)
+	if blocked, stderr := runGateHook(t, repo, "cd "+elsewhere+" && git tag v9 && cd "+repo+" && git push --tags origin"); blocked {
+		t.Fatalf("a tag made in another repository was judged: %s", stderr)
 	}
 }

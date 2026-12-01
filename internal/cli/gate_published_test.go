@@ -79,7 +79,8 @@ func TestGateAllowsPushOfPublishedCommits(t *testing.T) {
 		{"git push --force origin " + published + ":staging", true},
 		{"git push origin +" + published + ":staging", true},
 		{"git push --all origin", true},
-		{"git push --follow-tags origin " + published + ":staging", true},
+		// --follow-tags adds only tags of commits the refspec sends.
+		{"git push --follow-tags origin " + published + ":staging", false},
 		{"git push origin " + published, true},
 		{"git push origin refs/heads/*:refs/heads/*", true},
 		{"git push origin " + published + ":staging && git push origin HEAD", true},
