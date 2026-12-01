@@ -57,10 +57,10 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 			copilot = newCopilotCatalog(commands[f])
 		}
 	}
-	keyData, _ := json.Marshal([]any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), in.Text, opts.Version, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)})
+	keyData, _ := json.Marshal([]any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), in.Text, reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)})
 	hash := sha256.Sum256(keyData)
 	key = hex.EncodeToString(hash[:])
-	contentData, _ := json.Marshal([]any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), opts.Version, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)})
+	contentData, _ := json.Marshal([]any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)})
 	contentHash := sha256.Sum256(contentData)
 	contentKey = hex.EncodeToString(contentHash[:])
 	previous, err := store.Last()
@@ -90,7 +90,14 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	// again from the replies, since the finding overrides may have changed
 	// since. A review whose reviewers were told to leave out a finding whose
 	// override was since undone runs again, so they can report it.
-	if previous != nil && (previous.Status == StatusClean || previous.Status == StatusFindings) && groupVerdict(previous.Reviewers) != StatusFailed && previous.ReuseKey == key && stillOverridden(previous.PromptOverrides, overrides) {
+	//
+	// A review with a new finding override is reused under a new intent too:
+	// the override promises that the next check of the same content leaves the
+	// finding out of that review, and a message such as "defer that one"
+	// changes only the intent.
+	if previous != nil && (previous.Status == StatusClean || previous.Status == StatusFindings) && groupVerdict(previous.Reviewers) != StatusFailed &&
+		(previous.ReuseKey == key || previous.ContentKey == contentKey && newlyOverridden(previous.Verdict, overrides)) &&
+		stillOverridden(previous.PromptOverrides, overrides) {
 		v = previous.Verdict
 		v.Reused = true
 		v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)

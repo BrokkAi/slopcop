@@ -678,7 +678,13 @@ slopcop.json` comments a check's findings on its pull request; see
 Review state and logs are under `<git-dir>/slopcop/`. `slopcop review show
 [--format human|json|sarif]` prints the latest review again, rebuilding each
 reviewer's reply from its log, without running a reviewer. A complete review is
-reused when nothing relevant changed. A nonempty check with a clean review
+reused while the reviewed content, the reviewers, the review revision and your
+messages in the session are unchanged. The review revision changes only in a
+release that changes the review prompt or how replies are judged, so an upgrade
+keeps a saved review unless it changes the revision or a reviewer's command.
+New messages alone do not rerun a clean review of a tree still approved for
+push, or a review that a finding override made since its last check leaves a
+finding out of. A nonempty check with a clean review
 and a completed static result with no new findings at or above
 `gate.blockOn` (default `error`, or the repository's `[check] fail_on` when
 that is stricter) records `refs/slopcop/reviewed/<tree>`.

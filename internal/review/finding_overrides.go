@@ -270,6 +270,19 @@ func (v Verdict) usedOverrides() []string {
 	return ids
 }
 
+// newlyOverridden reports whether a finding override leaves out a finding of
+// the saved review that the review did not rely on it for when it was saved: an
+// override made since, including while its reviewers ran.
+func newlyOverridden(saved Verdict, overrides []FindingOverride) bool {
+	used := saved.usedOverrides()
+	// A copy: applying the overrides replaces its Overridden and Status.
+	now := saved
+	now.applyOverrides(overrides, nil)
+	return slices.ContainsFunc(now.Overridden, func(f OverriddenFinding) bool {
+		return !slices.Contains(used, f.OverrideID)
+	})
+}
+
 // settleOverrides records the review's tree on every finding override it
 // relied on, so undoing one withdraws the tree's approval, whether a clean
 // review or an override of the whole review gave it. If one of them was

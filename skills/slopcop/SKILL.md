@@ -239,10 +239,14 @@ worktrees do not wait for each other. A check that finds another one running
 says so in one stderr line, sends nothing, waits up to the review timeout, and
 then checks the tree as it is by then. `slopcop override` does not wait: it
 refuses, so read the running check's result before overriding. A complete review is reused when its inputs have not changed. Its inputs are the
-reviewed content, the reviewers, the slopcop version and the intent, the
-user's messages in the session. A clean review of a tree that is still
-approved for push is also reused when only the intent changed, such as after
-asking the agent to amend a commit message or squash commits.
+reviewed content, the reviewers (with their fallbacks, efforts, commands and
+minimum count), the review revision and the intent, the user's messages in the
+session. The slopcop version is not one: the review revision changes only in a
+release that changes the review prompt or how replies are judged, so an upgrade
+keeps a saved review unless it changes the revision or a reviewer's command. A new intent alone does not rerun a clean review of a tree that is
+still approved for push, such as after asking the agent to amend a commit
+message or squash commits, nor a review that a finding override made since its
+last check leaves a finding out of.
 
 ## Run a check
 
@@ -671,10 +675,11 @@ reviewer transcripts are never sent, and a failed report never changes a check.
 
 **One wrong finding: `slopcop override <rv-id> --reason "why it does not
 hold"`.** Use this for a review finding that is demonstrably wrong, by the
-`id` from `review.findings`. Then run the same `slopcop check` again: the same
-review is reused, without running the reviewers, and the finding moves to
-`review.overridden`, so it no longer fails the check or blocks the push. The
-override holds for every later review in the clone, on any branch or
+`id` from `review.findings`. Then run the same `slopcop check` again: while the
+code and reviewers are unchanged, a review every reviewer finished is reused,
+even after a new user message, without running the reviewers, and the finding
+moves to `review.overridden`, so it no longer fails the check or blocks the
+push. The override holds for every later review in the clone, on any branch or
 worktree. Later reviewers are shown the finding with your reason and told not
 to raise it again, and a finding that repeats it, even reworded near the same
 lines, goes to `review.overridden` with `overrideId` set to the id you

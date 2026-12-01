@@ -41,7 +41,7 @@ func TestOverrideAReviewFindingThenUndoIt(t *testing.T) {
 	}
 	code, stdout, stderr := runCLI(t, "override", "--root", repo, id, "--reason", "the npm job needs goreleaser", "-w", "Acme team")
 	if code != 0 || stdout != "slopcop: overrode review finding "+id+" (npm can publish a newer version than the latest GitHub release); "+
-		"later reviews in this clone will not report it, even reworded. Run `slopcop check` again: the same review is reused and leaves it out.\n" {
+		"later reviews in this clone will not report it, even reworded. Run `slopcop check` again: while the code and reviewers are unchanged, a review every reviewer finished is reused and leaves it out.\n" {
 		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	code, stdout, _ = runCLI(t, "override", "--root", repo, " "+id+" ", "--reason", "release job order: npm needs goreleaser")

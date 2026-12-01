@@ -204,8 +204,9 @@ type Verdict struct {
 	Incomplete bool `json:"incomplete,omitempty"`
 	// Reused is set when the verdict is an earlier complete review of the
 	// same capture by the same reviewers, returned without running again:
-	// with the same intent, or, for a clean review of a tree still approved
-	// for push, with any intent.
+	// with the same intent, or with any intent for a clean review of a tree
+	// still approved for push, and for a review with a finding override made
+	// since.
 	Reused bool      `json:"reused,omitempty"`
 	Time   time.Time `json:"time"`
 	// Overridden are the findings that matched a finding the author overrode
@@ -245,9 +246,6 @@ type OverriddenFinding struct {
 type Options struct {
 	// Mode is the check's mode, "both" or "ai", recorded in last.json.
 	Mode string
-	// Version is the slopcop version; it is part of the reuse key, since
-	// another release may prompt differently.
-	Version string
 	// Root is the repository's top-level directory.
 	Root string
 	// BaseCommit is the commit the change is reviewed against; the check's
@@ -267,8 +265,8 @@ type Options struct {
 type Record struct {
 	ReuseKey string `json:"reuseKey,omitempty"`
 	// ContentKey is ReuseKey without the intent: what the reviewers read
-	// and who read it. A clean review of an approved tree is reused when
-	// only the intent changed.
+	// and who read it. A clean review of an approved tree, and a review with
+	// a new finding override, are reused when only the intent changed.
 	ContentKey string `json:"contentKey,omitempty"`
 	// Mode is "both" or "ai".
 	Mode string `json:"mode"`

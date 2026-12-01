@@ -38,8 +38,10 @@ that reported the finding, the override and its reason are also sent to it.
       again: reviewers are shown it with your reason and told not to raise
       it, and a finding that repeats it, even reworded near the same lines,
       is listed under review.overridden and does not fail the check. Run
-      'slopcop check' again afterwards: the same review is reused and leaves
-      the finding out. Use this for a false positive that keeps coming back.
+      'slopcop check' again afterwards: while the code and reviewers are
+      unchanged, a review every reviewer finished is reused, even after a
+      new user message, and leaves the finding out. Use this for a false
+      positive that keeps coming back.
 
   slopcop override --reason "why the findings do not hold"
       Accept every finding of the latest complete review, for the current
@@ -192,7 +194,7 @@ func overrideFinding(out io.Writer, repo, id, reason string) error {
 	if !added {
 		verb = "updated the reason of the override of"
 	}
-	fmt.Fprintf(out, "slopcop: %s review finding %s (%s); later reviews in this clone will not report it, even reworded. Run `slopcop check` again: the same review is reused and leaves it out.\n",
+	fmt.Fprintf(out, "slopcop: %s review finding %s (%s); later reviews in this clone will not report it, even reworded. Run `slopcop check` again: while the code and reviewers are unchanged, a review every reviewer finished is reused and leaves it out.\n",
 		verb, override.ID, report.Printable(override.Finding.Title))
 	return nil
 }
