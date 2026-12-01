@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: "Every slopcop command and flag. Check, enable, status, login, logout, service, whoami, workspace, repo, ignore, unignore, ignored, dictionary, init, hook, and version."
+description: "Every slopcop command and flag: check, audit, enable, status, login, logout, service, whoami, workspace, repo, ignore, unignore, ignored, dictionary, init, doctor, hook, config, override, review show, comment, update, and version, and the environment variables it reads."
 sidebar:
   order: 1
 ---

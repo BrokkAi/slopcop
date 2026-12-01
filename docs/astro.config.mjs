@@ -3,6 +3,7 @@ import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import rehypeBasePathLinks from './rehype-base-path-links.mjs';
 import rehypeReading from './rehype-reading.mjs';
+import rehypeStripComments from './rehype-strip-comments.mjs';
 import { slopcopField, slopcopPaper } from './src/code-themes.mjs';
 import { sidebar } from './src/sidebar.mjs';
 
@@ -25,7 +26,7 @@ export default defineConfig({
   base,
   markdown: {
     processor: unified({
-      rehypePlugins: [[rehypeBasePathLinks, { base }], rehypeReading],
+      rehypePlugins: [rehypeStripComments, [rehypeBasePathLinks, { base }], rehypeReading],
     }),
   },
   integrations: [

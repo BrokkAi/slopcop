@@ -7,7 +7,7 @@
 // The endpoints in src/pages/ call into this file. A page's Markdown is made from its source, not from
 // its HTML: a .md page is already Markdown, and a .mdx page has its imports taken out and its
 // components written as plain Markdown. A component this file does not know fails the build, so JSX
-// never reaches a reader.
+// never reaches a reader. An HTML comment is a note for the page's editors, so it is left out.
 import { getCollection, type CollectionEntry } from 'astro:content';
 import { sidebar } from './sidebar.mjs';
 
@@ -200,9 +200,19 @@ export function toMarkdown(source: string, { mdx, resolve, where }: Options): st
   // How many of the home page's HTML wrappers are open. Inside them indentation is HTML's, not
   // Markdown's, so what they hold is set flush left.
   let htmlDepth = 0;
+  // An HTML comment that opened on an earlier line and has not closed yet.
+  let commentOpen = false;
 
-  for (const line of source.replace(/\r\n?/g, '\n').split('\n')) {
+  for (const sourceLine of source.replace(/\r\n?/g, '\n').split('\n')) {
     const top = stack[stack.length - 1]!;
+    let line = sourceLine;
+    // Outside code, a comment is taken out, and a line that held nothing else goes with it.
+    if (!fence) {
+      const stripped = stripComments(line, commentOpen);
+      commentOpen = stripped.open;
+      if (stripped.cut && stripped.text.trim() === '') continue;
+      line = stripped.text;
+    }
     const text = line.trim();
     const indent = htmlDepth > 0 ? '' : line.slice(0, line.length - line.trimStart().length);
 
@@ -276,6 +286,7 @@ export function toMarkdown(source: string, { mdx, resolve, where }: Options): st
   }
 
   if (stack.length > 1) throw new Error(`${where}: <${stack[stack.length - 1]!.name}> is never closed.`);
+  if (commentOpen) throw new Error(`${where}: an HTML comment is never closed.`);
   const markdown = collapseBlankLines(root.lines).join('\n').trim();
   if (mdx) {
     const left = /<\/?([A-Z][A-Za-z0-9]*)[\s/>]/.exec(outsideCode(markdown));
@@ -348,6 +359,40 @@ function collapseBlankLines(lines: string[]): string[] {
 /** The text with fenced code and code spans taken out, to look for what should not be left in prose. */
 function outsideCode(markdown: string): string {
   return markdown.replace(/^\s*(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\s*\1[`~]*\s*$/gm, '').replace(/`[^`\n]*`/g, '');
+}
+
+/**
+ * A line without its HTML comments. A comment may run over several lines: `open` says one from an
+ * earlier line is still open, and the answer says whether one is at the end of this line. `cut` says
+ * something was taken out. A code span is copied whole, so `<!--` written as code stays.
+ */
+function stripComments(line: string, open: boolean): { text: string; open: boolean; cut: boolean } {
+  let text = '';
+  let cut = open;
+  let at = 0;
+  while (at < line.length) {
+    if (open) {
+      const end = line.indexOf('-->', at);
+      if (end === -1) return { text, open: true, cut: true };
+      at = end + 3;
+      open = false;
+    } else if (line[at] === '`') {
+      const ticks = /^`+/.exec(line.slice(at))![0];
+      const close = line.indexOf(ticks, at + ticks.length);
+      // Backticks that open no span are text.
+      const stop = close === -1 ? at + ticks.length : close + ticks.length;
+      text += line.slice(at, stop);
+      at = stop;
+    } else if (line.startsWith('<!--', at)) {
+      open = true;
+      cut = true;
+      at += 4;
+    } else {
+      text += line[at];
+      at += 1;
+    }
+  }
+  return { text, open, cut };
 }
 
 /** Rewrites the targets of the Markdown links on a line, outside code spans. */
