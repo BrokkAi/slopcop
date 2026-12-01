@@ -721,9 +721,17 @@ Prefer overriding the one wrong finding.
 to approve overrides themselves, propose the whole-review override instead. It
 checks that the override could be accepted now, records it with the reason, and
 approves nothing. Then tell the user the findings, your reason, and the one
-command that accepts it: `slopcop override --accept` (in Claude Code they type
-`! slopcop override --accept`). Never run `--accept` yourself: the gate blocks
-it, and the decision is theirs. Wait for them before you push. If you change
+command that accepts it, exactly as `--propose` printed it:
+`slopcop override --accept --root <checkout>` (in Claude Code they type
+`! slopcop override --accept --root <checkout>`). Keep the `--root`: each git
+worktree keeps its own proposals, and the user's shell may be in another one.
+Never tell them `! cd <checkout> && slopcop override --accept`: the shell reads
+`! cd ...` as cd with its status negated, so `&&` stops and slopcop never runs.
+Never run `--accept` yourself: the gate blocks it, and the decision is theirs.
+It ends with one line on stderr and its exit code says the outcome: `0`
+accepted, `5` nothing proposed in that checkout (the line names another
+worktree where one waits), `6` the working tree changed since, `7` a later
+check replaced the review, `8` already accepted. Wait for them before you push. If you change
 the tree or check again before they accept, the proposal no longer applies;
 propose again. `slopcop override --pending` lists what waits for them, and the
 push gate's refusal names a pending proposal for HEAD's tree. When no check

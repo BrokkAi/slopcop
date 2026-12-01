@@ -723,7 +723,7 @@ func withoutDataHeredocs(command string) string {
 
 // acceptByAgentText is the reason an agent's `slopcop override --accept` is
 // blocked.
-const acceptByAgentText = "slopcop: blocked: only the user accepts a proposed override, so an agent may not run `slopcop override --accept`. Ask the user to run `slopcop override --accept` themselves (in Claude Code they type `! slopcop override --accept`), and wait for them"
+const acceptByAgentText = "slopcop: blocked: only the user accepts a proposed override, so an agent may not run `slopcop override --accept`. Ask the user to run the command `slopcop override --propose` printed, `slopcop override --accept --root <checkout>`, themselves (in Claude Code they type it after `!`, never as `! cd <checkout> && ...`, which does not run slopcop), and wait for them"
 
 // unsureTargetText is the reason a push is blocked when the gate cannot read
 // which repository it would push, by why.
@@ -794,7 +794,8 @@ func gateTree(root string) error {
 		return treeReviewStands(root, tree, "HEAD's tree "+tree)
 	}
 	if p, ok := pendingProposal(root, tree); ok {
-		return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s has no passing slopcop check, and override %s proposed for it waits for the user (reason: %s). Ask the user to accept it by running `slopcop override --accept` in %s (in Claude Code: `! slopcop override --accept`); you cannot run it yourself. Then push", tree, root, p.ID, report.Printable(p.Reason), root)
+		accept := acceptCommandFor(root)
+		return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s has no passing slopcop check, and override %s proposed for it waits for the user (reason: %s). Ask the user to accept it by running `%s` (in Claude Code: `! %s`; never put `cd ... &&` after the !, which keeps slopcop from running); you cannot run it yourself. Then push", tree, root, p.ID, report.Printable(p.Reason), accept, accept)
 	}
 	return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s has no passing slopcop check. The check approves exactly the content it saw: commit the checked state unchanged (or check the committed state), run `slopcop check` in %s until it approves the tree (see the slopcop skill), or for review findings that are wrong, or a static analyzer run that keeps failing, run `slopcop override --reason \"...\"` there, then push: as its own command, or joined to the push with && (`slopcop override --reason \"...\" && git push`). An agent that may not run it proposes one with `slopcop override --propose --reason \"...\"` for the user to accept", tree, root, root)
 }

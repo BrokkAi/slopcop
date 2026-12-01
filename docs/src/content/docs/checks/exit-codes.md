@@ -24,6 +24,10 @@ script or an agent can act on the code alone for check completion; use
 | `4` | The service refused the check, and only a person can clear it. | Do not retry. Tell the person the `code` and remedy. |
 | `130`, `143` | Interrupted (Ctrl-C, or SIGTERM) before the check answered. No report was printed. | Run the same check again. |
 
+These are the codes of `slopcop check`. `slopcop override --accept` has its
+own, `5` to `8`, one for each way it accepts nothing; see
+[`slopcop override`](/reference/cli/).
+
 Exit `0` can also include a skipped static half or an empty review. Inspect the
 report before calling the change checked. A status this CLI does not know exits
 `2`, so a newer service can never pass a check by accident, and stderr names the
