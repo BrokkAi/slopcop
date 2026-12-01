@@ -72,12 +72,19 @@ func (v *Verdict) converge(root string, rounds []Round) {
 	}
 	for _, group := range groups {
 		// A finding merged from several reviewers repeats the newest round
-		// any of their wordings repeats, and counts once.
+		// any of their wordings repeats, and counts once. When several
+		// repeat that round, it is reraised if the lines of any finding
+		// they repeat changed since: the author acted on the point.
 		var repeat RepeatedFinding
 		found := false
 		for _, f := range group {
-			if r, ok := repeatOf(earlier, placed, f); ok && (!found || r.Round > repeat.Round) {
+			r, ok := repeatOf(earlier, placed, f)
+			switch {
+			case !ok:
+			case !found || r.Round > repeat.Round:
 				repeat, found = r, true
+			case r.Round == repeat.Round && r.Fixed:
+				repeat.Fixed = true
 			}
 		}
 		merged := mergeGroup(group)

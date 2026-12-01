@@ -237,3 +237,39 @@ func TestAnAcceptedRoundCoversAMergedFindingOnlyAtUnchangedLines(t *testing.T) {
 		t.Fatalf("changed lines: %+v", v)
 	}
 }
+
+func TestAMergedFindingIsReraisedWhenAnyRepeatedWordingWasFixed(t *testing.T) {
+	root, store, commit := roundsRepo(t)
+	onCode := strings.NewReplacer("setup.sh", "code.go")
+	first, second := onCode.Replace(releaseRace), onCode.Replace(sameRace)
+	// Round 1: the first wording at 40-42, the second at 50-52.
+	before := commit(numbered(100, 0))
+	one := reviewOf([]string{"1-terra", "2-sol"}, first, strings.Replace(second, "code.go:41-45", "code.go:50-52", 1))
+	one.Capture = before
+	one.Convergence = &Convergence{Round: 1}
+	if err := store.Save(Record{Verdict: one}); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := store.Rounds()
+	if err != nil || len(rounds) != 1 || len(rounds[0].Findings) != 2 {
+		t.Fatalf("rounds = %+v, %v", rounds, err)
+	}
+	// Line 51 changed since: the second wording's earlier lines were fixed,
+	// the first's were not. Both repeat round 1, and the point counts once,
+	// as reraised, whichever reviewer comes first.
+	after := commit(numbered(100, 51))
+	for _, names := range [][]string{{"1-terra", "2-sol"}, {"2-sol", "1-terra"}} {
+		texts := []string{first, second}
+		if names[0] == "2-sol" {
+			texts = []string{second, first}
+		}
+		two := reviewOf(names, texts...)
+		two.Capture = after
+		two.applyOverrides(nil, nil)
+		two.Convergence = &Convergence{Round: 2}
+		two.converge(root, rounds)
+		if c := two.Convergence; len(two.Findings()) != 1 || c.Reraised != 1 || c.StillOpen != 0 || c.New != 0 {
+			t.Fatalf("%v: convergence = %+v, findings %s", names, c, describe(two.Findings()))
+		}
+	}
+}
