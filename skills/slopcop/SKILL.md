@@ -326,7 +326,10 @@ Each finding also carries its
 Review findings are not in `findings` or `summary.newFindings`. In `json`,
 `review.findings` lists them, parsed from each reviewer's reply, with
 `id`, `reviewer`, `priority` (`P0` to `P3`), `path`, `startLine`, `endLine`,
-`title` and `message`; `summary.reviewFindings` counts them. A reply with no
+`title` and `message`; `summary.reviewFindings` counts them. When reviewers
+make the same point in their own words, in the same file at overlapping lines,
+it is one finding with one `id`, the most urgent `priority`, and `reviewers`
+naming each of them: fix or override it once. A reply with no
 `- [Pn]` finding to parse is one finding with `malformed: true`, holding the
 reply's first line as `title` and the rest as `message`, with no priority or
 location: read that reviewer's `text` in `review.reviewers`. In `sarif` they

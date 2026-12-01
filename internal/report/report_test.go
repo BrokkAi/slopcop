@@ -1380,6 +1380,65 @@ func TestReviewHumanNamesFailedReviewers(t *testing.T) {
 	}
 }
 
+// samePointTwice is a review whose two reviewers made one point in their
+// own words, at overlapping lines.
+func samePointTwice() *review.Verdict {
+	return &review.Verdict{Status: review.StatusFindings, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusFindings, Text: "- [P2] npm can publish a newer version than the latest GitHub release `setup.sh:40-42`\n" +
+			"The setup script compares the installed npm package with the latest GitHub release, so when the npm job publishes before goreleaser creates the release, the check reports a newer version that does not exist yet."},
+		{Name: "2-sol", Status: review.StatusFindings, Text: "- [P1] Check the installed package's channel for updates `setup.sh:41-45`\n" +
+			"When the npm package is published before goreleaser finishes the GitHub release, the setup script sees a newer npm version than the latest release and reports an update that is not available yet."},
+	}}
+}
+
+func TestReviewJSONListsTheReviewersOfAMergedFinding(t *testing.T) {
+	v := samePointTwice()
+	data, err := json.Marshal(struct {
+		Summary summaryJSON `json:"summary"`
+		Review  *reviewJSON `json:"review"`
+	}{summaryValue(service.Summary{}, v), reviewValue(v)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Summary struct {
+			ReviewFindings int `json:"reviewFindings"`
+		} `json:"summary"`
+		Review struct {
+			Findings []struct {
+				ID        string   `json:"id"`
+				Reviewer  string   `json:"reviewer"`
+				Reviewers []string `json:"reviewers"`
+				Priority  string   `json:"priority"`
+			} `json:"findings"`
+		} `json:"review"`
+	}
+	if err = json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	findings := got.Review.Findings
+	if got.Summary.ReviewFindings != 1 || len(findings) != 1 || findings[0].Reviewer != "1-terra" || !reflect.DeepEqual(findings[0].Reviewers, []string{"1-terra", "2-sol"}) || findings[0].Priority != "P1" || !review.IsFindingID(findings[0].ID) {
+		t.Fatalf("%s", data)
+	}
+}
+
+func TestReviewSARIFListsTheReviewersOfAMergedFinding(t *testing.T) {
+	run := sarifLogWithReview(Options{Review: samePointTwice()}, sarifRun{}).Runs
+	results := run[len(run)-1].Results
+	if len(results) != 1 || results[0].RuleID != "1-terra" || results[0].Level != "error" ||
+		!reflect.DeepEqual(results[0].Properties["slopcop.reviewers"], []string{"1-terra", "2-sol"}) {
+		t.Fatalf("%+v", results)
+	}
+}
+
+func TestReviewHumanListsTheReviewersOfAMergedFinding(t *testing.T) {
+	var out bytes.Buffer
+	writeReviewHuman(&out, *samePointTwice())
+	if !strings.Contains(out.String(), "  1 finding reported\n") || !strings.Contains(out.String(), "[P1] setup.sh:40-42 npm can publish a newer version than the latest GitHub release (1-terra, 2-sol)\n") {
+		t.Fatalf("%q", out.String())
+	}
+}
+
 // TestReviewSARIFMarksIncompleteReview checks that a review with findings,
 // but fewer finished reviewers than required, is not a successful execution.
 func TestReviewSARIFMarksIncompleteReview(t *testing.T) {
@@ -2735,10 +2794,10 @@ func TestReviewConvergenceIsReported(t *testing.T) {
 	}
 }
 
-// TestARepeatIsMarkedOnItsOwnReviewersFinding checks that the same text
-// two reviewers report, which has one id, is marked a repeat only for the
-// reviewer whose finding repeats an earlier one.
-func TestARepeatIsMarkedOnItsOwnReviewersFinding(t *testing.T) {
+// TestAMergedRepeatIsMarkedOnce checks that the same text two reviewers
+// report, which has one id, is one finding naming both reviewers, marked a
+// repeat once.
+func TestAMergedRepeatIsMarkedOnce(t *testing.T) {
 	text := "- [P2] Drops errors `internal/x.go:12-14`\nThe error from Close is lost."
 	terra, sol := review.ParseFindings("1-terra", text, nil)[0], review.ParseFindings("2-sol", text, nil)[0]
 	if terra.ID != sol.ID {
@@ -2747,12 +2806,12 @@ func TestARepeatIsMarkedOnItsOwnReviewersFinding(t *testing.T) {
 	verdict := review.Verdict{Status: review.StatusFindings, Reviewers: []review.Reviewer{
 		{Name: "1-terra", Status: review.StatusFindings, Text: text},
 		{Name: "2-sol", Status: review.StatusFindings, Text: text},
-	}, Convergence: &review.Convergence{Round: 2, New: 1, Reraised: 1, Repeats: []review.RepeatedFinding{
+	}, Convergence: &review.Convergence{Round: 2, Reraised: 1, Repeats: []review.RepeatedFinding{
 		{ID: terra.ID, Reviewer: "1-terra", Round: 1, Of: "rv-0123456789ab", Fixed: true},
 	}}}
 	var out bytes.Buffer
 	writeReviewHuman(&out, verdict)
-	if !strings.Contains(out.String(), "Drops errors (1-terra) (raised again") || strings.Contains(out.String(), "Drops errors (2-sol) (") {
+	if !strings.Contains(out.String(), "  1 finding reported\n") || strings.Count(out.String(), "Drops errors (1-terra, 2-sol) (raised again") != 1 {
 		t.Fatalf("human: %s", out.String())
 	}
 }

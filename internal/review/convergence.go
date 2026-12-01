@@ -65,13 +65,23 @@ func (v *Verdict) converge(root string, rounds []Round) {
 			earlier = append(earlier, r)
 		}
 	}
-	findings := v.Findings()
+	groups := v.openGroups()
 	var placed [][]acceptedFinding
-	for i := len(earlier) - 1; i >= 0 && len(findings) > 0; i-- {
+	for i := len(earlier) - 1; i >= 0 && len(groups) > 0; i-- {
 		placed = append(placed, placedIn(root, earlier[i], v.Capture))
 	}
-	for _, f := range findings {
-		repeat, found := repeatOf(earlier, placed, f)
+	for _, group := range groups {
+		// A finding merged from several reviewers repeats the newest round
+		// any of their wordings repeats, and counts once.
+		var repeat RepeatedFinding
+		found := false
+		for _, f := range group {
+			if r, ok := repeatOf(earlier, placed, f); ok && (!found || r.Round > repeat.Round) {
+				repeat, found = r, true
+			}
+		}
+		merged := mergeGroup(group)
+		repeat.ID, repeat.Reviewer = merged.ID, merged.Reviewer
 		switch {
 		case !found:
 			c.New++

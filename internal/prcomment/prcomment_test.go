@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -520,5 +521,14 @@ func TestSummarySaysWhenTheChangeMovesTheThreshold(t *testing.T) {
 	r.RepositoryFailOn = nil
 	if body = summary(r, outcome(r, nil), nil, 0, "abc", true); strings.Contains(body, "fail_on") {
 		t.Fatalf("summary without a threshold:\n%s", body)
+	}
+}
+
+func TestAMergedReviewFindingNamesEveryReviewer(t *testing.T) {
+	r := mustParse(t, `{"status":"findings","review":{"status":"findings","reviewers":[{"name":"1-sol"},{"name":"2-terra"}],"findings":[`+
+		`{"id":"rv-1","reviewer":"1-sol","reviewers":["1-sol","2-terra"],"priority":"P1","path":"src/a.go","startLine":2,"endLine":3,"title":"on the diff"}]}}`)
+	all := items(r)
+	if len(all) != 1 || !reflect.DeepEqual(all[0].reviewers, []string{"1-sol", "2-terra"}) {
+		t.Fatalf("items = %+v", all)
 	}
 }

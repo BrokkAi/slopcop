@@ -78,12 +78,19 @@ func items(r Report) []item {
 		if key == "" {
 			key = fmt.Sprintf("review:%s:%s", f.Path, f.Title)
 		}
-		if at, seen := byID[key]; seen {
-			all[at].reviewers = appendNew(all[at].reviewers, f.Reviewer)
-			continue
+		reviewers := f.Reviewers
+		if len(reviewers) == 0 {
+			reviewers = []string{f.Reviewer}
 		}
-		byID[key] = len(all)
-		all = append(all, item{key: key, kind: reviewKind, path: f.Path, start: deref(f.StartLine), end: deref(f.EndLine), review: f, reviewers: appendNew(nil, f.Reviewer)})
+		at, seen := byID[key]
+		if !seen {
+			at = len(all)
+			byID[key] = at
+			all = append(all, item{key: key, kind: reviewKind, path: f.Path, start: deref(f.StartLine), end: deref(f.EndLine), review: f})
+		}
+		for _, r := range reviewers {
+			all[at].reviewers = appendNew(all[at].reviewers, r)
+		}
 	}
 	return all
 }

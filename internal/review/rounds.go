@@ -137,7 +137,9 @@ func (s *Store) writeRounds(branch string, rounds []Round) error {
 }
 
 // recordFindings parses the findings of every reviewer that reported some,
-// without those a finding override left out.
+// without those a finding override left out. A finding merged from several
+// reviewers keeps each reviewer's finding, so a later round's repeat can
+// match any of their wordings.
 // A reviewer is told the repository root and may cite a file under it by its
 // absolute path; the ledger keeps every path repository-relative, as git
 // names it.
@@ -148,15 +150,17 @@ func (s *Store) recordFindings(r Record) []Finding {
 	for _, f := range r.Overridden {
 		overridden[f.instance()] = true
 	}
+	var parsed []Finding
 	for _, reviewer := range r.Reviewers {
 		if parseVerdict(reviewer) == StatusFindings {
-			for _, f := range ParseFindings(reviewer.Name, reviewer.Text, changed) {
-				// An overridden finding is listed to reviewers with its
-				// override, not as an open point of an earlier round.
-				if !overridden[f.instance()] {
-					findings = append(findings, f)
-				}
-			}
+			parsed = append(parsed, ParseFindings(reviewer.Name, reviewer.Text, changed)...)
+		}
+	}
+	for _, group := range groupFindings(parsed) {
+		// An overridden finding is listed to reviewers with its override,
+		// not as an open point of an earlier round.
+		if !overridden[mergeGroup(group).instance()] {
+			findings = append(findings, group...)
 		}
 	}
 	for i, f := range findings {
