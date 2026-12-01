@@ -41,7 +41,29 @@ jobs:
         shell: bash
         # The default limit is 10 minutes a package, and internal/cli has
         # taken up to 9m45s on the Windows runner.
-        run: go test -timeout 20m ./...
+        # -v prints each test's time, kept as an artifact and summarised
+        # below, so a slow test on one runner shows up without a rerun.
+        run: go test -v -timeout 20m ./... 2>&1 | tee go-test.log
+      - name: Slowest tests
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Slowest tests (${{ matrix.os }})"
+            echo
+            echo '```'
+            grep -E '^(ok|FAIL)[[:space:]]+github.com/' go-test.log | sort -t$'\t' -k3 -rn || true
+            echo
+            grep -E '^--- (PASS|FAIL)' go-test.log | sed -E 's/^--- (PASS|FAIL): ([^ ]+) \(([0-9.]+)s\)/\3 \1 \2/' | sort -rn | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the test log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-test-${{ matrix.os }}
+          path: go-test.log
+          if-no-files-found: ignore
 
   release:
     name: release config
