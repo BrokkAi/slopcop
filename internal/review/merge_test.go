@@ -291,3 +291,17 @@ func TestARecountKeepsTheRepeatOfAnyReviewersFinding(t *testing.T) {
 		t.Fatalf("repeat = %+v, %v", r, ok)
 	}
 }
+
+func TestARecordedRoundKeepsTheRepliesOrder(t *testing.T) {
+	// The first reviewer's second finding comes before the second
+	// reviewer's, which merges with the first reviewer's first.
+	v := reviewOf([]string{"1-terra", "2-sol"}, releaseRace+"\n"+strings.Replace(unrelated, "setup.sh:43", "setup.sh:90", 1), sameRace)
+	recorded := (&Store{}).recordFindings(Record{Verdict: v})
+	var order []string
+	for _, f := range recorded {
+		order = append(order, f.Reviewer)
+	}
+	if !slices.Equal(order, []string{"1-terra", "1-terra", "2-sol"}) {
+		t.Fatalf("order = %v", order)
+	}
+}

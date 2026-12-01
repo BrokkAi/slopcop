@@ -156,11 +156,20 @@ func (s *Store) recordFindings(r Record) []Finding {
 			parsed = append(parsed, ParseFindings(reviewer.Name, reviewer.Text, changed)...)
 		}
 	}
+	// An overridden finding is listed to reviewers with its override, not as
+	// an open point of an earlier round. The rest keep the replies' order, as
+	// a round recorded before findings were merged has them.
+	left := map[string]bool{}
 	for _, group := range groupFindings(parsed) {
-		// An overridden finding is listed to reviewers with its override,
-		// not as an open point of an earlier round.
-		if !overridden[mergeGroup(group).instance()] {
-			findings = append(findings, group...)
+		if overridden[mergeGroup(group).instance()] {
+			for _, f := range group {
+				left[f.instance()] = true
+			}
+		}
+	}
+	for _, f := range parsed {
+		if !left[f.instance()] {
+			findings = append(findings, f)
 		}
 	}
 	for i, f := range findings {
