@@ -71,17 +71,7 @@ func (v *Verdict) converge(root string, rounds []Round) {
 		placed = append(placed, placedIn(root, earlier[i], v.Capture))
 	}
 	for _, group := range groups {
-		// A finding merged from several reviewers repeats the newest round
-		// any of their wordings repeats, and counts once.
-		var repeat RepeatedFinding
-		found := false
-		for _, f := range group {
-			if r, ok := repeatOf(earlier, placed, f); ok && (!found || r.Round > repeat.Round) {
-				repeat, found = r, true
-			}
-		}
-		merged := mergeGroup(group)
-		repeat.ID, repeat.Reviewer = merged.ID, merged.Reviewer
+		repeat, found := groupRepeat(group, func(f Finding) (RepeatedFinding, bool) { return repeatOf(earlier, placed, f) })
 		switch {
 		case !found:
 			c.New++
@@ -105,8 +95,10 @@ func (v *Verdict) recount() {
 		return
 	}
 	c := &Convergence{Round: v.Convergence.Round, Overridden: len(v.Overridden)}
-	for _, f := range v.Findings() {
-		r, found := v.Convergence.RepeatOf(f)
+	for _, group := range v.openGroups() {
+		// A saved review's repeats may name any reviewer's finding of a
+		// group, as one saved before findings were merged does.
+		r, found := groupRepeat(group, v.Convergence.RepeatOf)
 		switch {
 		case !found:
 			c.New++
@@ -120,6 +112,30 @@ func (v *Verdict) recount() {
 		}
 	}
 	v.Convergence = c
+}
+
+// groupRepeat is the repeat a group's merged finding is, from what repeatOf
+// says of each reviewer's finding in it: the newest round any repeats, and,
+// when several repeat that round, reraised, as a repeat of the finding whose
+// lines changed since, if any did: the author acted on the point. It is named by
+// the merged finding's id and reviewer, so it counts once.
+func groupRepeat(group []Finding, repeatOf func(Finding) (RepeatedFinding, bool)) (RepeatedFinding, bool) {
+	var repeat RepeatedFinding
+	found := false
+	for _, f := range group {
+		r, ok := repeatOf(f)
+		switch {
+		case !ok:
+		case !found || r.Round > repeat.Round:
+			repeat, found = r, true
+		case r.Round == repeat.Round && r.Fixed && !repeat.Fixed:
+			// Of then names the finding whose lines changed.
+			repeat = r
+		}
+	}
+	merged := mergeGroup(group)
+	repeat.ID, repeat.Reviewer = merged.ID, merged.Reviewer
+	return repeat, found
 }
 
 // RepeatOf returns the repeat that is reported finding f, if f is one.

@@ -237,3 +237,72 @@ func TestAnAcceptedRoundCoversAMergedFindingOnlyAtUnchangedLines(t *testing.T) {
 		t.Fatalf("changed lines: %+v", v)
 	}
 }
+
+func TestAMergedFindingIsReraisedWhenAnyRepeatedWordingWasFixed(t *testing.T) {
+	root, store, commit := roundsRepo(t)
+	onCode := strings.NewReplacer("setup.sh", "code.go")
+	first, second := onCode.Replace(releaseRace), onCode.Replace(sameRace)
+	// Round 1: the first wording at 40-42, the second at 50-52.
+	before := commit(numbered(100, 0))
+	one := reviewOf([]string{"1-terra", "2-sol"}, first, strings.Replace(second, "code.go:41-45", "code.go:50-52", 1))
+	one.Capture = before
+	one.Convergence = &Convergence{Round: 1}
+	if err := store.Save(Record{Verdict: one}); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := store.Rounds()
+	if err != nil || len(rounds) != 1 || len(rounds[0].Findings) != 2 {
+		t.Fatalf("rounds = %+v, %v", rounds, err)
+	}
+	// Line 51 changed since: the second wording's earlier lines were fixed,
+	// the first's were not. Both repeat round 1, and the point counts once,
+	// as reraised, whichever reviewer comes first.
+	after := commit(numbered(100, 51))
+	for _, names := range [][]string{{"1-terra", "2-sol"}, {"2-sol", "1-terra"}} {
+		texts := []string{first, second}
+		if names[0] == "2-sol" {
+			texts = []string{second, first}
+		}
+		two := reviewOf(names, texts...)
+		two.Capture = after
+		two.applyOverrides(nil, nil)
+		two.Convergence = &Convergence{Round: 2}
+		two.converge(root, rounds)
+		if c := two.Convergence; len(two.Findings()) != 1 || c.Reraised != 1 || c.StillOpen != 0 || c.New != 0 ||
+			len(c.Repeats) != 1 || c.Repeats[0].Of != rounds[0].Findings[1].ID || !c.Repeats[0].Fixed {
+			t.Fatalf("%v: convergence = %+v, findings %s", names, c, describe(two.Findings()))
+		}
+	}
+}
+
+func TestARecountKeepsTheRepeatOfAnyReviewersFinding(t *testing.T) {
+	// A review saved before findings were merged recorded a repeat of the
+	// second reviewer's finding only.
+	v := reviewOf([]string{"1-terra", "2-sol"}, releaseRace, sameRace)
+	sol := parsedOne(t, "2-sol", sameRace)
+	v.Convergence = &Convergence{Round: 2, New: 1, StillOpen: 1, Repeats: []RepeatedFinding{
+		{ID: sol.ID, Reviewer: "2-sol", Round: 1, Of: "rv-0123456789ab"},
+	}}
+	v.recount()
+	merged := v.Findings()
+	if c := v.Convergence; len(merged) != 1 || c.New != 0 || c.StillOpen != 1 || len(c.Repeats) != 1 {
+		t.Fatalf("convergence = %+v", c)
+	}
+	if r, ok := v.Convergence.RepeatOf(merged[0]); !ok || r.Round != 1 || r.Of != "rv-0123456789ab" {
+		t.Fatalf("repeat = %+v, %v", r, ok)
+	}
+}
+
+func TestARecordedRoundKeepsTheRepliesOrder(t *testing.T) {
+	// The first reviewer's second finding comes before the second
+	// reviewer's, which merges with the first reviewer's first.
+	v := reviewOf([]string{"1-terra", "2-sol"}, releaseRace+"\n"+strings.Replace(unrelated, "setup.sh:43", "setup.sh:90", 1), sameRace)
+	recorded := (&Store{}).recordFindings(Record{Verdict: v})
+	var order []string
+	for _, f := range recorded {
+		order = append(order, f.Reviewer)
+	}
+	if !slices.Equal(order, []string{"1-terra", "1-terra", "2-sol"}) {
+		t.Fatalf("order = %v", order)
+	}
+}
