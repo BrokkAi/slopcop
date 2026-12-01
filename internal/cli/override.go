@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -61,12 +60,21 @@ that reported the finding, the override and its reason are also sent to it.
       unchecked: accepting it approves the tree with no check, and the
       override log records that. A check run after it retires it.
 
-  slopcop override --accept
+  slopcop override --accept [--root <checkout>]
       For a person: accept the latest proposed override, as the command
       above would with its reason. It is refused when the working tree or
       the review changed since the proposal. The push gate's hook refuses it
       from an agent, so an agent cannot accept its own proposal; in Claude
-      Code, type '! slopcop override --accept' to run it yourself.
+      Code, type '! slopcop override --accept --root <checkout>' to run it
+      yourself, with the path the proposal named, not '! cd <checkout> && ...'
+      (the shell reads '! cd' as a negated cd, so slopcop never runs).
+      Each git worktree keeps its own proposals: --root names the worktree
+      the agent proposed in, and when there is none here but one waits in
+      another worktree, the refusal names it. It ends with one line on
+      stderr, and exits 0 accepted, 5 nothing proposed in this checkout,
+      6 the working tree changed since the proposal, 7 a later check
+      replaced the proposal's review, 8 already accepted, 9 nothing
+      proposed here but one waits in another worktree, 2 any other error.
 
   slopcop override --pending [--format json]
       List the proposed overrides that wait for a person, newest first.
@@ -125,7 +133,7 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 	case opts.pending:
 		return listProposals(cmd.OutOrStdout(), repo, opts.format, acceptCommandFor(repo))
 	case opts.accept:
-		ref, reason, err := acceptProposal(cmd.OutOrStdout(), repo)
+		ref, reason, err := acceptProposal(cmd.OutOrStdout(), cmd.ErrOrStderr(), repo)
 		if err == nil && ref != nil {
 			sendDispositions(cmd.Context(), serviceURL, version, []review.CheckRef{*ref}, service.ReviewDisposition{
 				Kind: service.DispositionReviewOverridden, Reason: review.DispositionReason(reason),
@@ -333,17 +341,18 @@ func proposeOverride(out io.Writer, repo, reason, accept string) error {
 	}
 	fmt.Fprintf(out, "slopcop: proposed override %s %s; nothing is approved until a person accepts it.\n"+
 		"  Reason: %s\n"+
-		"slopcop: ask the user to accept it by running `%s` (in Claude Code: `! %s`); you cannot run it yourself.\n",
+		"slopcop: ask the user to accept it by running `%s` (in Claude Code: `! %s`, as written, never after `cd ... &&`); you cannot run it yourself.\n",
 		p.ID, what, report.Printable(p.Reason), accept, accept)
 	return nil
 }
 
-// acceptCommandFor is the accept command for repo. Run from elsewhere, as
-// with --root, it names the repository, so the person accepts it there.
+// acceptCommandFor is the accept command for repo. It always names the
+// checkout with --root: the person may run it from another directory, or
+// from another worktree of the same repository, where a proposal made here
+// is not found, and it needs no `cd` first. In Claude Code, `! cd dir &&
+// slopcop ...` never runs slopcop: the shell reads `! cd dir` as cd with its
+// status negated, so && stops there.
 func acceptCommandFor(repo string) string {
-	if cwd, err := os.Getwd(); err == nil && sameRepo(cwd, repo) {
-		return acceptCommand
-	}
 	return acceptCommand + " --root " + quoteShellArg(repo)
 }
 
@@ -361,9 +370,38 @@ func quoteShellArg(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// The exit codes of `slopcop override --accept`, one per outcome, so a
+// person or script can tell them apart. 0 is accepted, and 2 any other
+// failure, as for every command.
+const (
+	// exitAcceptNothingPending: no open proposal in this checkout.
+	exitAcceptNothingPending = 5
+	// exitAcceptTreeChanged: the working tree changed since the proposal.
+	exitAcceptTreeChanged = 6
+	// exitAcceptReviewChanged: a later check replaced the proposal's review.
+	exitAcceptReviewChanged = 7
+	// exitAcceptAlreadyAccepted: an override already accepted the review.
+	exitAcceptAlreadyAccepted = 8
+	// exitAcceptElsewhere: no open proposal in this checkout, but one waits
+	// in another worktree of the repository.
+	exitAcceptElsewhere = 9
+)
+
+// codedError is a failure with its own exit code. Execute prints it on
+// stderr as one line, as it does any error, and exits with code.
+type codedError struct {
+	code int
+	err  error
+}
+
+func (e codedError) Error() string { return e.err.Error() }
+func (e codedError) Unwrap() error { return e.err }
+
 // acceptProposal accepts the latest proposed override, and returns the
-// tracked check its review ran beside, if any, and its reason.
-func acceptProposal(out io.Writer, repo string) (*review.CheckRef, string, error) {
+// tracked check its review ran beside, if any, and its reason. On success it
+// ends with one line on errOut that says what is now approved; any refusal
+// is a codedError naming the outcome.
+func acceptProposal(out, errOut io.Writer, repo string) (*review.CheckRef, string, error) {
 	store, tree, err := openOverrideStore(repo)
 	if err != nil {
 		return nil, "", err
@@ -371,19 +409,92 @@ func acceptProposal(out io.Writer, repo string) (*review.CheckRef, string, error
 	defer store.Close()
 	p, err := store.Accept(tree)
 	if err != nil {
-		return nil, "", err
+		return nil, "", acceptRefusal(repo, err)
 	}
 	fmt.Fprintf(out, "slopcop: accepted proposed override %s (proposed %s)\n  Reason: %s\n", p.ID, p.Time.UTC().Format("2006-01-02 15:04 UTC"), report.Printable(p.Reason))
+	var ref *review.CheckRef
 	if p.Unchecked {
 		gitDir, err := gitx.Run(repo, "rev-parse", "--absolute-git-dir")
 		if err != nil {
 			return nil, "", err
 		}
 		fmt.Fprintf(out, "slopcop: approved tree %s with no slopcop check; this is recorded with the reason in %s\n", tree, filepath.Join(gitDir, "slopcop", "overrides.jsonl"))
-		return nil, p.Reason, nil
+	} else if ref, err = reportOverride(out, store, repo, tree); err != nil {
+		return nil, "", err
 	}
-	ref, err := reportOverride(out, store, repo, tree)
-	return ref, p.Reason, err
+	fmt.Fprintln(errOut, acceptedLine(repo, p.ID, tree))
+	return ref, p.Reason, nil
+}
+
+// acceptedLine is the closing line of a successful accept: what is approved,
+// where, and whether a push may go now.
+func acceptedLine(repo, id, tree string) string {
+	// The gate may still refuse an approval the review alone gave, committed
+	// or not.
+	if err := treeReviewStands(repo, tree, "tree "+tree); err != nil {
+		return fmt.Sprintf("slopcop: override %s accepted for tree %s in %s, but the push gate still refuses it: %s", id, tree, repo, strings.TrimPrefix(err.Error(), "slopcop: push blocked: "))
+	}
+	next := "commit the working tree unchanged, then push"
+	if head, err := gitx.Run(repo, "rev-parse", "--verify", "HEAD^{tree}"); err == nil && head == tree {
+		next = "HEAD has this tree, so a push from there is allowed now"
+	}
+	return fmt.Sprintf("slopcop: override %s accepted: tree %s in %s is approved for push; %s", id, tree, repo, next)
+}
+
+// acceptRefusal gives a refused accept its exit code, and names the other
+// worktrees of the repository where a proposal waits, since each worktree
+// keeps its own.
+func acceptRefusal(repo string, err error) error {
+	var code int
+	var stale *review.StaleProposalError
+	switch {
+	case errors.Is(err, review.ErrNoProposal):
+		code = exitAcceptNothingPending
+		err = fmt.Errorf("no override is proposed in this checkout (%s), so nothing was accepted; an agent proposes one there with `slopcop override --propose --reason \"...\"`", repo)
+	case errors.As(err, &stale) && stale.TreeChanged:
+		code = exitAcceptTreeChanged
+	case errors.Is(err, review.ErrProposalStale):
+		code = exitAcceptReviewChanged
+	case errors.Is(err, review.ErrAlreadyAccepted):
+		code = exitAcceptAlreadyAccepted
+	default:
+		return err
+	}
+	if elsewhere := proposalsElsewhere(repo); elsewhere != "" {
+		err = fmt.Errorf("%w. %s", err, elsewhere)
+		if code == exitAcceptNothingPending {
+			code = exitAcceptElsewhere
+		}
+	}
+	return codedError{code, err}
+}
+
+// proposalsElsewhere names the other worktrees of repo's repository where a
+// proposed override waits, with the command that accepts each, or "" when
+// none does. Proposals and reviews live in each worktree's own git
+// directory, so a proposal made in one is not found from another.
+func proposalsElsewhere(repo string) string {
+	// -z keeps a path with a quote, backslash or newline unquoted.
+	list, err := gitx.RunBytes(repo, nil, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return ""
+	}
+	var waiting []string
+	for _, line := range strings.Split(string(list), "\x00") {
+		path, ok := strings.CutPrefix(line, "worktree ")
+		if !ok || sameRepo(path, repo) {
+			continue
+		}
+		pending, err := review.PendingProposals(path)
+		if err != nil || len(pending) == 0 {
+			continue
+		}
+		waiting = append(waiting, fmt.Sprintf("proposal %s waits in worktree %s: accept it with `%s`", pending[0].ID, path, acceptCommandFor(path)))
+	}
+	if len(waiting) == 0 {
+		return ""
+	}
+	return "But " + strings.Join(waiting, "; ")
 }
 
 // listProposals prints the proposed overrides that wait for a person.
@@ -401,7 +512,10 @@ func listProposals(out io.Writer, repo, format, accept string) error {
 		}{pending})
 	}
 	if len(pending) == 0 {
-		fmt.Fprintln(out, "slopcop: no proposed override waits for a person in this clone")
+		fmt.Fprintln(out, "slopcop: no proposed override waits for a person in this checkout")
+		if elsewhere := proposalsElsewhere(repo); elsewhere != "" {
+			fmt.Fprintf(out, "slopcop: %s\n", strings.ToLower(elsewhere[:1])+elsewhere[1:])
+		}
 		return nil
 	}
 	for _, p := range pending {

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,7 +71,36 @@ var ErrNoProposal = errors.New("no override is proposed for this clone; an agent
 var ErrAlreadyAccepted = errors.New("the latest review's findings are already accepted for this tree; nothing was changed")
 
 // ErrProposalStale refuses a proposal whose tree or review has changed since.
+// Accept returns it as a *StaleProposalError, which says which changed.
 var ErrProposalStale = errors.New("the latest proposed override is for a tree or review that has changed since, so nothing was accepted; run `slopcop check` again and propose again if the findings are still wrong")
+
+// StaleProposalError refuses the newest open proposal because the working
+// tree or the review changed since it was proposed. It matches
+// ErrProposalStale.
+type StaleProposalError struct {
+	// Proposal is the newest open proposal.
+	Proposal Proposal
+	// CurrentTree is the working tree now.
+	CurrentTree string
+	// TreeChanged says the proposal still answers the latest review, but the
+	// working tree differs from the tree it was proposed for. Otherwise a
+	// later check replaced the review it answered.
+	TreeChanged bool
+}
+
+func (e *StaleProposalError) Error() string {
+	if e.TreeChanged {
+		return fmt.Sprintf("proposed override %s is for tree %s, but the working tree changed since and is now %s, so nothing was accepted. Run `slopcop check` on it, and propose again if the findings are still wrong",
+			e.Proposal.ID, e.Proposal.Tree, e.CurrentTree)
+	}
+	if e.Proposal.Unchecked {
+		return fmt.Sprintf("proposed override %s was for a checkout no check had run in, and a check has run since, so nothing was accepted. Read that check's result, and propose again if its findings are wrong", e.Proposal.ID)
+	}
+	return fmt.Sprintf("proposed override %s answers a check that a later check replaced (its review or static result changed since), so nothing was accepted. Read that check's result, and propose again if its findings are still wrong", e.Proposal.ID)
+}
+
+// Is makes a StaleProposalError match ErrProposalStale.
+func (e *StaleProposalError) Is(target error) bool { return target == ErrProposalStale }
 
 // proposalEvent is one line of proposalLog: a proposal, or the acceptance of
 // the proposal with ID.
@@ -173,24 +203,33 @@ func (s *Store) Accept(currentTree string) (Proposal, error) {
 	}
 	// The newest open proposal for the latest check record: the one
 	// PendingProposals lists first.
-	var latest *Proposal
-	open := false
+	var latest, newest *Proposal
 	for i := len(proposals) - 1; i >= 0 && latest == nil; i-- {
 		if !proposals[i].open() {
 			continue
 		}
-		open = true
+		if newest == nil {
+			newest = &proposals[i]
+		}
 		if proposals[i].answers(r, checked != nil) {
 			latest = &proposals[i]
 		}
 	}
+	// No open proposal answers the latest review, which an override already
+	// accepted for the working tree: an older proposal left open for an
+	// earlier review is moot, so say what holds rather than that it is stale.
+	acceptedHere := r != nil && r.Accepted != nil && r.Capture.Tree == currentTree
 	switch {
-	case !open:
+	case latest == nil && acceptedHere:
+		return Proposal{}, ErrAlreadyAccepted
+	case newest == nil:
 		return Proposal{}, ErrNoProposal
 	case latest != nil && !latest.Unchecked && r.Accepted != nil:
 		return Proposal{}, ErrAlreadyAccepted
-	case latest == nil || latest.Tree != currentTree:
-		return Proposal{}, ErrProposalStale
+	case latest == nil:
+		return Proposal{}, &StaleProposalError{Proposal: *newest, CurrentTree: currentTree}
+	case latest.Tree != currentTree:
+		return Proposal{}, &StaleProposalError{Proposal: *latest, CurrentTree: currentTree, TreeChanged: true}
 	}
 	accepted := latest.accepted()
 	if latest.Unchecked {

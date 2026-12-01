@@ -398,7 +398,29 @@ tree: accepting it approves the tree with no check, and the override log
 the proposal. A check run after it retires it. `--pending [--format json]` lists the
 proposals that wait for a person. The push gate's hook blocks an agent's
 `slopcop override --accept`, so the agent cannot accept its own proposal; in
-Claude Code, type `! slopcop override --accept` to run it yourself. See
+Claude Code, type `! slopcop override --accept --root <checkout>` to run it
+yourself, with the checkout the proposal names. Do not write
+`! cd <checkout> && slopcop override --accept`: the shell reads `! cd` as a
+negated `cd`, so `&&` stops before slopcop runs. Each git worktree keeps its
+own proposals and review records (in its own git directory), while finding
+overrides and the `refs/slopcop/reviewed/` approvals are shared by every
+worktree of the repository. When `--accept` finds no proposal in its checkout
+but one waits in another worktree, it names that worktree and the command to
+run. `--root` is a flag of `override`, not of `slopcop` itself.
+
+`--accept` ends with one line on stderr, and its exit code names the outcome:
+
+| Exit | Outcome |
+| --- | --- |
+| `0` | Accepted: the line names the proposal, the tree and the checkout, and whether a push may go now, the tree must be committed first, or the push gate still refuses it (an approval from a review-only check, once the static check can run). |
+| `5` | No proposal is open in this checkout or any other worktree. |
+| `9` | No proposal is open in this checkout, but one waits in another worktree; the line names it and the command that accepts it. |
+| `6` | The working tree changed since the proposal. |
+| `7` | A later check replaced the review the proposal answered. |
+| `8` | An override already accepted that review. |
+| `2` | Any other error, such as a check still running. |
+
+See
 [Let an agent propose an override](/checks/false-positives/#let-an-agent-propose-an-override).
 
 Each review is shown the findings of every earlier round since the last

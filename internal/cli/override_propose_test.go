@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrokkAi/slopcop/internal/review"
 )
@@ -28,6 +29,7 @@ func TestProposeThenAcceptAnOverride(t *testing.T) {
 	isolateUserConfig(t)
 	repo, id := reviewedRepo(t)
 	tree := runGit(t, repo, "rev-parse", "HEAD^{tree}")
+	top := runGit(t, repo, "rev-parse", "--show-toplevel")
 
 	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose"); code == 0 || !strings.Contains(stderr, "--reason is required") {
 		t.Fatalf("propose without a reason: exit = %d, stderr = %q", code, stderr)
@@ -47,7 +49,7 @@ func TestProposeThenAcceptAnOverride(t *testing.T) {
 	// The gate names the proposal and refuses the agent's own acceptance.
 	blocked, reason := gateHook(t, repo, "git push")
 	if !blocked || !strings.Contains(reason, "waits for the user (reason: the npm job needs goreleaser)") ||
-		!strings.Contains(reason, "`! slopcop override --accept`") {
+		!strings.Contains(reason, "(in Claude Code: `! "+acceptCommandFor(top)+"`; never put `cd ... &&` after the !") {
 		t.Fatalf("gate on push: blocked = %v, reason = %q", blocked, reason)
 	}
 	// A proposal approves nothing, so it does not let a push after it through.
@@ -109,7 +111,8 @@ func TestProposeThenAcceptAnOverride(t *testing.T) {
 	}
 	code, stdout, stderr = runCLI(t, "override", "--root", repo, "--accept")
 	if code != 0 || !strings.Contains(stdout, "slopcop: accepted proposed override "+doc.Pending[0].ID) ||
-		!strings.Contains(stdout, "accepted the review's findings for tree "+tree) {
+		!strings.Contains(stdout, "accepted the review's findings for tree "+tree) ||
+		stderr != "slopcop: override "+doc.Pending[0].ID+" accepted: tree "+tree+" in "+top+" is approved for push; HEAD has this tree, so a push from there is allowed now\n" {
 		t.Fatalf("accept: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 	if ok, _ := review.ReviewedWithoutStatic(repo, tree); !ok {
@@ -129,11 +132,48 @@ func TestProposeThenAcceptAnOverride(t *testing.T) {
 		t.Fatalf("last.json does not record the accepted proposal: %+v, %v", last, err)
 	}
 
-	if code, stdout, _ = runCLI(t, "override", "--root", repo, "--pending"); code != 0 || stdout != "slopcop: no proposed override waits for a person in this clone\n" {
+	if code, stdout, _ = runCLI(t, "override", "--root", repo, "--pending"); code != 0 || stdout != "slopcop: no proposed override waits for a person in this checkout\n" {
 		t.Fatalf("pending after accept: exit = %d, stdout = %q", code, stdout)
 	}
-	if code, _, stderr = runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "no override is proposed") {
+	// A second accept says the tree is already accepted, with its own exit code.
+	if code, _, stderr = runCLI(t, "override", "--root", repo, "--accept"); code != exitAcceptAlreadyAccepted ||
+		stderr != "slopcop: "+review.ErrAlreadyAccepted.Error()+"\n" {
 		t.Fatalf("second accept: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+// An older proposal for an earlier review stays open after a newer one is
+// accepted. Accepting again says the tree is already accepted, not that the
+// old proposal is stale.
+func TestAcceptAgainWithAnOlderProposalOpen(t *testing.T) {
+	isolateUserConfig(t)
+	repo, _ := reviewedRepo(t)
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "for the first review"); code != 0 {
+		t.Fatalf("first propose: %s", stderr)
+	}
+	// A later check of the same tree replaces the review.
+	store, err := review.OpenStore(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := store.Last()
+	if err == nil {
+		last.Time = last.Time.Add(time.Minute)
+		err = store.Save(*last)
+	}
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "for the second review"); code != 0 {
+		t.Fatalf("second propose: %s", stderr)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code != 0 {
+		t.Fatalf("accept: exit = %d, stderr = %q", code, stderr)
+	}
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--accept")
+	if code != exitAcceptAlreadyAccepted || stderr != "slopcop: "+review.ErrAlreadyAccepted.Error()+"\n" {
+		t.Fatalf("accept again: exit = %d, stderr = %q", code, stderr)
 	}
 }
 
@@ -147,7 +187,7 @@ func TestAcceptAfterTheTreeChangedIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, stderr := runCLI(t, "override", "--root", repo, "--accept")
-	if code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+	if code != exitAcceptTreeChanged || !strings.Contains(stderr, "the working tree changed since and is now") {
 		t.Fatalf("accept on a changed tree: exit = %d, stderr = %q", code, stderr)
 	}
 	tree := runGit(t, repo, "rev-parse", "HEAD^{tree}")
@@ -264,7 +304,7 @@ func TestAStaticCheckRetiresAndRefusesUncheckedProposals(t *testing.T) {
 	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no proposed override") {
 		t.Fatalf("pending after a static check: exit = %d, stdout = %q", code, stdout)
 	}
-	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code != exitAcceptReviewChanged || !strings.Contains(stderr, "a check has run since, so nothing was accepted") {
 		t.Fatalf("accept after a static check: exit = %d, stderr = %q", code, stderr)
 	}
 	code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "again")
@@ -291,7 +331,7 @@ func TestACheckRetiresAnUncheckedProposal(t *testing.T) {
 	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--pending"); code != 0 || !strings.Contains(stdout, "no proposed override") {
 		t.Fatalf("pending after a check: exit = %d, stdout = %q", code, stdout)
 	}
-	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code != exitAcceptReviewChanged || !strings.Contains(stderr, "a check has run since, so nothing was accepted") {
 		t.Fatalf("accept after a check: exit = %d, stderr = %q", code, stderr)
 	}
 }
@@ -320,7 +360,130 @@ func TestAcceptAfterTheStaticHalfChangedIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, _, stderr := runCLI(t, "override", "--root", repo, "--accept")
-	if code == 0 || !strings.Contains(stderr, "changed since, so nothing was accepted") {
+	if code != exitAcceptReviewChanged || !strings.Contains(stderr, "a later check replaced (its review or static result changed since)") {
 		t.Fatalf("accept after the static half changed: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+// Each worktree keeps its own proposals, so accept run in another worktree
+// of the repository finds none there. It names the worktree where one waits
+// and the command that accepts it from anywhere.
+func TestAcceptInAnotherWorktreeNamesWhereTheProposalWaits(t *testing.T) {
+	isolateUserConfig(t)
+	repo, _ := reviewedRepo(t)
+	// As the CLI names it, with symbolic links resolved.
+	repo = runGit(t, repo, "rev-parse", "--show-toplevel")
+	tree := runGit(t, repo, "rev-parse", "HEAD^{tree}")
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(parent, "other worktree")
+	runGit(t, repo, "worktree", "add", "--detach", worktree)
+	// As git names it: on Windows, with forward slashes.
+	worktree = runGit(t, worktree, "rev-parse", "--show-toplevel")
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "wrong")
+	if code != 0 {
+		t.Fatalf("propose: %s", stderr)
+	}
+	if !strings.Contains(stdout, "`slopcop override --accept --root "+quoteShellArg(repo)+"`") {
+		t.Fatalf("the proposal does not name its checkout: %q", stdout)
+	}
+	pending, err := review.PendingProposals(repo)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("pending = %v, %v", pending, err)
+	}
+	id := pending[0].ID
+
+	elsewhere := "But proposal " + id + " waits in worktree " + repo + ": accept it with `slopcop override --accept --root " + quoteShellArg(repo) + "`"
+	code, _, stderr = runCLI(t, "override", "--root", worktree, "--accept")
+	if code != exitAcceptElsewhere || strings.Count(stderr, "\n") != 1 ||
+		!strings.HasPrefix(stderr, "slopcop: no override is proposed in this checkout ("+worktree+"), so nothing was accepted") ||
+		!strings.Contains(stderr, elsewhere) {
+		t.Fatalf("accept in the other worktree: exit = %d, stderr = %q", code, stderr)
+	}
+	code, stdout, _ = runCLI(t, "override", "--root", worktree, "--pending")
+	if code != 0 || !strings.Contains(stdout, "slopcop: no proposed override waits for a person in this checkout\nslopcop: but proposal "+id+" waits in worktree "+repo) {
+		t.Fatalf("pending in the other worktree: exit = %d, stdout = %q", code, stdout)
+	}
+	if ok, _ := review.ReviewedWithoutStatic(repo, tree); ok {
+		t.Fatal("accept in the other worktree approved the tree")
+	}
+
+	// The named command accepts it, wherever it runs.
+	code, _, stderr = runCLI(t, "override", "--root", repo, "--accept")
+	if code != 0 || !strings.HasPrefix(stderr, "slopcop: override "+id+" accepted: tree "+tree+" in "+repo+" is approved for push") {
+		t.Fatalf("accept with --root: exit = %d, stderr = %q", code, stderr)
+	}
+	// The approval ref is shared by every worktree of the repository.
+	if ok, _ := review.Reviewed(worktree, tree); !ok {
+		t.Fatal("the approval is not visible from the other worktree")
+	}
+	// Now nothing waits anywhere, so the refusal names no worktree.
+	code, _, stderr = runCLI(t, "override", "--root", worktree, "--accept")
+	if code != exitAcceptNothingPending || strings.Contains(stderr, "waits in worktree") {
+		t.Fatalf("accept after the proposal was accepted: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestAcceptAProposalAPersonAlreadyOverrode(t *testing.T) {
+	isolateUserConfig(t)
+	repo, _ := reviewedRepo(t)
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "wrong"); code != 0 {
+		t.Fatalf("propose: %s", stderr)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--reason", "a person overrode it directly"); code != 0 {
+		t.Fatalf("override: %s", stderr)
+	}
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--accept")
+	if code != exitAcceptAlreadyAccepted || stdout != "" ||
+		stderr != "slopcop: "+review.ErrAlreadyAccepted.Error()+"\n" {
+		t.Fatalf("accept after an override: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
+	}
+}
+
+// The success line says when the tree is not yet HEAD's, so the person
+// knows to commit before pushing.
+func TestAcceptedLineSaysToCommitADirtyTree(t *testing.T) {
+	repo := newRepo(t, "git@github.com:BrokkAi/slopcop.git")
+	line := acceptedLine(repo, "op-1", "0000000000000000000000000000000000000000")
+	if !strings.HasSuffix(line, "is approved for push; commit the working tree unchanged, then push") {
+		t.Fatalf("line = %q", line)
+	}
+}
+
+// A checkout whose own review is already accepted still names a proposal
+// that waits in another worktree.
+func TestAlreadyAcceptedNamesAProposalInAnotherWorktree(t *testing.T) {
+	isolateUserConfig(t)
+	repo, _ := reviewedRepo(t)
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(parent, "wt")
+	runGit(t, repo, "worktree", "add", "--detach", worktree)
+	worktree = runGit(t, worktree, "rev-parse", "--show-toplevel")
+	store, err := review.OpenStore(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := review.Verdict{Status: review.StatusFindings, Capture: review.Capture{Tree: runGit(t, worktree, "rev-parse", "HEAD^{tree}")}, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusFindings, Text: reviewReply},
+	}}
+	err = store.Save(review.Record{Mode: "ai", Verdict: verdict})
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", worktree, "--propose", "--reason", "wrong there"); code != 0 {
+		t.Fatalf("propose in the worktree: %s", stderr)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--reason", "accepted here"); code != 0 {
+		t.Fatalf("override here: %s", stderr)
+	}
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--accept")
+	if code != exitAcceptAlreadyAccepted || !strings.Contains(stderr, "waits in worktree "+worktree+": accept it with `"+acceptCommandFor(worktree)+"`") {
+		t.Fatalf("accept here: exit = %d, stderr = %q", code, stderr)
 	}
 }

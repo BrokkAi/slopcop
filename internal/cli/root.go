@@ -78,6 +78,11 @@ func execute(ctx context.Context, args []string, version string, stdout, stderr 
 	if errors.As(err, &exit) {
 		return exit.code
 	}
+	var coded codedError
+	if errors.As(err, &coded) {
+		fmt.Fprintf(stderr, "slopcop: %v\n", coded.err)
+		return coded.code
+	}
 	fmt.Fprintf(stderr, "slopcop: %v\n", err)
 	if isUsageError(err) {
 		fmt.Fprintln(stderr, "Run 'slopcop --help' for usage.")

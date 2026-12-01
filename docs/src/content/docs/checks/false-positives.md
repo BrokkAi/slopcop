@@ -203,8 +203,15 @@ as unchecked, with the reason and the proposal it came from.
 
 The decision stays yours: the push gate's hook blocks the agent from running
 `slopcop override --accept`, and a blocked push names the proposal that waits
-for you. In Claude Code, type `! slopcop override --accept` in the prompt to
-run it yourself.
+for you. In Claude Code, type `! slopcop override --accept --root <checkout>`
+in the prompt to run it yourself, with the checkout the agent's proposal
+named; not `! cd <checkout> && ...`, which never runs slopcop because the
+shell reads `! cd` as a negated `cd`. Each git worktree keeps its own
+proposals, so `--root` matters when the agent works in another worktree: an
+`--accept` that finds nothing in its checkout names the worktree where a
+proposal waits. Its last line, on stderr, says what was accepted for which
+tree, or why nothing was, and the exit code names the outcome (see
+[`slopcop override`](/reference/cli/)).
 
 ## Add a word to the dictionary
 
