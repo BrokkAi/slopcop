@@ -35,6 +35,21 @@ name, and no claim the CLI or service does not make. The README and the agent
 skill are the source of truth for CLI behavior; keep them and this site in
 step.
 
+## Screenshots
+
+A screenshot goes in `docs/public/images/<section>/` as a PNG and is linked
+with a root-relative path, as a page is:
+
+```md
+![What the picture shows, in a sentence.](/images/checks/gitlab-merge-request-status.png)
+```
+
+The build puts the deployment base in front of it, and the Markdown versions
+below carry the picture's full address and its alt text. Write the alt text
+for a reader who cannot see the picture. Crop to the part of the screen the
+text is about, and keep people's names, avatars, and account names out of the
+frame. A cropped picture is also quicker to take again when the screen changes.
+
 ## Markdown versions and llms.txt
 
 The build writes the site a second time for language models and agents, in
