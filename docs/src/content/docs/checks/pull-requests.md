@@ -1,6 +1,6 @@
 ---
 title: Check pull requests
-description: "Turn on pull request checks for a GitHub repository, or merge request checks for a GitLab.com project, and every push is checked. What it needs, what a pull request or merge request shows, and when it is not checked."
+description: "Turn on pull request checks for a GitHub or Bitbucket Cloud repository, or merge request checks for a GitLab.com project, and every push is checked. What it needs, what a pull request or merge request shows, and when it is not checked."
 sidebar:
   order: 8
 ---
@@ -15,8 +15,10 @@ stored.
 
 A GitLab.com project's merge requests are checked the same way and show the
 result as a commit status: see
-[GitLab merge requests](#gitlab-merge-requests). The sections before that one
-describe GitHub.
+[GitLab merge requests](#gitlab-merge-requests). A Bitbucket Cloud
+repository's pull requests show it as a build and a report: see
+[Bitbucket pull requests](#bitbucket-pull-requests). The sections before
+those two describe GitHub.
 
 ## Turn it on
 
@@ -224,6 +226,110 @@ that workspace sets it.
 
 The reasons a push is [not checked](#when-a-push-is-not-checked) are the same,
 with GitLab in place of GitHub and "from outside the project" for a fork.
+
+## Bitbucket pull requests
+
+Turn on pull request checks for a Bitbucket Cloud repository, and every pull
+request opened or pushed to is checked as one is on GitHub: the same change,
+the same rules, and the same threshold. The result is a build and a report,
+both named **SlopCop**, on the pull request. Bitbucket Data Center is not
+supported.
+
+### Turn it on
+
+1. Connect Bitbucket Cloud to the workspace from its settings in the web app,
+   as a member with admin access to the repository. SlopCop reads the
+   repository, adds its webhook, and writes the build and the report through
+   this connection. See
+   [Private repositories](/account/private-repositories/#gitlabcom-and-bitbucket-cloud).
+2. Check the repository once so that it joins the workspace: run
+   `slopcop check` in a checkout of it. A private repository needs a login
+   approved with Bitbucket: run `slopcop login` and choose **Sign in with
+   Bitbucket** on the approval page before you approve.
+3. Wait for SlopCop's webhook. Within ten minutes of the repository joining
+   the workspace, SlopCop adds a webhook to it on Bitbucket. Until then the
+   repository's **Settings** say the webhook isn't on the repository yet. If
+   it is still missing after that, disconnect Bitbucket and connect it again
+   as an admin of the repository.
+4. In the web app, open the repository's **Settings** and turn on **Check
+   pull requests**. A workspace owner or manager can change it.
+
+The next pull request opened or pushed to is checked. One that was already
+open is checked on its next push.
+
+### What a pull request shows
+
+Bitbucket lists the build among the pull request's builds, with the check's
+one line, such as "4 new findings". Click it to open the check's page in
+SlopCop.
+
+![The builds panel of a Bitbucket pull request: 1 of 1 build failed, a build named SlopCop with 4 new findings.](/images/checks/bitbucket-pull-request-build.png)
+
+| Build | Meaning |
+| --- | --- |
+| In progress, "SlopCop is checking this change" | The check is running. |
+| Successful, "No new findings" | Every rule completed for the files the pull request changes, and it adds no finding. The report passes. |
+| Failed, "N new findings" | The pull request adds findings. The report lists them and marks each on its line. |
+| Stopped, "Incomplete" | Some rule could not finish for the changed files. Not a pass, and there is no report. |
+| Stopped, "Not checked: …" | SlopCop did not check this push, and says why. |
+| Stopped, "Nothing checked: every changed file is excluded" | Every file the pull request changes is excluded from checks by `.bifrostignore` or `[check] exclude`. |
+
+The report is under the pull request's **Reports**. It gives the number of new
+findings and one annotation for each, with its severity, its message, and its
+file and line, up to 1,000 a report.
+
+![The SlopCop report on a Bitbucket pull request: 4 new findings, listed as one medium and three low annotations with their files and lines.](/images/checks/bitbucket-pull-request-report.png)
+
+Bitbucket also shows each annotation in the pull request's diff, under the
+line it is about.
+
+![A Bitbucket pull request's diff with two SlopCop annotations under the lines they are about: a medium one about dynamic evaluation and a low one about a print call.](/images/checks/bitbucket-pull-request-annotations.png)
+
+SlopCop writes no comment on the pull request. The check's page in SlopCop
+lists the same findings, as it does for a
+[merge request](#what-a-merge-request-shows).
+
+### Check again, and ignore a finding
+
+A Bitbucket build has no re-run, so the check's page has **Check again**. It
+checks the pull request's current commit from the start: the earlier report is
+removed and the build goes back to in progress until the check answers. Any
+member of the workspace who can read the repository can use it.
+
+[Ignoring a finding](/checks/false-positives/) in SlopCop writes the build and
+the report again within seconds, from the check that already ran: nothing is
+checked or charged again, and a failed build passes once no new finding is
+left.
+
+### Block a merge on it
+
+SlopCop never changes a repository's settings. To keep a pull request with new
+findings from merging, a repository admin adds a merge check on Bitbucket that
+requires the last commit's builds to pass. Whether an unmet merge check blocks
+the merge or only warns depends on your Bitbucket plan.
+
+### More than one workspace
+
+As on GitHub, when more than one workspace turns **Check pull requests** on
+for the same repository, the first to have turned it on checks its pull
+requests and pays for those checks. The others write nothing on the pull
+request.
+
+### What differs from GitHub
+
+- **A fork's pull request is not checked.** Nothing is written on it.
+- **Findings are annotations, not comments.** They are in the report and the
+  diff, and on the check's page in SlopCop.
+- **The report needs Bitbucket to accept it.** If Bitbucket refuses the
+  report, the build is still written and the findings are on the check's page.
+- **A repository renamed on Bitbucket** is followed when it is private. A
+  public one is not checked until it is added to SlopCop again under its new
+  name.
+- **The setting is changed in the web app.** `slopcop workspace move` moves
+  pull request checks for GitHub repositories only.
+
+The reasons a push is [not checked](#when-a-push-is-not-checked) are the same,
+with Bitbucket in place of GitHub.
 
 ## What it costs
 
