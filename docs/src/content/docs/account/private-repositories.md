@@ -40,8 +40,12 @@ in the web app, and the connection's read access decides which private
 repositories its checks may use. Subgroup namespaces on GitLab are supported.
 Self-hosted GitLab and Bitbucket Server are not supported.
 
-`gitlab_not_connected` means the workspace has no GitLab connection, or it
-needs to be reconnected. Enabling or disabling a private GitLab or Bitbucket
+`gitlab_not_connected` means the workspace has no GitLab connection that can
+clone the project: there is none, it needs to be reconnected, or it cannot read
+this project. A workspace owner or manager connects GitLab again, with an
+account that can read the project, in the workspace's settings. When the
+workspace has no GitLab connection yet, a login approved with GitLab uses its
+person's own when they may manage the workspace. Enabling or disabling a private GitLab or Bitbucket
 repository answers `browser_required`: only the web app can change it.
 
 ### Bitbucket Cloud
