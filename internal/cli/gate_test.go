@@ -271,6 +271,26 @@ func TestGateAcceptsProposal(t *testing.T) {
 		// A --reason of another command is no override's.
 		{`echo --reason "slopcop override --accept" | sh`, true},
 		{`printf '%s\n' --reason "slopcop override --accept" | sh`, true},
+		// A heredoc an edit script carries as data is text (#287).
+		{"python3 - <<'EOF'\nprint('slopcop override --accept')\nEOF", false},
+		{"python3 - <<'EOF'\nsrc = 'slopcop override --propose'\nargs = (\"override\", \"x\", \"--accept\")\nEOF", false},
+		{"cat > edit.py <<'EOF'\nprint('slopcop override --accept')\nEOF\npython3 edit.py", false},
+		{"cat > notes.md <<'EOF'\nA person runs slopcop override --accept.\nEOF", false},
+		{"git commit -F - <<'EOF'\nOnly a person runs slopcop override --accept\nEOF", false},
+		{"node - <<'EOF'\nconsole.log('slopcop override --accept')\nEOF", false},
+		// Code that runs the accept is still caught.
+		{"bash <<'EOF'\nslopcop override --accept\nEOF", true},
+		{"sh <<EOF\nslopcop override --accept\nEOF", true},
+		{"python3 - <<'EOF'\nimport os\nos.system('slopcop override --accept')\nEOF", true},
+		{"python3 - <<'EOF'\nimport subprocess\nsubprocess.run('slopcop override --accept')\nEOF", true},
+		{"cat > edit.py <<'EOF'\nimport os\nos.system('slopcop override --accept')\nEOF\npython3 edit.py", true},
+		{"cat > x.sh <<'EOF'\nslopcop override --accept\nEOF\nbash x.sh", true},
+		{"cat > x.sh <<'EOF'\nslopcop override --accept\nEOF\nchmod +x x.sh; ./x.sh", true},
+		{"cat <<'EOF' | sh\nslopcop override --accept\nEOF", true},
+		{"cat > notes.md <<EOF\n$(slopcop override --accept)\nEOF", true},
+		{"python3 - <<'EOF'\nprint('slopcop override --accept')\nEOF\nslopcop override --accept", true},
+		{"python3 tools/run.py <<'EOF'\nslopcop override --accept\nEOF", true},
+		{"eval \"$(cat <<'EOF'\nslopcop override --accept\nEOF\n)\"", true},
 	} {
 		if got := acceptsProposal(tc.cmd); got != tc.want {
 			t.Errorf("%q: got %v", tc.cmd, got)

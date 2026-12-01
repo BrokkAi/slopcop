@@ -48,6 +48,9 @@ type shellCmd struct {
 	redirDyn []bool
 	// heredocs are the bodies of the command's heredocs.
 	heredocs []string
+	// heredocSpans are where in the source each heredoc's body and
+	// delimiter line start and end.
+	heredocSpans [][2]int
 	// hereStrings are the texts of its here-strings (<<< word).
 	hereStrings []string
 	// pipe says the command's stdin is a pipe, or the stdin of an enclosing
@@ -350,6 +353,7 @@ func (c *cmdCollector) redirect(cmd *shellCmd, r *syntax.Redirect) string {
 		if r.Hdoc != nil && len(r.Hdoc.Parts) > 0 {
 			stop, _ := c.word(r.Word)
 			body = heredocBody(c.src[r.Hdoc.Parts[0].Pos().Offset():r.Hdoc.End().Offset()], stop, r.Op == syntax.DashHdoc)
+			cmd.heredocSpans = append(cmd.heredocSpans, [2]int{int(r.Hdoc.Parts[0].Pos().Offset()), int(r.Hdoc.End().Offset())})
 		}
 		cmd.heredocs = append(cmd.heredocs, body)
 		quoted := quotedWord(r.Word)

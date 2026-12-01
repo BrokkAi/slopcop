@@ -100,16 +100,23 @@ func pushIn(command string, depth int) bool {
 		if cmd.pipe && !inert && pipedPush.MatchString(command) {
 			return true
 		}
-		if quiet && (len(cmd.words) > 0 || len(cmd.assigns) > 0) && !inert {
-			name := cmd.name()
-			// Any other command may run a file the line wrote:
-			// printf ... > x; chmod +x x; ./x. An assignment alone may
-			// hold a command a later $x runs.
-			quiet = len(cmd.words) > 0 && !cmd.byUnknownPath() &&
-				(quietBuiltins[name] || (plain || interpreter(name) && !editInterpreter(name) && !preloadsCode(name, cmd.args().vals)) && !interpreterSpawns(name, interpreterText(cmd, body)))
-		}
+		quiet = quiet && quietCommand(cmd, body)
 	}
 	return !quiet && pipedPush.MatchString(command)
+}
+
+// quietCommand reports whether a command only reads its words and stdin as
+// text: an inert command, a builtin that changes no file a later command could
+// run, or interpreter code that starts no process. Any other command may run
+// a file the line wrote: printf ... > x; chmod +x x; ./x. An assignment alone
+// may hold a command a later $x runs.
+func quietCommand(cmd *shellCmd, body string) bool {
+	if inertCommand(cmd) || len(cmd.words) == 0 && len(cmd.assigns) == 0 {
+		return true
+	}
+	name := cmd.name()
+	return len(cmd.words) > 0 && !cmd.byUnknownPath() &&
+		(quietBuiltins[name] || (plainInterpreter(cmd) || interpreter(name) && !editInterpreter(name) && !preloadsCode(name, cmd.args().vals)) && !interpreterSpawns(name, interpreterText(cmd, body)))
 }
 
 // interpreterText is the text an interpreter's code is matched in: the
@@ -619,7 +626,7 @@ func acceptsProposal(command string) bool {
 	// line is read whole, not split at separators that may sit in quotes: an
 	// unrelated command beside it that names all three is blocked too.
 	var slopcop, override, accept bool
-	words := shellWords(strings.ReplaceAll(command, "\\\n", ""))
+	words := shellWords(strings.ReplaceAll(withoutDataHeredocs(command), "\\\n", ""))
 	// The substitutions the shell runs are judged alone, those in a
 	// reason included.
 	substs, parsed := commandSubsts(command)
@@ -675,6 +682,43 @@ func acceptsProposal(command string) bool {
 		}
 	}
 	return slopcop && override && accept
+}
+
+// withoutDataHeredocs is a command line with its heredoc bodies blanked when
+// they are only data: every command on the line is quiet (see quietCommand),
+// so none runs a body as code, nor a file the line wrote from one. An
+// interpreter's script file counts only when the line writes it from a heredoc
+// and nothing on the line starts a process (cat > edit.py <<'EOF' ... EOF;
+// python3 edit.py). Otherwise, as with a heredoc fed to a shell, a body whose
+// end is unclear, or a line the parser cannot read, the line stays whole.
+// Substitutions in a body are judged on their own before this.
+func withoutDataHeredocs(command string) string {
+	cmds, err := parseShell(command, false)
+	if err != nil {
+		return command
+	}
+	var spans [][2]int
+	for _, cmd := range cmds {
+		if cmd.unsure || !quietCommand(cmd, cmd.stdin()) {
+			return command
+		}
+		if name := cmd.name(); interpreter(name) {
+			_, _, _, script, _ := codeArgs(cmd.args(), interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
+			if script && writtenScriptRuns(name, cmd.args(), command, cmd.at) {
+				return command
+			}
+		}
+		spans = append(spans, cmd.heredocSpans...)
+	}
+	b := []byte(command)
+	for _, s := range spans {
+		for i := s[0]; i < s[1] && i < len(b); i++ {
+			if b[i] != '\n' {
+				b[i] = ' '
+			}
+		}
+	}
+	return string(b)
 }
 
 // acceptByAgentText is the reason an agent's `slopcop override --accept` is
