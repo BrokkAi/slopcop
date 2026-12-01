@@ -73,7 +73,8 @@ that reported the finding, the override and its reason are also sent to it.
       another worktree, the refusal names it. It ends with one line on
       stderr, and exits 0 accepted, 5 nothing proposed in this checkout,
       6 the working tree changed since the proposal, 7 a later check
-      replaced the proposal's review, 8 already accepted, 2 any other error.
+      replaced the proposal's review, 8 already accepted, 9 nothing
+      proposed here but one waits in another worktree, 2 any other error.
 
   slopcop override --pending [--format json]
       List the proposed overrides that wait for a person, newest first.
@@ -381,6 +382,9 @@ const (
 	exitAcceptReviewChanged = 7
 	// exitAcceptAlreadyAccepted: an override already accepted the review.
 	exitAcceptAlreadyAccepted = 8
+	// exitAcceptElsewhere: no open proposal in this checkout, but one waits
+	// in another worktree of the repository.
+	exitAcceptElsewhere = 9
 )
 
 // codedError is a failure with its own exit code. Execute prints it on
@@ -428,6 +432,10 @@ func acceptedLine(repo, id, tree string) string {
 	next := "commit the working tree unchanged, then push"
 	if head, err := gitx.Run(repo, "rev-parse", "--verify", "HEAD^{tree}"); err == nil && head == tree {
 		next = "HEAD has this tree, so a push from there is allowed now"
+		// The gate may still refuse an approval the review alone gave.
+		if err := treeReviewStands(repo, tree, "tree "+tree); err != nil {
+			next = "but the push gate still refuses it: " + strings.TrimPrefix(err.Error(), "slopcop: push blocked: ")
+		}
 	}
 	return fmt.Sprintf("slopcop: override %s accepted: tree %s in %s is approved for push; %s", id, tree, repo, next)
 }
@@ -453,6 +461,9 @@ func acceptRefusal(repo string, err error) error {
 	}
 	if elsewhere := proposalsElsewhere(repo); elsewhere != "" {
 		err = fmt.Errorf("%w. %s", err, elsewhere)
+		if code == exitAcceptNothingPending {
+			code = exitAcceptElsewhere
+		}
 	}
 	return codedError{code, err}
 }
@@ -462,12 +473,13 @@ func acceptRefusal(repo string, err error) error {
 // none does. Proposals and reviews live in each worktree's own git
 // directory, so a proposal made in one is not found from another.
 func proposalsElsewhere(repo string) string {
-	list, err := gitx.Run(repo, "worktree", "list", "--porcelain")
+	// -z keeps a path with a quote, backslash or newline unquoted.
+	list, err := gitx.RunBytes(repo, nil, "worktree", "list", "--porcelain", "-z")
 	if err != nil {
 		return ""
 	}
 	var waiting []string
-	for _, line := range strings.Split(list, "\n") {
+	for _, line := range strings.Split(string(list), "\x00") {
 		path, ok := strings.CutPrefix(line, "worktree ")
 		if !ok || sameRepo(path, repo) {
 			continue

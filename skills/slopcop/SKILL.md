@@ -729,9 +729,10 @@ Never tell them `! cd <checkout> && slopcop override --accept`: the shell reads
 `! cd ...` as cd with its status negated, so `&&` stops and slopcop never runs.
 Never run `--accept` yourself: the gate blocks it, and the decision is theirs.
 It ends with one line on stderr and its exit code says the outcome: `0`
-accepted, `5` nothing proposed in that checkout (the line names another
-worktree where one waits), `6` the working tree changed since, `7` a later
-check replaced the review, `8` already accepted. Wait for them before you push. If you change
+accepted, `5` nothing proposed anywhere, `9` nothing proposed in that
+checkout but one waits in another worktree (the line names it and the
+command), `6` the working tree changed since, `7` a later check replaced the
+review, `8` already accepted. Wait for them before you push. If you change
 the tree or check again before they accept, the proposal no longer applies;
 propose again. `slopcop override --pending` lists what waits for them, and the
 push gate's refusal names a pending proposal for HEAD's tree. When no check

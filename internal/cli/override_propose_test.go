@@ -359,7 +359,7 @@ func TestAcceptInAnotherWorktreeNamesWhereTheProposalWaits(t *testing.T) {
 
 	elsewhere := "But proposal " + id + " waits in worktree " + repo + ": accept it with `slopcop override --accept --root " + quoteShellArg(repo) + "`"
 	code, _, stderr = runCLI(t, "override", "--root", worktree, "--accept")
-	if code != exitAcceptNothingPending || strings.Count(stderr, "\n") != 1 ||
+	if code != exitAcceptElsewhere || strings.Count(stderr, "\n") != 1 ||
 		!strings.HasPrefix(stderr, "slopcop: no override is proposed in this checkout ("+worktree+"), so nothing was accepted") ||
 		!strings.Contains(stderr, elsewhere) {
 		t.Fatalf("accept in the other worktree: exit = %d, stderr = %q", code, stderr)

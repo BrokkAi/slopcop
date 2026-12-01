@@ -412,8 +412,9 @@ run. `--root` is a flag of `override`, not of `slopcop` itself.
 
 | Exit | Outcome |
 | --- | --- |
-| `0` | Accepted: the line names the proposal, the tree and the checkout, and whether HEAD has that tree, so a push may go now, or the tree must be committed first. |
-| `5` | No proposal is open in this checkout. |
+| `0` | Accepted: the line names the proposal, the tree and the checkout, and whether a push may go now, the tree must be committed first, or the push gate still refuses it (an approval from a review-only check, once the static check can run). |
+| `5` | No proposal is open in this checkout or any other worktree. |
+| `9` | No proposal is open in this checkout, but one waits in another worktree; the line names it and the command that accepts it. |
 | `6` | The working tree changed since the proposal. |
 | `7` | A later check replaced the review the proposal answered. |
 | `8` | An override already accepted that review. |

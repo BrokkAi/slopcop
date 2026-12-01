@@ -25,7 +25,7 @@ script or an agent can act on the code alone for check completion; use
 | `130`, `143` | Interrupted (Ctrl-C, or SIGTERM) before the check answered. No report was printed. | Run the same check again. |
 
 These are the codes of `slopcop check`. `slopcop override --accept` has its
-own, `5` to `8`, one for each way it accepts nothing; see
+own, `5` to `9`, one for each way it accepts nothing; see
 [`slopcop override`](/reference/cli/).
 
 Exit `0` can also include a skipped static half or an empty review. Inspect the
