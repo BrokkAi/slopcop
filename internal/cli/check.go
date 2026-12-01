@@ -277,7 +277,6 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			}
 			v = review.Run(cmd.Context(), store, capture, review.Options{
 				Mode:       mode,
-				Version:    version,
 				Root:       prepared.repoRoot,
 				BaseCommit: prepared.request.BaseCommit,
 				Intent:     opts.intent,

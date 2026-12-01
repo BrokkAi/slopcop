@@ -11,6 +11,17 @@ import (
 //go:embed rubric.md
 var rubric string
 
+// reviewRevision is part of both reuse keys, in place of the slopcop version,
+// so a saved review outlives an upgrade. Bump it when a release changes what a
+// saved review would not have been given or judged by: the review prompt, or
+// how a reply is judged, such as how its text is put together, parsed into
+// findings and a status, or checked for a change the reviewer could not read.
+// Every saved review then runs again. TestReviewRevisionPinsThePrompt fails on
+// a change to the prompt; a change to how replies are judged has no such
+// guard. Reviewer and adapter commands are in the keys themselves. It is a
+// variable so a test can bump it.
+var reviewRevision = 1
+
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
 

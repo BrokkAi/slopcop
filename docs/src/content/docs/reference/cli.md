@@ -362,11 +362,12 @@ The opt-in `openrouter` family reviews with the model in
 
 `slopcop override <rv-id> --reason "..."` overrides one local review finding
 that is wrong, by the `rv-` id in `review.findings`, for every later review in
-the clone, on any branch or worktree. Run `check` again afterwards: the same
-review is reused and leaves the finding out. Later reviews are shown it with
-the reason and told not to raise it again, and a finding that repeats it, even
-reworded near the same lines, is listed under `review.overridden` and does not
-fail the check. `--undo <rv-id>` removes one (the overridden id, or a
+the clone, on any branch or worktree. Run `check` again afterwards: while the
+code and reviewers are unchanged, a review every reviewer finished is reused,
+even after a new user message, and leaves the finding out. Later reviews are
+shown it with the reason and told not to raise it again, and a finding that
+repeats it, even reworded near the same lines, is listed under
+`review.overridden` and does not fail the check. `--undo <rv-id>` removes one (the overridden id, or a
 left-out finding's id) and withdraws the push approval of every tree that
 relied on it; `--list [--format json]` lists them with their reasons. See
 [Override a review finding](/checks/false-positives/#override-a-review-finding).

@@ -122,9 +122,11 @@ finding under the review's count in `human`.
 slopcop override rv-3f9a1c0b7d2e --reason "the npm job needs goreleaser, so npm never publishes first"
 ```
 
-Then check again. The review of the same change is reused, without running
-the reviewers, and leaves the finding out, so it no longer fails the check or
-holds back the push gate.
+Then check again. While the code and reviewers are unchanged, a review every
+reviewer finished is [reused](/checks/exit-codes/), even after a new message to
+your agent or a slopcop upgrade that keeps the review revision. The reviewers
+don't run, and the review leaves the finding out, so it no longer fails the
+check or holds back the push gate.
 
 Reviewers word the same point differently from one review to the next, so a
 finding override covers more than the exact text, in every later review of the

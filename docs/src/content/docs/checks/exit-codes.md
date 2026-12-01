@@ -42,10 +42,16 @@ finished clean and the others failed after their retry. `review.incomplete`
 is true when fewer finished; with findings, that still exits `2` under
 `--fail-on never`. Review findings count toward exit `1` unless `--fail-on never` is
 set. A complete review is reused when its inputs have not changed. Its inputs are the
-reviewed content, the reviewers, the slopcop version and the intent, the
-user's messages in the session. A clean review of a tree that is still
-approved for push is also reused when only the intent changed, such as after
-asking the agent to amend a commit message or squash commits.
+reviewed content, the reviewers (with their fallbacks, efforts, commands and
+minimum count), the review revision and the intent, the user's messages in the
+session. The slopcop version is not one: the review revision changes only in a
+release that changes the review prompt or how replies are judged, so an upgrade
+keeps a saved review unless it changes the revision or a reviewer's command. A new intent alone does not rerun a clean review of a tree that is
+still approved for push, such as after asking the agent to amend a commit
+message or squash commits, nor a review that a
+[finding override](/checks/false-positives/#override-a-review-finding) made
+since its last check leaves a finding out of. Undoing an override that the
+reviewers were told about reruns the review.
 
 ## Exit 1: findings
 
