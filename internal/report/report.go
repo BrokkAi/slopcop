@@ -2230,8 +2230,8 @@ type aiReport struct {
 // reviewers reported, which the service never sees.
 type summaryJSON struct {
 	service.Summary
-	// ReviewFindings counts review.findings: every finding a reviewer
-	// reported, one per reviewer that reported it. Absent when no review
+	// ReviewFindings counts review.findings: every point the reviewers
+	// raised, once however many reviewers raised it. Absent when no review
 	// ran.
 	ReviewFindings *int `json:"reviewFindings,omitempty"`
 }
@@ -2366,6 +2366,11 @@ func reviewSARIFResult(finding review.Finding) sarifResult {
 	if finding.Malformed {
 		result.Properties["slopcop.malformed"] = true
 	}
+	// A finding merged from several reviewers is one result under the first
+	// reviewer's rule; the property names them all.
+	if len(finding.Reviewers) > 0 {
+		result.Properties["slopcop.reviewers"] = finding.Reviewers
+	}
 	if finding.Path != "" {
 		location := sarifLocation{PhysicalLocation: sarifPhysicalLocation{
 			ArtifactLocation: sarifArtifactLocation{URI: sarifURI(finding.Path), URIBaseID: "SRCROOT"},
@@ -2418,7 +2423,7 @@ func writeReviewOverride(w io.Writer, o *review.OverrideState) {
 }
 
 // ReviewFindingLine is one review finding on a line for a person: its id,
-// priority, location, title and reviewer.
+// priority, location, title and reviewer, or every reviewer of a merged one.
 func ReviewFindingLine(f review.Finding) string {
 	parts := []string{printable(f.ID)}
 	if f.Priority != "" {
@@ -2434,7 +2439,14 @@ func ReviewFindingLine(f review.Finding) string {
 		}
 		parts = append(parts, location)
 	}
-	parts = append(parts, printable(f.Title), "("+printable(f.Reviewer)+")")
+	reviewers := []string{printable(f.Reviewer)}
+	if len(f.Reviewers) > 0 {
+		reviewers = nil
+		for _, r := range f.Reviewers {
+			reviewers = append(reviewers, printable(r))
+		}
+	}
+	parts = append(parts, printable(f.Title), "("+strings.Join(reviewers, ", ")+")")
 	return strings.Join(parts, " ")
 }
 

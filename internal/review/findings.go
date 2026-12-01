@@ -18,10 +18,17 @@ import (
 type Finding struct {
 	// ID names the finding for `slopcop override <rv-id>`: FindingIDPrefix and a hash
 	// of its path, title and message, so every reviewer that reports the same
-	// text gives it the same id, and a moved line keeps it.
+	// text gives it the same id, and a moved line keeps it. A finding merged
+	// from several reviewers has the id of the first reviewer's.
 	ID string `json:"id"`
-	// Reviewer is the Name of the reviewer that reported the finding.
+	// Reviewer is the Name of the reviewer that reported the finding: the
+	// first of Reviewers for a merged one.
 	Reviewer string `json:"reviewer"`
+	// Reviewers names, in reviewer order, every reviewer that made the
+	// finding's point, when more than one did: the review shows their
+	// findings as this one, with the first reviewer's text and the most
+	// urgent priority. It is empty for a finding one reviewer reported.
+	Reviewers []string `json:"reviewers,omitempty"`
 	// Priority is the reviewer's tag, "P0" (most urgent) to "P3". It is
 	// empty when the reviewer did not tag the finding.
 	Priority string `json:"priority,omitempty"`
@@ -369,28 +376,51 @@ func firstLine(text string) (string, []string) {
 }
 
 // Findings parses the replies of every reviewer that reported findings, in
-// reviewer order, leaving out each finding that matched a finding override.
+// reviewer order, with the findings of different reviewers that make the same
+// point merged into one, leaving out each finding that matched a finding
+// override.
 func (v Verdict) Findings() []Finding {
+	findings := []Finding{}
+	for _, group := range v.openGroups() {
+		findings = append(findings, mergeGroup(group))
+	}
+	return findings
+}
+
+// openGroups are the groups of Findings, each with every reviewer's finding
+// in it as its reply has it.
+func (v Verdict) openGroups() [][]Finding {
 	overridden := map[string]bool{}
 	for _, f := range v.Overridden {
 		overridden[f.instance()] = true
 	}
-	findings := []Finding{}
-	for _, f := range v.reported() {
-		if !overridden[f.instance()] {
-			findings = append(findings, f)
+	var open [][]Finding
+	for _, group := range groupFindings(v.parsed()) {
+		if !overridden[mergeGroup(group).instance()] {
+			open = append(open, group)
 		}
 	}
-	return findings
+	return open
 }
 
 // instance names one reported finding: two reviewers may give findings at
 // different places the same id, but one reply never repeats an id.
 func (f Finding) instance() string { return f.Reviewer + "\x00" + f.ID }
 
-// reported is every finding the reviewers reported, overridden or not.
+// reported is every finding the reviewers reported, overridden or not, with
+// those of different reviewers that make the same point merged.
 func (v Verdict) reported() []Finding {
 	findings := []Finding{}
+	for _, group := range groupFindings(v.parsed()) {
+		findings = append(findings, mergeGroup(group))
+	}
+	return findings
+}
+
+// parsed is every finding of every reviewer that reported findings, as each
+// reply has it, before any merge.
+func (v Verdict) parsed() []Finding {
+	var findings []Finding
 	changed := ChangedPaths(v.Capture.Numstat)
 	for _, r := range v.Reviewers {
 		if r.Status == StatusFindings {
@@ -399,3 +429,91 @@ func (v Verdict) reported() []Finding {
 	}
 	return findings
 }
+
+// shownAs maps the instance of each finding a reviewer reported to the
+// finding the review shows for it: itself, or the merged finding of its group.
+func (v Verdict) shownAs() map[string]Finding {
+	shown := map[string]Finding{}
+	for _, group := range groupFindings(v.parsed()) {
+		merged := mergeGroup(group)
+		for _, f := range group {
+			shown[f.instance()] = merged
+		}
+	}
+	return shown
+}
+
+// groupFindings groups the findings of different reviewers that make the
+// same point, keeping the order of each group's first finding. findings are
+// in reviewer order, so a group's first finding is its first reviewer's. A
+// finding joins the group whose every finding it makes the same point as,
+// and the closest such group when there are several. A group never holds two
+// findings of one reviewer: a reviewer that reports two findings meant two.
+func groupFindings(findings []Finding) [][]Finding {
+	var groups [][]Finding
+	for _, f := range findings {
+		best, bestScore := -1, 0.0
+		for i, group := range groups {
+			if score, ok := joins(group, f); ok && score > bestScore {
+				best, bestScore = i, score
+			}
+		}
+		if best < 0 {
+			groups = append(groups, []Finding{f})
+		} else {
+			groups[best] = append(groups[best], f)
+		}
+	}
+	return groups
+}
+
+// joins reports whether f, of another reviewer than every finding of group,
+// makes the same point as each of them, with the lowest of their scores.
+func joins(group []Finding, f Finding) (float64, bool) {
+	lowest := 1.0
+	for _, g := range group {
+		if g.Reviewer == f.Reviewer {
+			return 0, false
+		}
+		score, ok := sameReviewPoint(g, f)
+		if !ok {
+			return 0, false
+		}
+		lowest = min(lowest, score)
+	}
+	return lowest, true
+}
+
+// sameReviewPoint reports whether two findings of one review make the same
+// point, by the rule an override or an earlier round's finding is matched
+// with (samePoint), at a stricter place: the same file, at overlapping
+// lines. A finding without a file or lines, or a malformed one, is its own.
+func sameReviewPoint(a, b Finding) (float64, bool) {
+	if a.Malformed || b.Malformed || a.Path == "" || !samePath(a.Path, b.Path) || !rangesWithin(a, b, 0) {
+		return 0, false
+	}
+	how, score := samePoint(a, b)
+	return score, how != ""
+}
+
+// mergeGroup is the one finding a review shows for a group: the first
+// reviewer's, with the most urgent priority of any, and, for a group of more
+// than one, every reviewer that raised it.
+func mergeGroup(group []Finding) Finding {
+	merged := group[0]
+	if len(group) == 1 {
+		return merged
+	}
+	merged.Reviewers = nil
+	for _, f := range group {
+		merged.Reviewers = append(merged.Reviewers, f.Reviewer)
+		if moreUrgent(f.Priority, merged.Priority) {
+			merged.Priority = f.Priority
+		}
+	}
+	return merged
+}
+
+// moreUrgent reports whether priority a is more urgent than b: P0 is the
+// most urgent, and no priority is the least.
+func moreUrgent(a, b string) bool { return a != "" && (b == "" || a < b) }

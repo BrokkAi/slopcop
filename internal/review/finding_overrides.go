@@ -333,7 +333,9 @@ func reportedFinding(root, id string) (Finding, bool, error) {
 		// `slopcop review show` prints ids from the replies rebuilt from the
 		// reviewer logs, which can be longer than the saved ones.
 		replayed, _ := Replay(last.Verdict)
-		for _, f := range slices.Concat(last.reported(), replayed.reported()) {
+		// A merged finding is found by its own id first, then by the id of
+		// any reviewer's finding in it.
+		for _, f := range slices.Concat(last.reported(), replayed.reported(), last.parsed(), replayed.parsed()) {
 			if f.ID == id {
 				return f, true, nil
 			}
@@ -402,10 +404,13 @@ func (v *Verdict) applyOverrides(overrides []FindingOverride, accepted []accepte
 	if len(overrides) == 0 && len(accepted) == 0 {
 		return
 	}
-	for _, f := range v.reported() {
-		if id, match := matchOverride(overrides, f); id != "" {
+	for _, group := range groupFindings(v.parsed()) {
+		// A merged finding is overridden when any reviewer's finding in it
+		// is, so an override stored under either reviewer's id still holds.
+		f := mergeGroup(group)
+		if id, match := matchGroup(group, func(g Finding) (string, string) { return matchOverride(overrides, g) }); id != "" {
 			v.Overridden = append(v.Overridden, OverriddenFinding{Finding: f, OverrideID: id, Match: match})
-		} else if a, match := matchAccepted(accepted, f); match != "" {
+		} else if a, match := matchAcceptedGroup(accepted, group); match != "" {
 			v.Overridden = append(v.Overridden, OverriddenFinding{Finding: f, OverrideID: a.finding.ID, Match: match, Round: a.round})
 		}
 	}
@@ -431,6 +436,42 @@ func (v Verdict) unreadChange() string {
 	return ""
 }
 
+// matchGroup is match of the first finding of group it holds for, by its
+// text if any holds so, else by its words.
+func matchGroup(group []Finding, match func(Finding) (string, string)) (id, how string) {
+	for _, f := range group {
+		if i, m := match(f); m == MatchText {
+			return i, m
+		} else if m != "" && how == "" {
+			id, how = i, m
+		}
+	}
+	return id, how
+}
+
+// matchAcceptedGroup is matchAccepted for the findings of a merged group:
+// an earlier round's override accepts the group only when it accepts every
+// reviewer's finding in it, each at lines unchanged since, so no wording a
+// changed line could have raised is left out. The match is MatchText only
+// when every one matched by its text.
+func matchAcceptedGroup(accepted []acceptedFinding, group []Finding) (acceptedFinding, string) {
+	var first acceptedFinding
+	how := MatchText
+	for i, f := range group {
+		a, m := matchAccepted(accepted, f)
+		if m == "" {
+			return acceptedFinding{}, ""
+		}
+		if i == 0 {
+			first = a
+		}
+		if m != MatchText {
+			how = MatchWords
+		}
+	}
+	return first, how
+}
+
 // matchOverride returns the id of the finding override f repeats and how
 // it matched, or "" when none. Only a finding at the overridden one's place
 // can repeat it: the same file, with its lines within nearLines of the
@@ -440,8 +481,6 @@ func (v Verdict) unreadChange() string {
 // words is a rewording of it (MatchWords); a malformed or short finding
 // matches only by its text.
 func matchOverride(overrides []FindingOverride, f Finding) (id, match string) {
-	text := findingID(f, 0)
-	words := contentWords(f)
 	best, bestScore := "", 0.0
 	for _, o := range overrides {
 		other := o.Finding
@@ -453,17 +492,11 @@ func matchOverride(overrides []FindingOverride, f Finding) (id, match string) {
 		if !samePath(other.Path, f.Path) || !samePlace(other, f) {
 			continue
 		}
-		if findingID(other, 0) == text {
+		how, score := samePoint(other, f)
+		if how == MatchText {
 			return o.ID, MatchText
 		}
-		if f.Malformed || other.Malformed || len(words) < minMatchWords {
-			continue
-		}
-		otherWords := contentWords(other)
-		if len(otherWords) < minMatchWords {
-			continue
-		}
-		if score := similarity(words, otherWords); score >= nearMatch && score > bestScore {
+		if how == MatchWords && !f.Malformed && !other.Malformed && score > bestScore {
 			best, bestScore = o.ID, score
 		}
 	}
@@ -500,11 +533,16 @@ func samePath(a, b string) bool {
 
 // nearEachOther reports whether two findings' line ranges are within
 // nearLines of each other.
-func nearEachOther(a, b Finding) bool {
+func nearEachOther(a, b Finding) bool { return rangesWithin(a, b, nearLines) }
+
+// rangesWithin reports whether two findings' line ranges are within gap
+// lines of each other; a gap of 0 asks that they overlap. A finding without
+// lines is near none.
+func rangesWithin(a, b Finding, gap int) bool {
 	if a.StartLine == nil || a.EndLine == nil || b.StartLine == nil || b.EndLine == nil {
 		return false
 	}
-	return *a.StartLine <= *b.EndLine+nearLines && *b.StartLine <= *a.EndLine+nearLines
+	return *a.StartLine <= *b.EndLine+gap && *b.StartLine <= *a.EndLine+gap
 }
 
 // similarity is the Jaccard index of two word sets.

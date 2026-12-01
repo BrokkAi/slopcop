@@ -145,6 +145,7 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 	for _, f := range v.Overridden {
 		left[f.instance()] = f
 	}
+	shown := v.shownAs()
 	for i, r := range v.Reviewers[:min(len(v.Reviewers), maxReportReviewers)] {
 		row := ReportReviewer{
 			Position: i + 1, Family: r.Family, Adapter: r.Adapter, Model: r.Model,
@@ -172,6 +173,11 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 			row.ParseQuality = parseQuality(findings)
 			row.FindingCount = len(findings)
 			for _, f := range findings {
+				// A finding merged with other reviewers' is sent under the
+				// merged finding's id, so the point counts once across rows.
+				if merged, found := shown[f.instance()]; found {
+					f.ID, f.Reviewer = merged.ID, merged.Reviewer
+				}
 				if o, overridden := left[f.instance()]; overridden {
 					row.OverriddenCount++
 					if len(row.Overridden) < maxReportFindings {
