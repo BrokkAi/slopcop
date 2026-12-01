@@ -971,7 +971,7 @@ again picks up the same analysis.
 Service failures print the closed contract exactly: message, remedy, and any
 install URL. The codes, messages, and remedies are defined by the service in
 `server/src/check.rs` of `BrokkAi/bifrost-service`; the CLI does not
-rewrite them. The remedies name no client, so the CLI adds its own command
+rewrite them. Most remedies name no client, so the CLI adds its own command
 after some: `slopcop login` when the remedy is to sign in, the listing to
 choose from after `workspace_not_found` or `workspace_repository_not_found`,
 and `slopcop whoami` after `repository_disabled`, since the workspace that
@@ -979,8 +979,8 @@ disabled it is the one this login is bound to, and `--workspace` after
 `owner_required`. A failed check exits `4` when only a person can clear the
 refusal (`auth_required`, `auth_expired`, `account_required`,
 `repo_not_indexed`, `app_not_installed`, `app_no_repo_access`,
-`gitlab_not_connected`, `bitbucket_not_connected`, `bitbucket_not_added`,
-`no_access`, `insufficient_credits`,
+`gitlab_not_connected`, `gitlab_login_required`, `bitbucket_not_connected`,
+`bitbucket_not_added`, `no_access`, `insufficient_credits`,
 `repository_disabled`, `repository_add_unconfirmed`, `workspace_repository_limit_reached`,
 `active_repository_limit_reached`, `owner_required`, and `browser_required`),
 so a script can stop instead of retrying, and `2` otherwise. The CLI refuses a

@@ -121,6 +121,8 @@ func remedyError(err error) error {
 // alone: those say "sign in again" only as a step after installing the App or
 // getting access, and appending a login command sends an already-signed-in
 // user back through the login flow for a problem login cannot fix.
+// bitbucket_not_added and gitlab_login_required are cleared by signing in with
+// that provider, and their remedies name `slopcop login` themselves.
 //
 // The account commands' failures get the command that lists what to choose
 // from in the same way. A disabled repository gets whoami: "your workspace"
@@ -160,15 +162,18 @@ var separateShellLogins = func() bool {
 
 // shellLoginCodes are the refusals a login made in another shell explains:
 // no login reached the service, or one that cannot see a repository the
-// person already added, such as a login made before the App was installed.
+// person already added, such as a login made before the App was installed, or
+// one approved with another provider than the repository's.
 var shellLoginCodes = map[string]bool{
-	"auth_required":      true,
-	"auth_expired":       true,
-	"account_required":   true,
-	"repo_not_indexed":   true,
-	"app_not_installed":  true,
-	"app_no_repo_access": true,
-	"no_access":          true,
+	"auth_required":         true,
+	"auth_expired":          true,
+	"account_required":      true,
+	"repo_not_indexed":      true,
+	"app_not_installed":     true,
+	"app_no_repo_access":    true,
+	"bitbucket_not_added":   true,
+	"gitlab_login_required": true,
+	"no_access":             true,
 }
 
 // windowsShellHint says that on Windows a login does not carry over between

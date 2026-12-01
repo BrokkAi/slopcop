@@ -202,7 +202,8 @@ Two different things exit `2`:
 A check exits `4` when the service refused it and only a person can clear the
 refusal: signing in (`auth_required`, `auth_expired`), access to the repository
 (`repo_not_indexed`, `app_not_installed`, `app_no_repo_access`,
-`gitlab_not_connected`, `no_access`), credits (`insufficient_credits`), what the
+`gitlab_not_connected`, `gitlab_login_required`, `bitbucket_not_connected`,
+`bitbucket_not_added`, `no_access`), credits (`insufficient_credits`), what the
 workspace checks (`repository_disabled`, `repository_add_unconfirmed`,
 `workspace_repository_limit_reached`, `active_repository_limit_reached`,
 `owner_required`), or something only the browser can do (`browser_required`).

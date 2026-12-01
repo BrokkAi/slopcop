@@ -395,6 +395,9 @@ the usual codes mean:
 | `auth_required`, `auth_expired` | Sign in again with `slopcop login`. |
 | `device_flow_disabled` | This deployment has no browser login; use `slopcop login --token`. |
 | `repo_not_indexed` | Analyze the repository on SlopCop first; a private one needs the SlopCop GitHub App. |
+| `gitlab_not_connected`, `bitbucket_not_connected` | The workspace has no connection that reaches this private repository. Tell the user; a workspace owner or manager connects GitLab or Bitbucket in SlopCop. |
+| `gitlab_login_required` | This private GitLab project needs a login approved with GitLab. Tell the user to run `slopcop login` and sign in with GitLab on the approval page. |
+| `bitbucket_not_added` | The workspace has not added this private Bitbucket repository. Tell the user to run `slopcop login`, sign in with Bitbucket on the approval page, and check once; that adds it. |
 | `no_access` | The account needs access to the repository. |
 | `base_not_found` | The service's clone lacks the base commit; pass one it has with `--base`. When the clone can tell why, a line after the remedy says so: origin's default branch was renamed and `origin/HEAD` still names the old one, or the base is not on origin's default branch, or origin has no branches yet (first push of a new repository). Follow that line. |
 | `payload_too_large` | The change is over the service's limit; check a smaller change. |
