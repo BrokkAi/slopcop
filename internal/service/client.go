@@ -39,6 +39,12 @@ const (
 	// maxRetryAfter bounds a wait the service names.
 	defaultRetryAfter = 5 * time.Second
 	maxRetryAfter     = time.Minute
+	// maxDroppedAsks is how many times in a row Check asks again after an
+	// ask got no answer from the service: a dropped connection, or a
+	// gateway's own 502, 503 or 504. A service that restarts (a deploy
+	// replacing the server holding the wait) is back well within it; one
+	// that stays away fails the check as before, after about 15 seconds.
+	maxDroppedAsks = 3
 )
 
 // Client posts checks to one service URL.
@@ -147,7 +153,9 @@ func isLoopback(host string) bool {
 // the service answered, without sending the change; a service from before
 // checkId, or one that no longer knows the id, gets the same request again,
 // which attaches to the running check, so asking again never starts a second
-// one. When ctx's
+// one. An ask that gets no answer from the service, such as a connection a
+// deploy drops mid-wait, is asked again too, up to maxDroppedAsks times in a
+// row (droppedAsk). When ctx's
 // deadline passes first, Check returns a *Pending; when ctx is canceled, as by
 // an interrupt, it returns ctx's error. Other service failures come back as
 // *Error so callers can print the closed code, message, and remedy.
@@ -165,6 +173,8 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 	// check: a refusal after that, such as rate_limited on asking again,
 	// leaves the check running, not unrun.
 	accepted := false
+	// dropped counts asks in a row that got no answer from the service.
+	dropped := 0
 	for {
 		var (
 			response   Response
@@ -190,6 +200,32 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 		case ctx.Err() != nil:
 			// Interrupted mid-request; the service keeps the check.
 			return Response{}, ctx.Err()
+		case droppedAsk(err) && dropped < maxDroppedAsks:
+			// The service never answered, so it neither refused the check
+			// nor lost it: ask again, by id once it gave one, as for
+			// check_running. A change sent again attaches to its check.
+			dropped++
+			wait := defaultRetryAfter
+			if errors.As(err, &serviceError) && serviceError.RetryAfter > 0 {
+				wait = min(serviceError.RetryAfter, maxRetryAfter)
+			}
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= wait {
+				if accepted {
+					return Response{}, pending
+				}
+				return Response{}, err
+			}
+			if sleepErr := c.sleep(ctx, wait); sleepErr != nil {
+				switch {
+				case !errors.Is(sleepErr, context.DeadlineExceeded):
+					return Response{}, sleepErr
+				case accepted:
+					return Response{}, pending
+				default:
+					return Response{}, err
+				}
+			}
+			continue
 		case accepted && errors.As(err, &serviceError) && serviceError.Body.Code == rateLimited:
 			// The service may finish the check, with findings, while
 			// it limits the asking, so the check is pending, not unrun.
@@ -201,6 +237,7 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			return Response{}, err
 		}
 		accepted = true
+		dropped = 0
 		if byID {
 			checkID = serviceError.Body.CheckID
 		}
@@ -220,6 +257,28 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			return Response{}, err
 		}
 	}
+}
+
+// droppedAsk reports whether an ask got no answer from the service itself: the
+// connection failed or dropped (service_unreachable), or a gateway in front of
+// it answered 502, 503 or 504 without the service's error contract, as while
+// a deploy replaces the server behind it.
+func droppedAsk(err error) bool {
+	var serviceError *Error
+	if !errors.As(err, &serviceError) {
+		return false
+	}
+	if serviceError.Body.Code == ServiceUnreachable {
+		return true
+	}
+	if serviceError.Body.Code != "" {
+		return false
+	}
+	switch serviceError.StatusCode {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
 }
 
 // checkOnce posts the change once. It returns the service's Retry-After wait

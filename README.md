@@ -962,7 +962,11 @@ While the service answers `check_running`, the CLI waits the `Retry-After` it
 names and asks again until `--timeout` runs out. It asks by the `checkId` the
 answer carries (`GET /v1/check/{checkId}`), so the change is uploaded once; a
 service that sends no `checkId`, or no longer knows it, gets the same request
-again, which attaches to the same running check. If it is still running then, the CLI exits `3`, prints the
+again, which attaches to the same running check. An ask that gets no answer
+from the service, such as a connection dropped while the service is being
+updated, or a gateway's own `502`, `503` or `504`, is asked again too, up to
+three times in a row, a few seconds apart; after that the CLI reports
+`service_unreachable` or the gateway's status as before. If it is still running then, the CLI exits `3`, prints the
 service's message and remedy on stderr, and in `json` prints
 `{"status": "pending", "retryAfter": 5, "message": …, "remedy": …}` on stdout
 (`sarif` prints a run with `slopcop.status` `pending`). Running the same check
