@@ -147,8 +147,15 @@ func TestAIModeSendsNothing(t *testing.T) {
 func TestAFailedReportChangesNothing(t *testing.T) {
 	repo := trackedRepo(t, "findings")
 	quiet := newTrackingService(t, "off", nil)
+	quietStarted := time.Now()
 	wantCode, wantOut, _ := runCLI(t, "check", "--root", repo, "--service", quiet.URL, "--format", "json")
+	// A report may add at most its timeout to the check. The check itself
+	// is timed, not assumed, so a slow machine does not fail the bound.
+	quietTook := time.Since(quietStarted)
 	want := volatile.ReplaceAllString(wantOut, "")
+	original := reviewReportTimeout
+	reviewReportTimeout = time.Second
+	t.Cleanup(func() { reviewReportTimeout = original })
 
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
@@ -179,8 +186,8 @@ func TestAFailedReportChangesNothing(t *testing.T) {
 			server := newTrackingService(t, "findings", answer)
 			started := time.Now()
 			code, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json")
-			if elapsed := time.Since(started); elapsed > reviewReportTimeout+5*time.Second {
-				t.Fatalf("took %s", elapsed)
+			if elapsed := time.Since(started); elapsed > 2*quietTook+reviewReportTimeout+2*time.Second {
+				t.Fatalf("took %s; the same check without a report took %s", elapsed, quietTook)
 			}
 			if got, _ := server.counts(); got != 1 {
 				t.Fatalf("reports = %d", got)
