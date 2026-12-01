@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrokkAi/slopcop/internal/review"
 )
@@ -134,10 +135,45 @@ func TestProposeThenAcceptAnOverride(t *testing.T) {
 	if code, stdout, _ = runCLI(t, "override", "--root", repo, "--pending"); code != 0 || stdout != "slopcop: no proposed override waits for a person in this checkout\n" {
 		t.Fatalf("pending after accept: exit = %d, stdout = %q", code, stdout)
 	}
-	// A second accept finds nothing open, and says so with its own exit code.
-	if code, _, stderr = runCLI(t, "override", "--root", repo, "--accept"); code != exitAcceptNothingPending ||
-		stderr != "slopcop: no override is proposed in this checkout ("+top+"), so nothing was accepted; an agent proposes one there with `slopcop override --propose --reason \"...\"`\n" {
+	// A second accept says the tree is already accepted, with its own exit code.
+	if code, _, stderr = runCLI(t, "override", "--root", repo, "--accept"); code != exitAcceptAlreadyAccepted ||
+		stderr != "slopcop: "+review.ErrAlreadyAccepted.Error()+"\n" {
 		t.Fatalf("second accept: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+// An older proposal for an earlier review stays open after a newer one is
+// accepted. Accepting again says the tree is already accepted, not that the
+// old proposal is stale.
+func TestAcceptAgainWithAnOlderProposalOpen(t *testing.T) {
+	isolateUserConfig(t)
+	repo, _ := reviewedRepo(t)
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "for the first review"); code != 0 {
+		t.Fatalf("first propose: %s", stderr)
+	}
+	// A later check of the same tree replaces the review.
+	store, err := review.OpenStore(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := store.Last()
+	if err == nil {
+		last.Time = last.Time.Add(time.Minute)
+		err = store.Save(*last)
+	}
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "for the second review"); code != 0 {
+		t.Fatalf("second propose: %s", stderr)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--accept"); code != 0 {
+		t.Fatalf("accept: exit = %d, stderr = %q", code, stderr)
+	}
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--accept")
+	if code != exitAcceptAlreadyAccepted || stderr != "slopcop: "+review.ErrAlreadyAccepted.Error()+"\n" {
+		t.Fatalf("accept again: exit = %d, stderr = %q", code, stderr)
 	}
 }
 

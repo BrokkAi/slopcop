@@ -215,7 +215,13 @@ func (s *Store) Accept(currentTree string) (Proposal, error) {
 			latest = &proposals[i]
 		}
 	}
+	// No open proposal answers the latest review, which an override already
+	// accepted for the working tree: an older proposal left open for an
+	// earlier review is moot, so say what holds rather than that it is stale.
+	acceptedHere := r != nil && r.Accepted != nil && r.Capture.Tree == currentTree
 	switch {
+	case latest == nil && acceptedHere:
+		return Proposal{}, ErrAlreadyAccepted
 	case newest == nil:
 		return Proposal{}, ErrNoProposal
 	case latest != nil && !latest.Unchecked && r.Accepted != nil:
