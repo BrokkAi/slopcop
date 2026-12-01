@@ -24,6 +24,7 @@ export const sidebar = [
       { label: 'Lovable, Bolt, and MCP', slug: 'agents/app-builders' },
       { label: 'The agent skill', slug: 'agents/skill' },
       { label: 'The Stop hook', slug: 'agents/stop-hook' },
+      { label: 'Checking your setup', slug: 'agents/setup-check' },
       { label: 'Managed rollout', slug: 'agents/managed-rollout' },
     ],
   },
@@ -36,8 +37,9 @@ export const sidebar = [
       { label: 'Output formats', slug: 'checks/output-formats' },
       { label: 'False positives', slug: 'checks/false-positives' },
       { label: 'Repository rules', slug: 'checks/repository-rules' },
-      { label: 'Gate a change in CI', slug: 'checks/ci' },
+      { label: 'Run checks in CI', slug: 'checks/ci' },
       { label: 'Check pull requests', slug: 'checks/pull-requests' },
+      { label: 'Audit existing code', slug: 'checks/audit-existing-code' },
     ],
   },
   {

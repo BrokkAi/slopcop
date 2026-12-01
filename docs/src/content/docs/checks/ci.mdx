@@ -1,5 +1,5 @@
 ---
-title: Gate a change in CI
+title: Run checks in CI
 description: "Check pull requests with the SlopCop GitHub Action, with inline comments, an optional LLM review and SARIF upload, or run slopcop in any CI with a stored token and act on the exit code."
 sidebar:
   order: 7
@@ -10,7 +10,7 @@ import { Aside } from '@astrojs/starlight/components';
 The same command that an agent runs gates a change in CI: no prompts in static
 mode, one request, and the [exit code](/checks/exit-codes/) says what happened.
 A check in CI costs what any check costs: it uses one of the workspace's
-1,000 free checks each calendar month, then [credits](/account/credits/).
+free checks for the calendar month, then [credits](/account/credits/).
 
 On GitHub, [pull request checks](/checks/pull-requests/) give each pull request
 the same check with no workflow or token: the SlopCop GitHub App posts it. Use

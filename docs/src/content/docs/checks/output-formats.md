@@ -236,7 +236,7 @@ changed file is excluded also sets `slopcop.onlyExcluded` and
 `slopcop.exclusions`.
 
 SARIF is what GitHub code scanning and most CI annotators read; see
-[Gate a change in CI](/checks/ci/).
+[Run checks in CI](/checks/ci/).
 
 ## Account commands
 

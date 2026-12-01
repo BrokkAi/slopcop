@@ -4,71 +4,43 @@ description: "Static analysis deep enough for CI, fast enough for your coding ag
 template: splash
 hero:
   title: SlopCop <span>documentation</span>
-  tagline: Install the <code>slopcop</code> CLI, wire it into your coding agent, read what a check reports, and gate a change in CI.
+  tagline: Install the <code>slopcop</code> CLI, connect it to your coding agent, read what a check reports, and run checks in CI.
   actions:
     - text: Quickstart
       link: get-started/quickstart/
       variant: primary
     - text: How a check works
-      link: '#how-a-check-works'
+      link: agents/overview/#how-a-check-works
       variant: minimal
 ---
 
 import SlopCopNavCard from '../../components/SlopCopNavCard.astro';
 
-<section class="sc-section not-content" id="how-a-check-works">
-  <h2>Your agent makes the edit. SlopCop checks it.</h2>
-  <p>The CLI sends one git patch to the hosted service. The service applies it to your base commit, runs <a href="https://github.com/BrokkAi/bifrost">Bifrost</a> over the files the change writes, and returns findings your agent can act on.</p>
-  <ol class="sc-steps">
-    <li>
-      <small>01 / your machine</small>
-      <h3>Your coding agent runs <code>slopcop</code></h3>
-      <p>Claude Code, Codex, opencode, or anything with a shell. The bundled skill tells it how.</p>
-    </li>
-    <li>
-      <small>02 / the patch</small>
-      <h3>The CLI diffs the working tree</h3>
-      <p>From the merge base with your upstream branch: unpushed commits, unstaged edits, untracked files.</p>
-    </li>
-    <li>
-      <small>03 / the service</small>
-      <h3>Its own clone, Bifrost on top</h3>
-      <p>The patch is applied at the base commit. Your code is read, never run. The checks are rule-based, with one exception: to spot similar functions, one check sends your functions to an AI model.</p>
-    </li>
-    <li>
-      <small>04 / the loop</small>
-      <h3>New findings fail the check</h3>
-      <p>The agent fixes them and checks again until none are left. Findings already in the code never fail it.</p>
-    </li>
-  </ol>
-  <p class="sc-loop">Check again after the next edit</p>
-</section>
-
 <section class="sc-section not-content">
   <h2>Find your next step</h2>
   <div class="sc-grid">
     <SlopCopNavCard title="Get started" description="Install the CLI, add the skill to your agent, sign in, and run your first check." href="get-started/quickstart/" />
-    <SlopCopNavCard title="Connect an agent" description="Claude Code, Codex, opencode, Copilot CLI and more: the skill, the Stop hook, and what to add to each." href="agents/overview/" />
-    <SlopCopNavCard title="Read a report" description="Status, certainty, new versus existing findings, and what incomplete and inconclusive mean." href="checks/read-a-report/" />
+    <SlopCopNavCard title="Connect an agent" description="Set up Claude Code, Codex, OpenCode, Copilot CLI and more: the skill, the Stop hook, and what each one needs." href="agents/overview/" />
+    <SlopCopNavCard title="Lovable, Bolt, and MCP" description="For an agent with no terminal: connect it to SlopCop's hosted MCP server so it checks every change." href="agents/app-builders/" />
+    <SlopCopNavCard title="Read a report" description="Tell new findings from ones already in the code, how certain each is, and what incomplete and inconclusive mean." href="checks/read-a-report/" />
+    <SlopCopNavCard title="Run checks in CI" description="Add SlopCop to GitHub Actions or any CI, choose the branch to compare against, and upload results to GitHub code scanning." href="checks/ci/" />
     <SlopCopNavCard title="CLI reference" description="Every command and flag, the configuration file, and the error codes." href="reference/cli/" />
-    <SlopCopNavCard title="Gate a change in CI" description="Run slopcop in GitHub Actions with a token, pick the base, and upload SARIF to code scanning." href="checks/ci/" />
-    <SlopCopNavCard title="Credits and what it costs" description="A workspace gets 1,000 free checks each calendar month. What a check costs after those, and how credits work." href="account/credits/" />
   </div>
 </section>
 
 <section class="sc-section not-content">
   <h2>Explore SlopCop</h2>
   <div class="sc-grid">
-    <SlopCopNavCard title="What a check finds" description="The rules behind a finding, how data flow is traced across files, and the languages covered." href="get-started/what-a-check-finds/" />
-    <SlopCopNavCard title="Exit codes" description="The contract an agent reads: clean, findings, incomplete, timed out, or refused." href="checks/exit-codes/" />
-    <SlopCopNavCard title="What leaves your machine" description="What a check reads, what the CLI sends, and how your source is handled." href="account/privacy/" />
+    <SlopCopNavCard title="What a check finds" description="The rules behind a finding, how a value is traced across files, and the languages covered." href="get-started/what-a-check-finds/" />
+    <SlopCopNavCard title="Exit codes" description="What each exit code means: clean, new findings, incomplete, timed out, or refused." href="checks/exit-codes/" />
+    <SlopCopNavCard title="What leaves your machine" description="What a check reads, what the CLI sends to the service, and how your source is handled." href="account/privacy/" />
   </div>
 </section>
 
 <aside class="sc-cta not-content">
   <div>
-    <p class="sc-cta__title">1,000 free checks each calendar month.</p>
-    <p class="sc-cta__body">Sign in, enable a repository, and see what your agent's last change left behind. After the free checks, a check costs $0.01 from prepaid credits, and repositories are free. <a href="https://slopcop.com/pricing">See pricing</a>.</p>
+    <p class="sc-cta__title">Free checks every calendar month.</p>
+    <p class="sc-cta__body">Sign in, enable a repository, and see what your agent's last change left behind. <a href="account/credits/">Credits</a> says what a check uses, and <a href="https://slopcop.com/pricing">pricing</a> has what it costs.</p>
   </div>
   <a class="sc-button is-line" href="https://slopcop.com">Open SlopCop</a>
 </aside>

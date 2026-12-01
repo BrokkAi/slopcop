@@ -14,24 +14,23 @@ many sign-ups from one client get none, and the Credits page says why. A team
 workspace gets them once credits have been bought for it; until then its checks
 use credits, and the first team workspace you create starts with 100.
 
-**Each check after those costs 1 credit.** One credit is one US cent, so
-that is $0.01 a check, and $10 of credits buys 1,000 checks. A check is
-charged when it finishes. A check that fails is not charged, and asking again
-for a check that already ran is not charged again.
+**Each check after those costs 1 credit.** A check is charged when it
+finishes. A check that fails is not charged, and asking again for a check that
+already ran is not charged again.
 
 **Repositories are free.** Adding or enabling a repository costs nothing, and
 there is no limit on how many a workspace has.
 
 **Or the Team plan.** A team workspace can subscribe to the Team plan instead:
 every check is included for everyone in it, with no free-check limit and no
-credits used, for $24 a member a month billed annually or $30 billed monthly.
-The owner subscribes on the workspace's Credits page; see the
-[pricing page](https://slopcop.com/pricing).
+credits used, for a price per member. The owner subscribes on the workspace's
+Credits page.
 
 Credits are prepaid. The workspace's owner buys them in packs on the
 workspace's Credits page, and can have them bought automatically when the
-balance falls below an amount the owner chooses. The current prices are listed
-on the Credits page and on the [pricing page](https://slopcop.com/pricing).
+balance falls below an amount the owner chooses. What a credit costs and the
+Team plan's price are listed on the Credits page and on the
+[pricing page](https://slopcop.com/pricing).
 
 ## When credits run low
 

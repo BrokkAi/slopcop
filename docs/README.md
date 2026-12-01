@@ -22,11 +22,11 @@ The build also writes the site for language models and agents, after
 with `.md` (`/get-started/quickstart.md`). `src/llms.ts` makes all three from
 the pages' sources.
 
-`.github/workflows/docs.yml` builds and deploys the site to GitHub Pages on a
-docs change to `master`, on a `v*.*.*` tag, on a `deploy-docs`
-`repository_dispatch`, and on demand. A pull request that touches `docs/` only
-builds. The page [This documentation](src/content/docs/contribute/docs.md)
-has the details.
+`.github/workflows/docs.yml` builds the site on a docs change to `master` and on
+a pull request that touches `docs/`, and deploys it to GitHub Pages only from
+the `docs-production` branch. That branch moves with a release, so a page goes
+live with the release it describes, not when its pull request merges. The page
+[This documentation](src/content/docs/contribute/docs.md) has the details.
 
 The theme is in `src/styles/`: `tokens.css` holds every colour, face and size,
 and `slopcop.css` maps them onto Starlight. `rehype-reading.mjs` keeps a flag such

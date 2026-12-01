@@ -50,6 +50,10 @@ Every HTML page names its Markdown version with
 `<link rel="alternate" type="text/markdown">` and the index with
 `<link rel="describedby">`.
 
+An HTML comment in a page's source (`<!-- ... -->`) is a note for editors. It
+is left out of the HTML page (`docs/rehype-strip-comments.mjs`) and of all three
+Markdown forms.
+
 `docs/src/llms.ts` makes all three from the pages' sources, so there is
 nothing to keep in step by hand: a page needs a `description` and a place in
 the sidebar. A link to another page becomes the address of that page's

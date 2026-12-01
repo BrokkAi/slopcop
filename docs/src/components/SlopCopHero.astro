@@ -1,4 +1,5 @@
 ---
+import { Code } from '@astrojs/starlight/components';
 import type { StarlightRouteData } from '@astrojs/starlight/route-data';
 
 const { entry } = (Astro.locals as { starlightRoute: StarlightRouteData }).starlightRoute;
@@ -21,6 +22,13 @@ const { title = entry.data.title, tagline, actions = [] } = entry.data.hero ?? {
         </div>
       )
     }
+    {/* The one command a new reader needs, with the copy button every code block has. */}
+    <div class="sc-hero__install">
+      <Code code="npm install --global @brokkai/slopcop" lang="sh" frame="none" />
+      <p>
+        Or <a href="get-started/install/">install with pip, a shell script, or Go</a>.
+      </p>
+    </div>
   </div>
   <figure class="sc-hero__report" aria-label="A SlopCop check run from a terminal">
     <div class="sc-tag is-lead">
@@ -58,6 +66,12 @@ const { title = entry.data.title, tagline, actions = [] } = entry.data.hero ?? {
     }
     .sc-hero__lead :global(code) { font-family: var(--sc-mono); font-size: 0.86em; padding: 0.08em 0.3em; background: var(--sc-well); }
     .sc-hero__actions { display: flex; flex-wrap: wrap; gap: var(--sc-3); margin-top: var(--sc-7); }
+    /* The command does not wrap, so its column must be free to be narrower than it. */
+    .sc-hero__copy { min-width: 0; }
+    .sc-hero__install { margin-top: var(--sc-7); max-width: 30em; }
+    .sc-hero__install p { margin: var(--sc-2) 0 0; color: var(--sc-quiet); font-size: var(--sc-t-note); line-height: 20px; }
+    .sc-hero__install a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    .sc-hero__install a:hover { text-decoration-thickness: 2px; }
     .sc-hero__report { margin: 0; min-width: 0; }
     /* What the machine printed, on a tag that leads. Red is the finding's and nothing else's. */
     .sc-hero__report pre {
@@ -81,6 +95,8 @@ const { title = entry.data.title, tagline, actions = [] } = entry.data.hero ?? {
     }
     @media (max-width: 40rem) {
       .sc-hero__report pre { padding: var(--sc-4) var(--sc-4) var(--sc-5); }
+      /* Less padding, so the command fits a phone beside its copy button. */
+      .sc-hero__install :global(.expressive-code) { --ec-codePadInl: var(--sc-3); }
     }
   }
 </style>

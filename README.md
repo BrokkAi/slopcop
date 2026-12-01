@@ -673,7 +673,7 @@ reviewers run in Codex's read-only sandbox.
 CI normally uses `--mode static`. The GitHub Action (`uses: BrokkAi/slopcop@v0`)
 runs the review in the runner when asked, and `slopcop comment --report
 slopcop.json` comments a check's findings on its pull request; see
-[Gate a change in CI](https://docs.slopcop.com/checks/ci/).
+[Run checks in CI](https://docs.slopcop.com/checks/ci/).
 
 Review state and logs are under `<git-dir>/slopcop/`. `slopcop review show
 [--format human|json|sarif]` prints the latest review again, rebuilding each
