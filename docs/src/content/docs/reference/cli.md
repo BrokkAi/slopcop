@@ -439,12 +439,16 @@ every push URL of the configured remote already has (asked with `git
 ls-remote`, never the local remote-tracking refs) sends no new code and
 passes, so tagging a merged commit for a release passes from a checkout whose
 HEAD is elsewhere. Any other source commit needs a passing check of its own
-tree. A deletion (`:branch`, `--delete`) sends nothing. A push whose words do
-not say what it sends (no refspec, a bare commit id with no destination, `:`,
-`--all`, `--tags`, `--mirror`, `--follow-tags`, a force or `+`, a glob, a
-variable, a `-c` setting) is judged on HEAD's tree, as before. So is every
-push on a line with any command other than pushes, `cd` and filters of their
-output such as `tail`: the gate reads refs before the line runs, and a command
+tree. A deletion (`:branch`, `--delete`) sends nothing. `--tags` sends every
+local tag, so each tag's commit is judged the same way; `--follow-tags` with
+explicit refspecs adds only tags of commits those refspecs already send. A
+push whose words do not say what it sends (no refspec, a bare commit id with
+no destination, `:`, `--all`, `--mirror`, a force or `+`, a glob, a variable,
+a `-c` setting) is judged on HEAD's tree, as before. So is every push on a
+line with any command other than pushes, `cd`, filters of their output such
+as `tail`, and a plain `git tag <name>` at `HEAD` or a full commit id (`git tag
+v1.2.3 && git push origin v1.2.3`), whose new tag is judged on the commit it
+will name: the gate reads refs before the line runs, and any other command
 beside the push (`git tag -f v1 HEAD && git push origin v1`) may move them. A
 remote given as a URL or path is not looked up, and a remote that does not
 answer counts as not having the commit, so each source pushed to it needs a

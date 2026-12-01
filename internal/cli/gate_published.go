@@ -113,22 +113,62 @@ func pushesOnlyPublished(dir, command string) bool {
 // hasCommits reports whether the repository at url holds every commit in
 // sources.
 func hasCommits(dir, url string, sources []string) bool {
+	lacks, ok := lacksCommits(dir, url, sources)
+	return ok && len(lacks) == 0
+}
+
+// lacksCommits lists the commits in sources the repository at url does not
+// hold, from one look at it; ok is false when it cannot tell.
+func lacksCommits(dir, url string, sources []string) (map[string]bool, bool) {
 	tips, ok := remoteTips(dir, url)
-	if !ok || len(tips) == 0 {
-		return false
+	if !ok {
+		return nil, false
 	}
-	// rev-list prints nothing when every source is reachable from a tip
-	// the remote has. A tip missing locally hides nothing it reaches, so a
-	// source only it reaches is printed and the push is left to the gate.
-	var in strings.Builder
+	lacks := map[string]bool{}
+	if len(tips) == 0 {
+		for _, s := range sources {
+			lacks[s] = true
+		}
+		return lacks, true
+	}
+	// rev-list prints a commit reachable from the sources and from no tip
+	// the remote has, and stops at the first (-n1), so it prints nothing
+	// only when the remote has every source. A tip missing locally hides
+	// nothing it reaches, so a source only it reaches is printed and the
+	// push is left to the gate. Where something is missing, each source is
+	// asked on its own, against the same tips.
+	missing := func(srcs []string) (bool, bool) {
+		var in strings.Builder
+		for _, s := range srcs {
+			in.WriteString(s + "\n")
+		}
+		for _, t := range tips {
+			in.WriteString("^" + t + "\n")
+		}
+		out, err := gitx.RunInput(dir, asPushed(), []byte(in.String()), "rev-list", "-n1", "--ignore-missing", "--stdin")
+		return strings.TrimSpace(string(out)) != "", err == nil
+	}
+	some, ok := missing(sources)
+	if !ok {
+		return nil, false
+	}
+	if !some {
+		return lacks, true
+	}
+	if len(sources) == 1 {
+		lacks[sources[0]] = true
+		return lacks, true
+	}
 	for _, s := range sources {
-		in.WriteString(s + "\n")
+		one, ok := missing([]string{s})
+		if !ok {
+			return nil, false
+		}
+		if one {
+			lacks[s] = true
+		}
 	}
-	for _, t := range tips {
-		in.WriteString("^" + t + "\n")
-	}
-	out, err := gitx.RunInput(dir, asPushed(), []byte(in.String()), "rev-list", "-n1", "--ignore-missing", "--stdin")
-	return err == nil && strings.TrimSpace(string(out)) == ""
+	return lacks, true
 }
 
 // asPushed is the environment for reading objects as push sends them: a

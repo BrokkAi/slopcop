@@ -765,7 +765,9 @@ gate checks HEAD in each repository the push runs in, following `cd` and
 `git -C`. A `git push` that names its refspecs is judged on the commits it
 sends: a tag or branch whose commit the remote already has passes, as for a
 release tag of a merged commit, and any other commit needs its own tree
-checked.
+checked. This covers `git tag vX.Y.Z && git push origin vX.Y.Z` and
+`git push --tags origin`; to tag a release, use one of those forms rather than
+checking the unchanged tree, since a check with no change approves nothing.
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
 push gates for Claude Code, Codex, Grok, and Copilot CLI. A check updates existing skill

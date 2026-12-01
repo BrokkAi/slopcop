@@ -941,7 +941,7 @@ rather than allowing an unchecked push.`,
 					// words say; anything else on HEAD's tree.
 					var err error
 					if plan != nil && len(plan.targets) > 0 && onlyPushes(input.ToolInput.Command) {
-						err = gateSends(target, plan.head[target], plan.sends[target])
+						err = gateSends(target, plan.head[target], plan.sends[target], plan.tags)
 					} else {
 						err = gateTree(target)
 					}

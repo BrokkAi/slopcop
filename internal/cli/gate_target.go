@@ -633,6 +633,9 @@ type targetEval struct {
 	head    map[string]bool
 	sends   map[string][]pushSends
 	sending *pushSends
+	// tags are the tags plain `git tag` commands on the line make, in
+	// each directory they may run in (see readTagCreate).
+	tags    []plannedTag
 	c       *cmdCollector
 	targets []string
 	seen    map[string]bool
@@ -1155,6 +1158,15 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 			if w := path.Base(filepath.ToSlash(cmd.words[j])); pushWords(w, cmd.words[j+1:]) {
 				gitPushes = gitPushes || w == "git"
 				ghPushes = ghPushes || w == "gh"
+			}
+		}
+	}
+	if name == "git" && len(cmd.assigns) == 0 && !cmd.byUnknownPath() {
+		if tag := readTagCreate(cmd.args()); tag != nil {
+			for _, dir := range dirs {
+				t := *tag
+				t.dir = dir
+				e.tags = append(e.tags, t)
 			}
 		}
 	}
