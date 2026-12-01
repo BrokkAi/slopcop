@@ -685,8 +685,13 @@ func TestUnreachableServiceIsRetryable(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	baseURL := server.URL
 	server.Close()
-	client := &Client{BaseURL: baseURL}
+	waits := 0
+	client := &Client{BaseURL: baseURL, wait: func(context.Context, time.Duration) error { waits++; return nil }}
 	_, err := client.Check(context.Background(), Request{})
+	// It asks again a bounded number of times, then gives up.
+	if waits != maxDroppedAsks {
+		t.Fatalf("waits = %d, want %d", waits, maxDroppedAsks)
+	}
 	var serviceError *Error
 	if !errors.As(err, &serviceError) {
 		t.Fatalf("err = %#v, want *Error", err)
@@ -737,7 +742,8 @@ func TestDroppedResponseBodyIsUnreachable(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	_, err := (&Client{BaseURL: server.URL}).Check(context.Background(), Request{})
+	client := &Client{BaseURL: server.URL, wait: func(context.Context, time.Duration) error { return nil }}
+	_, err := client.Check(context.Background(), Request{})
 	var serviceError *Error
 	if !errors.As(err, &serviceError) || serviceError.Body.Code != ServiceUnreachable {
 		t.Fatalf("err = %v", err)
@@ -810,5 +816,155 @@ func TestRateLimitedPollOfAnAcceptedCheckIsPending(t *testing.T) {
 	}
 	if asked != 2 {
 		t.Errorf("asked %d times", asked)
+	}
+}
+
+// dropConnection closes the connection without an answer, as a server does
+// when a deploy stops it mid-wait.
+func dropConnection(t *testing.T, w http.ResponseWriter) {
+	t.Helper()
+	conn, _, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		t.Fatalf("hijack: %v", err)
+	}
+	conn.Close()
+}
+
+const cleanCheck = `{"status": "clean", "baseCommit": "0123456789abcdef0123456789abcdef01234567", "summary": {}}`
+
+func TestCheckAsksAgainWhenADeployDropsTheConnection(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if requests == 1 {
+			dropConnection(t, w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(cleanCheck))
+	}))
+	defer server.Close()
+
+	var waits []time.Duration
+	client := &Client{BaseURL: server.URL, wait: func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	}}
+	response, err := client.Check(context.Background(), Request{})
+	if err != nil || response.Status != StatusClean {
+		t.Fatalf("Check = %+v, %v", response, err)
+	}
+	if requests != 2 || len(waits) != 1 || waits[0] != defaultRetryAfter {
+		t.Fatalf("requests = %d, waits = %v", requests, waits)
+	}
+}
+
+func TestCheckRidesOutAGatewayErrorBetweenRunningAnswers(t *testing.T) {
+	const checkID = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Method+" "+r.URL.Path)
+		switch len(seen) {
+		case 1:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code": "check_running", "message": "Still running.", "retryable": true, "checkId": "` + checkID + `"}`))
+		case 2:
+			// The gateway's own answer while the server behind it restarts.
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte("upstream connect error or disconnect/reset before headers"))
+		case 3:
+			// A gateway with no server ready behind it yet.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("no healthy upstream"))
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(cleanCheck))
+		}
+	}))
+	defer server.Close()
+
+	var waits []time.Duration
+	client := &Client{BaseURL: server.URL, wait: func(_ context.Context, delay time.Duration) error {
+		waits = append(waits, delay)
+		return nil
+	}}
+	response, err := client.Check(context.Background(), Request{Change: "ZGlmZg=="})
+	if err != nil || response.Status != StatusClean {
+		t.Fatalf("Check = %+v, %v", response, err)
+	}
+	// Every ask after the first is by id: the change is never sent again.
+	want := []string{"POST /v1/check", "GET /v1/check/" + checkID, "GET /v1/check/" + checkID, "GET /v1/check/" + checkID}
+	if strings.Join(seen, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("requests = %q", seen)
+	}
+	if len(waits) != 3 || waits[1] != 2*time.Second || waits[2] != defaultRetryAfter {
+		t.Fatalf("waits = %v", waits)
+	}
+}
+
+func TestCheckGivesUpAfterTooManyDroppedAsksInARow(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusGatewayTimeout)
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, wait: func(context.Context, time.Duration) error { return nil }}
+	_, err := client.Check(context.Background(), Request{})
+	var serviceError *Error
+	if !errors.As(err, &serviceError) || serviceError.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("err = %v", err)
+	}
+	if requests != maxDroppedAsks+1 {
+		t.Fatalf("requests = %d, want %d", requests, maxDroppedAsks+1)
+	}
+}
+
+func TestCheckDoesNotRetryTheServicesOwnRefusal(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code": "analysis_unavailable", "message": "Not now.", "remedy": "Later."}`))
+	}))
+	defer server.Close()
+
+	client := &Client{BaseURL: server.URL, wait: func(context.Context, time.Duration) error {
+		t.Fatal("waited on the service's own refusal")
+		return nil
+	}}
+	_, err := client.Check(context.Background(), Request{})
+	var serviceError *Error
+	if !errors.As(err, &serviceError) || serviceError.Body.Code != "analysis_unavailable" || requests != 1 {
+		t.Fatalf("err = %v, requests = %d", err, requests)
+	}
+}
+
+func TestCheckDroppedAfterAcceptanceAtTheDeadlineIsPending(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		if requests == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code": "check_running", "message": "Still running.", "retryable": true}`))
+			return
+		}
+		dropConnection(t, w)
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	client := &Client{BaseURL: server.URL, wait: func(context.Context, time.Duration) error { return nil }}
+	_, err := client.Check(ctx, Request{})
+	var pending *Pending
+	if !errors.As(err, &pending) {
+		t.Fatalf("err = %v, want *Pending: the service has the check", err)
 	}
 }

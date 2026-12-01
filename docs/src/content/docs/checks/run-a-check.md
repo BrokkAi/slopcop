@@ -283,7 +283,10 @@ uses the default.
 While the analysis runs, the service answers `check_running` and the CLI waits
 the interval it names and asks again, until `--timeout` runs out. It asks by
 the check's id, so the change is sent only once, and every ask attaches to the
-same running check. If it is still running then, the CLI exits
+same running check. If an ask gets no answer from the service, such as a
+connection dropped while the service is being updated, or a gateway's own
+`502`, `503` or `504`, the CLI asks again a few seconds later, up to three
+times in a row, before it reports the failure. If it is still running then, the CLI exits
 `3`, prints the service's message and remedy on stderr, and in `json` prints a
 `pending` report. Running the same check again picks up the same analysis: an
 identical request by the same login within an hour attaches to it rather than
