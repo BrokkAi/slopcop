@@ -415,7 +415,9 @@ in Copilot CLI. It blocks `git push`, `gh pr create`, and the GitHub MCP tools t
 open a pull request until HEAD's tree has a passing check or valid override,
 and names a proposed override for that tree when one waits for a person. It
 also blocks `slopcop override --accept` from the agent; a `--reason` that
-quotes it is text and passes. An
+quotes it is text and passes, as does a heredoc of data, such as a Python or
+Node edit script that starts no process. A heredoc fed to a shell, `bash -c`,
+`eval` and a command substitution still count. An
 approval from a review-only check (`--mode ai`) lets the tree through only
 while the static half cannot run (no origin, no login, or origin has no
 branches yet). A
