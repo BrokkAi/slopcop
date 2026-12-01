@@ -36,7 +36,7 @@ export const sidebar = [
       { label: 'Output formats', slug: 'checks/output-formats' },
       { label: 'False positives', slug: 'checks/false-positives' },
       { label: 'Repository rules', slug: 'checks/repository-rules' },
-      { label: 'Gate a change in CI', slug: 'checks/ci' },
+      { label: 'Run checks in CI', slug: 'checks/ci' },
       { label: 'Check pull requests', slug: 'checks/pull-requests' },
     ],
   },

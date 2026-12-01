@@ -15,6 +15,8 @@ lines that prove it. A local review finding is a model judgment.
 It is built to run inside a coding agent's loop. The agent edits, runs
 `slopcop`, reads what came back, fixes it, and checks again, all before you
 push. The same command gates a change in CI.
+[How a check works](/agents/overview/#how-a-check-works) follows one check
+from the agent's edit to the report.
 
 ## The pieces
 

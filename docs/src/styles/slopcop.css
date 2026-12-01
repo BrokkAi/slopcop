@@ -297,19 +297,6 @@ footer .meta a:hover { color: var(--sc-fg); }
 .sc-section a:not([class]):hover { text-decoration-thickness: 2px; }
 .sc-section code { font-family: var(--sc-mono); font-size: .86em; padding: .08em .3em; background: var(--sc-well); }
 
-/* How a check works: four facts between hairlines, each with its place beside it. */
-.sc-steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--sc-8); margin: var(--sc-7) 0 0; padding: 0; list-style: none; }
-.sc-steps > li { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 0 var(--sc-4); align-items: baseline; margin: 0; padding: var(--sc-4) 0 26px; border-top: 1px solid var(--sc-hair); }
-.sc-steps small { grid-row: span 2; color: var(--sc-quiet); font-size: var(--sc-t-note); line-height: 25px; font-variant-numeric: tabular-nums; }
-.sc-steps h3 { margin: 0; font-size: var(--sc-t-item); line-height: 1.25; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; color: var(--sc-fg); }
-.sc-steps p { margin: 6px 0 0; max-width: 26em; color: var(--sc-quiet); font-size: var(--sc-t-small); line-height: 1.45; }
-/* The last line of the steps: it closes the list, so it has no rule of its own and sits in the last step's
-   column of text. */
-.sc-loop { margin: 0 0 0 calc(50% + var(--sc-8) / 2 + 160px + var(--sc-4)); color: var(--sc-quiet); font-size: var(--sc-t-small); line-height: 1.45; }
-@media (max-width: 64rem) { .sc-steps { grid-template-columns: 1fr; } .sc-loop { margin-inline-start: calc(160px + var(--sc-4)); } }
-/* On a phone the place sits over the fact, as the system's labelled lines do. */
-@media (max-width: 40rem) { .sc-loop { margin-inline-start: 0; } .sc-steps > li { grid-template-columns: 1fr; } .sc-steps small { grid-row: auto; margin-bottom: var(--sc-1); line-height: 20px; } }
-
 /* Card grids. */
 .sc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sc-4); margin-top: var(--sc-7); }
 @media (max-width: 64rem) { .sc-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

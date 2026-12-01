@@ -123,13 +123,13 @@ diff, and a binary file holds no finding's line.
 ## What it costs
 
 A pull request check costs what any check costs: it uses one of the
-workspace's 1,000 free checks each calendar month, then credits. The
+workspace's free checks for the calendar month, then credits. The
 repository itself is free. See [Credits and what it costs](/account/credits/)
 and the [pricing page](https://slopcop.com/pricing).
 
 ## Compared with CI
 
-[Gate a change in CI](/checks/ci/) runs the CLI in your own workflow, with
+[Run checks in CI](/checks/ci/) runs the CLI in your own workflow, with
 your choice of `--fail-on`, rules, and output formats. Pull request checks need
 no workflow, token, or clone, and always use the CLI's defaults: every rule,
 and the repository's threshold, else `--fail-on finding`.
