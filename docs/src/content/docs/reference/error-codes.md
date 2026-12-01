@@ -36,7 +36,7 @@ is added by the check.
 | `repo_not_indexed` | 4 | The service has no clone of the repository yet. A public one is cloned on first use; a private one needs the [GitHub App or a provider connection](/account/private-repositories/). |
 | `app_not_installed` | 4 | Install the SlopCop GitHub App on the repository's owner, at the printed `installUrl`. |
 | `app_no_repo_access` | 4 | The App is installed but this repository is not selected for it. |
-| `gitlab_not_connected` | 4 | The workspace has no GitLab connection, or it needs reconnecting, in the web app. |
+| `gitlab_not_connected` | 4 | The workspace has no usable GitLab connection for this private project: there is none, GitLab refused it, or it cannot read the project. A workspace owner or manager connects GitLab again in the web app. |
 | `bitbucket_not_added` | 4 | The Bitbucket repository is not public and the workspace has not added it. Add it on the web app's Repositories page; see [Private repositories](/account/private-repositories/#bitbucket-cloud). The answer is the same whether or not the repository exists. |
 | `bitbucket_not_connected` | 4 | The workspace has no usable Bitbucket connection for this private repository: it is gone, Bitbucket refused it, or it cannot read the repository. A workspace owner or manager connects Bitbucket again in the web app. |
 | `no_access` | 4 | Your account cannot read the repository, or has not authorized SlopCop with the provider. |
