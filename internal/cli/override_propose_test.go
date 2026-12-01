@@ -451,3 +451,39 @@ func TestAcceptedLineSaysToCommitADirtyTree(t *testing.T) {
 		t.Fatalf("line = %q", line)
 	}
 }
+
+// A checkout whose own review is already accepted still names a proposal
+// that waits in another worktree.
+func TestAlreadyAcceptedNamesAProposalInAnotherWorktree(t *testing.T) {
+	isolateUserConfig(t)
+	repo, _ := reviewedRepo(t)
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(parent, "wt")
+	runGit(t, repo, "worktree", "add", "--detach", worktree)
+	worktree = runGit(t, worktree, "rev-parse", "--show-toplevel")
+	store, err := review.OpenStore(worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verdict := review.Verdict{Status: review.StatusFindings, Capture: review.Capture{Tree: runGit(t, worktree, "rev-parse", "HEAD^{tree}")}, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusFindings, Text: reviewReply},
+	}}
+	err = store.Save(review.Record{Mode: "ai", Verdict: verdict})
+	store.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", worktree, "--propose", "--reason", "wrong there"); code != 0 {
+		t.Fatalf("propose in the worktree: %s", stderr)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--reason", "accepted here"); code != 0 {
+		t.Fatalf("override here: %s", stderr)
+	}
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--accept")
+	if code != exitAcceptAlreadyAccepted || !strings.Contains(stderr, "waits in worktree "+worktree+": accept it with `"+acceptCommandFor(worktree)+"`") {
+		t.Fatalf("accept here: exit = %d, stderr = %q", code, stderr)
+	}
+}

@@ -456,7 +456,7 @@ func acceptRefusal(repo string, err error) error {
 	case errors.Is(err, review.ErrProposalStale):
 		code = exitAcceptReviewChanged
 	case errors.Is(err, review.ErrAlreadyAccepted):
-		return codedError{exitAcceptAlreadyAccepted, err}
+		code = exitAcceptAlreadyAccepted
 	default:
 		return err
 	}
