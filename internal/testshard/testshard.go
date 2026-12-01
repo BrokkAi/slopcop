@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -79,8 +80,21 @@ func Run() (int, bool) {
 	if len(shards) < 2 {
 		return 0, false
 	}
-	return runShards(shards), true
+	return runShards(shards, testLogFile()), true
 }
+
+// testLogFile is the file go test asked this binary to log the files and
+// environment variables the tests read to, which decides when a cached
+// result goes stale, or "" when it asked for none.
+func testLogFile() string {
+	if f := flag.Lookup("test.testlogfile"); f != nil {
+		return f.Value.String()
+	}
+	return ""
+}
+
+// testLogHeader starts every test log, as the testing package writes it.
+const testLogHeader = "# test log\n"
 
 // shardCount is the number of processes to run: SLOPCOP_TEST_SHARDS when
 // set, else the CPU count up to maxDefault.
@@ -133,12 +147,28 @@ func split(names []string, count int) [][]string {
 // this one got, and prints each one's output whole once it ends, so the
 // output of one test is never split by another's. It returns 1 when any copy
 // failed.
-func runShards(shards [][]string) int {
+//
+// When go test asked for a test log, each copy writes its own, and the logs
+// are joined into the one go test reads, since copies sharing one file would
+// overwrite each other's records.
+func runShards(shards [][]string, testLog string) int {
 	var (
 		mu     sync.Mutex
 		failed bool
 		wg     sync.WaitGroup
 	)
+	logs := make([]string, len(shards))
+	if testLog != "" {
+		dir, err := os.MkdirTemp("", "testshard-")
+		if err != nil {
+			fmt.Fprintf(os.Stdout, "testshard: %v\n", err)
+			return 1
+		}
+		defer os.RemoveAll(dir)
+		for i := range logs {
+			logs[i] = filepath.Join(dir, fmt.Sprintf("shard-%d.log", i+1))
+		}
+	}
 	for i, names := range shards {
 		wg.Add(1)
 		go func() {
@@ -147,7 +177,16 @@ func runShards(shards [][]string) int {
 			for j, name := range names {
 				quoted[j] = regexp.QuoteMeta(name)
 			}
-			args := append(append([]string{}, os.Args[1:]...), "-test.run=^("+strings.Join(quoted, "|")+")$")
+			var args []string
+			for _, arg := range os.Args[1:] {
+				if !strings.HasPrefix(strings.TrimLeft(arg, "-"), "test.testlogfile") {
+					args = append(args, arg)
+				}
+			}
+			args = append(args, "-test.run=^("+strings.Join(quoted, "|")+")$")
+			if logs[i] != "" {
+				args = append(args, "-test.testlogfile="+logs[i])
+			}
 			command := exec.Command(os.Args[0], args...)
 			command.Env = append(os.Environ(), shardEnv+"="+strconv.Itoa(i+1))
 			var out bytes.Buffer
@@ -164,8 +203,31 @@ func runShards(shards [][]string) int {
 		}()
 	}
 	wg.Wait()
+	if testLog != "" {
+		if err := joinTestLogs(testLog, logs); err != nil {
+			fmt.Fprintf(os.Stdout, "testshard: %v\n", err)
+			failed = true
+		}
+	}
 	if failed {
 		return 1
 	}
 	return 0
+}
+
+// joinTestLogs writes the shards' test logs into one, with the variables
+// this process read to decide how to shard.
+func joinTestLogs(path string, logs []string) error {
+	var joined bytes.Buffer
+	joined.WriteString(testLogHeader)
+	joined.WriteString("getenv " + shardEnv + "\n")
+	joined.WriteString("getenv " + countEnv + "\n")
+	for _, log := range logs {
+		data, err := os.ReadFile(log)
+		if err != nil {
+			return fmt.Errorf("reading a shard's test log: %w", err)
+		}
+		joined.Write(bytes.TrimPrefix(data, []byte(testLogHeader)))
+	}
+	return os.WriteFile(path, joined.Bytes(), 0o666)
 }

@@ -133,7 +133,7 @@ func newRepo(t *testing.T, origin string) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = fmt.Fprintf(file, "[remote \"origin\"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", origin)
+		_, err = fmt.Fprintf(file, "[remote \"origin\"]\n\turl = %s\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", gitConfigValue(origin))
 		if closeErr := file.Close(); err == nil {
 			err = closeErr
 		}
@@ -142,6 +142,12 @@ func newRepo(t *testing.T, origin string) string {
 		}
 	}
 	return dir
+}
+
+// gitConfigValue quotes a value for a git config file, as git writes it, so
+// a Windows path's backslashes are not read as escapes.
+func gitConfigValue(value string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
 }
 
 var repoTemplateOnce struct {
@@ -3236,5 +3242,16 @@ func TestFailedStaticHalfStillRefusesAnOverride(t *testing.T) {
 	code, overrideOut, overrideErr := runCLI(t, "override", "--root", repo, "--reason", "the service is down")
 	if code == 0 || !strings.Contains(overrideErr, "static status failed does not allow override") {
 		t.Fatalf("override: exit = %d, stdout = %q, stderr = %q (check: %s)", code, overrideOut, overrideErr, out)
+	}
+}
+
+func TestNewRepoWritesTheOriginGitReads(t *testing.T) {
+	origin := `C:\Users\runner\AppData\Local\Temp\"quoted"\origin.git`
+	repo := newRepo(t, origin)
+	if got := runGit(t, repo, "remote", "get-url", "origin"); got != origin {
+		t.Fatalf("origin = %q, want %q", got, origin)
+	}
+	if got := runGit(t, repo, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Fatalf("branch = %q, want main", got)
 	}
 }

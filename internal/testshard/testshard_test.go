@@ -1,6 +1,8 @@
 package testshard
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -31,5 +33,28 @@ func TestShardCountReadsTheEnvironment(t *testing.T) {
 	t.Setenv(countEnv, "")
 	if got := shardCount(); got < 1 || got > maxDefault {
 		t.Errorf("default shardCount = %d, want 1 to %d", got, maxDefault)
+	}
+}
+
+func TestJoinTestLogsKeepsEveryShardsRecords(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "1.log"), filepath.Join(dir, "2.log")
+	if err := os.WriteFile(first, []byte(testLogHeader+"getenv HOME\nopen a.json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte(testLogHeader+"stat b.json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	joined := filepath.Join(dir, "joined.log")
+	if err := joinTestLogs(joined, []string{first, second}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(joined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := testLogHeader + "getenv " + shardEnv + "\ngetenv " + countEnv + "\ngetenv HOME\nopen a.json\nstat b.json\n"
+	if string(got) != want {
+		t.Fatalf("joined log = %q, want %q", got, want)
 	}
 }
