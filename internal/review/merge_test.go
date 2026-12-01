@@ -273,3 +273,21 @@ func TestAMergedFindingIsReraisedWhenAnyRepeatedWordingWasFixed(t *testing.T) {
 		}
 	}
 }
+
+func TestARecountKeepsTheRepeatOfAnyReviewersFinding(t *testing.T) {
+	// A review saved before findings were merged recorded a repeat of the
+	// second reviewer's finding only.
+	v := reviewOf([]string{"1-terra", "2-sol"}, releaseRace, sameRace)
+	sol := parsedOne(t, "2-sol", sameRace)
+	v.Convergence = &Convergence{Round: 2, New: 1, StillOpen: 1, Repeats: []RepeatedFinding{
+		{ID: sol.ID, Reviewer: "2-sol", Round: 1, Of: "rv-0123456789ab"},
+	}}
+	v.recount()
+	merged := v.Findings()
+	if c := v.Convergence; len(merged) != 1 || c.New != 0 || c.StillOpen != 1 || len(c.Repeats) != 1 {
+		t.Fatalf("convergence = %+v", c)
+	}
+	if r, ok := v.Convergence.RepeatOf(merged[0]); !ok || r.Round != 1 || r.Of != "rv-0123456789ab" {
+		t.Fatalf("repeat = %+v, %v", r, ok)
+	}
+}
