@@ -2935,3 +2935,171 @@ func TestIncompletePoliciesNamedOnStderr(t *testing.T) {
 		t.Errorf("human: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 }
+
+// TestRateLimitedStaticHalfNeedsAPerson covers BrokkAi/slopcop#284: a
+// static half the service rate-limited checked nothing, and the check says
+// how long the service asked to wait. The limit says nothing about the
+// change, but the CLI cannot tell what the service knows of the tree, so an
+// agent's override is refused and a person may accept a proposal, whether
+// the limit hit the check or the repository lookup before it.
+func TestRateLimitedStaticHalfNeedsAPerson(t *testing.T) {
+	limited := func(w http.ResponseWriter) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"This check was rate limited.","remedy":"Wait and retry.","retryable":true}`))
+	}
+	for _, tc := range []struct {
+		name string
+		// lookupLimited limits every request, the repository lookup
+		// included; otherwise only the check is limited.
+		lookupLimited bool
+	}{
+		{"only the check", false},
+		{"the lookup too", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateUserConfig(t)
+			realRepositoryCheck(t)
+			t.Setenv("SLOPCOP_TOKEN", "secret")
+			repo := newRepo(t, "https://github.com/Acme/widgets.git")
+			writeFile(t, repo, "README.md", "changed\n")
+			t.Setenv("SLOPCOP_FAKE_ACP", "1")
+			cfg := config.Config{Mode: "both", Review: &config.Review{Reviewers: []string{"terra"}, Adapters: map[string]config.Adapter{"codex": {Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=clean"}}}}}
+			if _, err := config.Save(cfg); err != nil {
+				t.Fatal(err)
+			}
+			var serviceURL string
+			if tc.lookupLimited {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { limited(w) }))
+				t.Cleanup(server.Close)
+				serviceURL = server.URL
+			} else {
+				server, _ := accountService(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+					if r.URL.Path != "/v1/check" {
+						t.Errorf("unexpected POST %s", r.URL.Path)
+					}
+					limited(w)
+				})
+				serviceURL = server.URL
+			}
+			installUserGate(t)
+
+			code, out, stderr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "json", "--timeout", "50ms")
+			var doc struct {
+				Approved          bool   `json:"approved"`
+				Code              string `json:"code"`
+				Retryable         bool   `json:"retryable"`
+				RetryAfterSeconds int    `json:"retryAfterSeconds"`
+			}
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatalf("exit %d: %v: %s %s", code, err, out, stderr)
+			}
+			if doc.Approved || doc.Code != "rate_limited" || !doc.Retryable || doc.RetryAfterSeconds != 60 {
+				t.Fatalf("json = %+v: %s", doc, out)
+			}
+			for _, want := range []string{
+				"The service asks to wait 60 seconds before trying again.",
+				"the service rate-limited the static check, so it checked nothing",
+				"`slopcop override --propose --reason",
+			} {
+				if !strings.Contains(stderr, want) {
+					t.Errorf("stderr lacks %q: %s", want, stderr)
+				}
+			}
+
+			_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "human", "--timeout", "50ms")
+			if want := "may not be pushed yet: the service rate-limited the static check, so it checked nothing; wait and run the check again, and if the limit lasts, propose an override with slopcop override --propose for the user to accept."; !strings.Contains(humanErr, want) {
+				t.Fatalf("push line: want %q in %s", want, humanErr)
+			}
+
+			reason := "both reviewers are clean and the service is rate-limiting every check"
+			code, overrideOut, overrideErr := runCLI(t, "override", "--root", repo, "--reason", reason)
+			if code == 0 || !strings.Contains(overrideErr, "only a person may accept the tree") {
+				t.Fatalf("an agent override accepted a rate-limited tree: exit = %d, stdout = %q, stderr = %q", code, overrideOut, overrideErr)
+			}
+			if code, proposeOut, proposeErr := runCLI(t, "override", "--root", repo, "--propose", "--reason", reason); code != 0 {
+				t.Fatalf("propose: exit = %d, stdout = %q, stderr = %q", code, proposeOut, proposeErr)
+			}
+			code, acceptOut, acceptErr := runCLI(t, "override", "--root", repo, "--accept")
+			if code != 0 || !strings.Contains(acceptOut, "accepted the static check the service rate-limited for tree") {
+				t.Fatalf("accept: exit = %d, stdout = %q, stderr = %q", code, acceptOut, acceptErr)
+			}
+			tree, err := gitx.WorkingTreeID(repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := review.Reviewed(repo, tree); err != nil || !ok {
+				t.Fatalf("tree not approved after the person accepted: %v %v", ok, err)
+			}
+		})
+	}
+}
+
+// TestRateLimitedRerunOfAPendingCheckStaysPending: a hosted check an earlier
+// run left running may still report findings, so a rerun the service
+// rate-limits is pending too, and no override accepts the tree.
+func TestRateLimitedRerunOfAPendingCheckStaysPending(t *testing.T) {
+	isolateUserConfig(t)
+	realRepositoryCheck(t)
+	t.Setenv("SLOPCOP_TOKEN", "secret")
+	repo := newRepo(t, "https://github.com/Acme/widgets.git")
+	writeFile(t, repo, "README.md", "changed\n")
+	t.Setenv("SLOPCOP_FAKE_ACP", "1")
+	cfg := config.Config{Mode: "both", Review: &config.Review{Reviewers: []string{"terra"}, Adapters: map[string]config.Adapter{"codex": {Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=clean"}}}}}
+	if _, err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	posts := 0
+	server, _ := accountService(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		posts++
+		w.Header().Set("Content-Type", "application/json")
+		if posts == 1 {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code":"check_running","message":"Still running.","remedy":"Wait.","retryable":true}`))
+			return
+		}
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"This check was rate limited.","remedy":"Wait and retry.","retryable":true}`))
+	})
+	for run, want := range []int{service.ExitPending, service.ExitPending, service.ExitPending} {
+		code, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "5s")
+		if code != want || strings.Contains(stderr, "slopcop override") {
+			t.Fatalf("run %d: exit = %d, want %d: %s %s", run+1, code, want, out, stderr)
+		}
+	}
+	code, overrideOut, overrideErr := runCLI(t, "override", "--root", repo, "--reason", "the service is rate-limiting every check")
+	if code == 0 {
+		t.Fatalf("an override accepted a tree whose hosted check is still running: %s %s", overrideOut, overrideErr)
+	}
+}
+
+// TestFailedStaticHalfStillRefusesAnOverride keeps the rule for a static
+// half that failed for any reason other than a rate limit.
+func TestFailedStaticHalfStillRefusesAnOverride(t *testing.T) {
+	isolateUserConfig(t)
+	t.Setenv("SLOPCOP_TOKEN", "secret")
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "README.md", "changed\n")
+	t.Setenv("SLOPCOP_FAKE_ACP", "1")
+	cfg := config.Config{Mode: "both", Review: &config.Review{Reviewers: []string{"terra"}, Adapters: map[string]config.Adapter{"codex": {Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=clean"}}}}}
+	if _, err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":"service_unavailable","message":"The service is unavailable.","remedy":"Retry.","retryable":true}`))
+	}))
+	defer server.Close()
+	_, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms")
+	if strings.Contains(stderr, "slopcop override") {
+		t.Errorf("an unavailable service offers an override: %s", stderr)
+	}
+	code, overrideOut, overrideErr := runCLI(t, "override", "--root", repo, "--reason", "the service is down")
+	if code == 0 || !strings.Contains(overrideErr, "static status failed does not allow override") {
+		t.Fatalf("override: exit = %d, stdout = %q, stderr = %q (check: %s)", code, overrideOut, overrideErr, out)
+	}
+}

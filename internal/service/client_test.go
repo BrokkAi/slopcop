@@ -741,3 +741,72 @@ func TestDroppedResponseBodyIsUnreachable(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A refusal keeps the wait its Retry-After names, in seconds or as a date,
+// unbounded, and says it in the remedy text.
+func TestErrorKeepsTheNamedRetryAfter(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{"", 0},
+		{"900", 15 * time.Minute},
+		{"-3", 0},
+		{"soon", 0},
+		{now.Add(2 * time.Minute).Format(http.TimeFormat), 2 * time.Minute},
+		{now.Add(-time.Minute).Format(http.TimeFormat), 0},
+	} {
+		header := http.Header{}
+		if tc.header != "" {
+			header.Set("Retry-After", tc.header)
+		}
+		if got := namedRetryAfter(header, now); got != tc.want {
+			t.Errorf("Retry-After %q = %v, want %v", tc.header, got, tc.want)
+		}
+	}
+	header := http.Header{"Retry-After": {"45"}}
+	failure := decodeError(http.StatusTooManyRequests, header,
+		[]byte(`{"code":"rate_limited","message":"This check was rate limited.","remedy":"Wait and retry.","retryable":true}`))
+	if failure.RetryAfterSeconds() != 45 {
+		t.Errorf("RetryAfterSeconds = %d", failure.RetryAfterSeconds())
+	}
+	if want := "This check was rate limited.\nWait and retry.\nThe service asks to wait 45 seconds before trying again."; failure.RemedyText() != want {
+		t.Errorf("RemedyText = %q", failure.RemedyText())
+	}
+}
+
+// A check the service accepted is still running when asking for it is
+// rate-limited: the service may yet report findings, so it is pending, with
+// the wait the service named, not a refusal an override could accept.
+func TestRateLimitedPollOfAnAcceptedCheckIsPending(t *testing.T) {
+	const checkID = "6f1c2a7e-3b4d-4e5f-8a9b-0c1d2e3f4a5b"
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.Header().Set("Content-Type", "application/json")
+		if asked == 1 {
+			w.Header().Set("Retry-After", "5")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code": "check_running", "message": "Still running.", "remedy": "Wait.", "retryable": true, "checkId": "` + checkID + `"}`))
+			return
+		}
+		w.Header().Set("Retry-After", "40")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code": "rate_limited", "message": "Too many requests.", "remedy": "Wait and retry.", "retryable": true}`))
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "secret", "", 0)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	client.wait = func(context.Context, time.Duration) error { return nil }
+	_, err = client.Check(context.Background(), Request{Change: "ZGlmZg=="})
+	var pending *Pending
+	if !errors.As(err, &pending) || pending.RetryAfter != 40 {
+		t.Fatalf("Check error = %#v, want pending after 40 seconds", err)
+	}
+	if asked != 2 {
+		t.Errorf("asked %d times", asked)
+	}
+}

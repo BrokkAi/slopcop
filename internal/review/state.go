@@ -228,9 +228,30 @@ func (s *Store) saveOn(branch string, r Record) error {
 	return s.write("last.json", r)
 }
 
+// NotRun is why a blocking static half checked nothing, for an override to
+// accept: StaticRan when it did run, or it blocks for a finding.
+type NotRun string
+
+const (
+	// StaticRan is a static half that ran, or blocks for a reason of its own.
+	StaticRan NotRun = ""
+	// StaticRunFailed is a static half whose analyzer run failed.
+	StaticRunFailed NotRun = "run_failed"
+	// StaticRateLimited is a static half the service refused with
+	// rate_limited. The limit says nothing about the change, but nor does
+	// it say what the service knows of it: an earlier check of the tree may
+	// still be running or have found something, and the workspace may not
+	// check the repository at all. So only a person may accept it.
+	StaticRateLimited NotRun = "rate_limited"
+)
+
+// ErrRateLimitedNeedsPerson refuses an agent's override of a tree whose
+// static half the service rate-limited: only a person may accept it.
+var ErrRateLimitedNeedsPerson = errors.New("the service rate-limited the static check, so it checked nothing and only a person may accept the tree: wait and run `slopcop check` again, or propose it with `slopcop override --propose --reason \"...\"` for them to accept")
+
 // SetStatic records the hosted half's exit and status for override checks.
-// runFailed says the half blocks only because an analyzer run failed.
-func (s *Store) SetStatic(code int, status string, blocks, runFailed bool) error {
+// notRun says the half blocks only because it checked nothing, and why.
+func (s *Store) SetStatic(code int, status string, blocks bool, notRun NotRun) error {
 	r, err := s.Last()
 	if err != nil {
 		return err
@@ -241,7 +262,11 @@ func (s *Store) SetStatic(code int, status string, blocks, runFailed bool) error
 	r.StaticExit = &code
 	r.StaticStatus = status
 	r.StaticBlocksPush = blocks
-	r.StaticRunFailed = blocks && runFailed
+	r.StaticRunFailed = blocks && notRun != StaticRan
+	r.StaticNotRun = StaticRan
+	if r.StaticRunFailed {
+		r.StaticNotRun = notRun
+	}
 	return s.write("last.json", *r)
 }
 
@@ -297,7 +322,8 @@ type overrideLogEntry struct {
 }
 
 // StaticRunFailedOnly says the record's static half blocks the push only
-// because an analyzer run failed, which an override may accept.
+// because it checked nothing: its analyzer run failed, which an override may
+// accept, or the service rate-limited it, which only a person may.
 func (r Record) StaticRunFailedOnly() bool {
 	return r.StaticExit != nil && r.StaticBlocksPush && r.StaticRunFailed
 }
@@ -305,14 +331,17 @@ func (r Record) StaticRunFailedOnly() bool {
 // Override logs a justified acceptance, keeps the reason for later rounds,
 // and marks only the reviewed tree approved. It accepts the findings of a
 // complete review, and a static half that blocks only because its analyzer
-// run failed when the review passed or its findings are accepted with it.
+// run failed when the review passed or its findings are accepted with it. A
+// static half the service rate-limited needs a person: Propose and Accept.
 func (s *Store) Override(reason, currentTree string) error {
 	return s.override(reason, currentTree, nil)
 }
 
 // overridable returns the latest record when an override may accept it for
-// currentTree, and why not otherwise. It writes nothing.
-func (s *Store) overridable(currentTree string) (*Record, error) {
+// currentTree, and why not otherwise. It writes nothing. forPerson says the
+// override is a person's decision: a proposal for them to accept, or their
+// acceptance of one.
+func (s *Store) overridable(currentTree string, forPerson bool) (*Record, error) {
 	r, err := s.Last()
 	if err != nil {
 		return nil, err
@@ -335,6 +364,9 @@ func (s *Store) overridable(currentTree string) (*Record, error) {
 		return nil, ErrStaticRequired
 	}
 	runFailed := r.StaticRunFailedOnly()
+	if runFailed && r.StaticNotRun == StaticRateLimited && !forPerson {
+		return nil, ErrRateLimitedNeedsPerson
+	}
 	if r.StaticExit != nil && r.StaticBlocksPush && !runFailed {
 		if r.StaticStatus == "findings" {
 			return nil, errors.New("static finding at or above the push block level does not allow override")
@@ -403,7 +435,7 @@ func (s *Store) override(reason, currentTree string, proposal *AcceptedProposal)
 	if strings.TrimSpace(reason) == "" {
 		return errors.New("override requires a nonempty reason")
 	}
-	r, err := s.overridable(currentTree)
+	r, err := s.overridable(currentTree, proposal != nil)
 	if err != nil {
 		return err
 	}

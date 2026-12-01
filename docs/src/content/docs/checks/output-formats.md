@@ -170,7 +170,9 @@ the filtered scope actually reviewed.
 
 A failed check prints `{"status": "failed", "code": …, "message": …,
 "remedy": …, "retryable": …}`, plus `installUrl` or `topUpUrl` when the service
-sent one, and `sizeBreakdown` for `repository_too_large`. A check still running at `--timeout` prints `{"status": "pending",
+sent one, `retryAfterSeconds` when the service named how long to wait before
+retrying (as it does for `rate_limited`; SARIF carries it as
+`slopcop.retryAfterSeconds`), and `sizeBreakdown` for `repository_too_large`. A check still running at `--timeout` prints `{"status": "pending",
 "retryAfter": 5, "message": …, "remedy": …}`. `--if-enabled` with a disabled
 repository prints `{"status": "skipped", "code": "repository_not_enabled",
 "state": …, "repository": …, "message": …}` and exits `0`, because it sent

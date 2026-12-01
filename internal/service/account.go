@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 )
 
 const (
@@ -189,25 +190,25 @@ func (c *Client) SetPullRequestChecks(ctx context.Context, repositoryID string, 
 }
 
 func (c *Client) read(ctx context.Context, path string, into any) error {
-	status, _, payload, err := c.getJSON(ctx, path)
+	status, header, payload, err := c.getJSON(ctx, path)
 	if err != nil {
 		return err
 	}
-	return decodeAnswer(status, path, payload, into)
+	return decodeAnswer(status, header, path, payload, into)
 }
 
 func (c *Client) write(ctx context.Context, path string, body, into any) error {
-	status, _, payload, err := c.postJSON(ctx, path, body)
+	status, header, payload, err := c.postJSON(ctx, path, body)
 	if err != nil {
 		return err
 	}
-	return decodeAnswer(status, path, payload, into)
+	return decodeAnswer(status, header, path, payload, into)
 }
 
 // decodeAnswer decodes a 2xx body into into, and anything else into *Error.
-func decodeAnswer(status int, path string, payload []byte, into any) error {
+func decodeAnswer(status int, header http.Header, path string, payload []byte, into any) error {
 	if status < 200 || status >= 300 {
-		return decodeError(status, payload)
+		return decodeError(status, header, payload)
 	}
 	if err := json.Unmarshal(payload, into); err != nil {
 		return fmt.Errorf("decode %s response: %w", path, err)

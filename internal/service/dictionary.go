@@ -101,12 +101,12 @@ func (c *Client) RemoveDictionaryWord(ctx context.Context, word string) error {
 		return fmt.Errorf("%q is not a dictionary word", word)
 	}
 	path := dictionaryPath + "/" + url.PathEscape(word)
-	status, _, payload, err := c.send(ctx, http.MethodDelete, path, nil)
+	status, header, payload, err := c.send(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return err
 	}
 	if status < 200 || status >= 300 {
-		return decodeError(status, payload)
+		return decodeError(status, header, payload)
 	}
 	return nil
 }

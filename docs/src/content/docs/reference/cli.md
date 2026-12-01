@@ -138,6 +138,17 @@ same state as `active`,
 `url`, `fullName`, `provider`, `id`, `enabled`, and `active`. Exits `2` when
 the checkout has no `origin`, or the service cannot answer.
 
+When the service refuses, as when it rate-limits the login, or cannot be
+reached, `status` still prints what it knows without it: the repository with
+state `unknown`, the workspace it would choose and why, whether this machine
+is signed in, and the service, with a `Remote` line saying why the service's
+half is missing. `json` then has `service`, `signedIn`, `workspaceSource`,
+`workspaceChosen` (`id`, `name`) when the workspace is not the login's own,
+`account` and `workspace` when the service answered whoami first,
+`repository`, and `unavailable` (`code`, `message`, `remedy`, `retryable`,
+and `retryAfterSeconds` when the service named a wait). The service's message
+and remedy are on stderr and it exits `2`.
+
 `Plan` is the plan of the workspace shown. The service tells a login the plan
 of the workspace it is bound to and no other, so when the workspace shown is
 another one (chosen by `--workspace`, `SLOPCOP_WORKSPACE` or a mapping) there
@@ -212,6 +223,13 @@ marks the default. Run it before a check when it matters which workspace pays.
 | Flag | Meaning |
 | --- | --- |
 | `--format human\|json` | output format (default `human`); `json` has `service`, `account`, `workspace`, `plan`, `services`, and `checkout` in a mapped checkout |
+
+When the service refuses, as when it rate-limits the login, or cannot be
+reached, `whoami` prints what it knows without it: whether this machine is
+signed in, the checkout's mapping, the service and any stored logins, and a
+`Remote` line saying why the account is missing. `json` then has `service`,
+`signedIn`, `checkout`, `services`, and `unavailable`, as `status` does. It
+exits `2`.
 
 ## `slopcop workspace`
 

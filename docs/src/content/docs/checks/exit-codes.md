@@ -88,7 +88,19 @@ an analyzer run without an answer, so that run checked nothing. Run the check
 again. If the run keeps failing the same way, `slopcop override --reason "..."`
 approves this tree only, with the reason recorded, when the review passed (or
 its findings are accepted with it) and no static finding blocks the push;
-stderr says so in every format. Report the failure to SlopCop too.
+stderr says so in every format. Report the failure to SlopCop too. A static
+half the service refused with `rate_limited` checked nothing either, and the
+limit says nothing about the change: wait the `retryAfterSeconds` it names and
+check again. If the limit lasts, only a person may accept the tree, beside a
+review that passed or whose findings they accept with it: `slopcop override
+--propose --reason "..."` records it for them, and they accept it with
+`slopcop override --accept`; an agent's `slopcop override --reason` refuses,
+because the CLI cannot tell what the service knows of the tree (an earlier
+check of it may still be running, or the workspace may not check the
+repository). A check the service had already accepted is pending (exit `3`),
+not refused, when asking for its result is limited, and so is a limited rerun
+of a tree whose earlier check was left pending. Any other static failure still
+refuses an override.
 A failed review, static failure, refusal, pending or unknown status never
 approves it.
 

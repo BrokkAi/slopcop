@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // ErrorBody is the closed failure contract returned by the service.
@@ -83,6 +84,9 @@ const ServiceUnreachable = "service_unreachable"
 type Error struct {
 	StatusCode int
 	Body       ErrorBody
+	// RetryAfter is the wait the answer's Retry-After header named, such as
+	// for rate_limited, and 0 when it named none.
+	RetryAfter time.Duration
 	// cause is the transport error of a request that got no answer.
 	cause error
 }
@@ -129,7 +133,33 @@ func (e *Error) RemedyText() string {
 	if topUp := strings.TrimSpace(e.Body.TopUpURL); topUp != "" {
 		lines = append(lines, topUp)
 	}
+	if wait := e.RetryAfterSeconds(); wait > 0 {
+		lines = append(lines, fmt.Sprintf("The service asks to wait %s before trying again.", waitText(wait)))
+	}
 	return strings.Join(lines, "\n")
+}
+
+// RetryAfterSeconds is RetryAfter in whole seconds, rounded up, and 0 when
+// the service named no wait.
+func (e *Error) RetryAfterSeconds() int {
+	if e.RetryAfter <= 0 {
+		return 0
+	}
+	return int((e.RetryAfter + time.Second - 1) / time.Second)
+}
+
+// waitText is a wait of seconds as a person reads it.
+func waitText(seconds int) string {
+	switch {
+	case seconds == 1:
+		return "1 second"
+	case seconds < 120:
+		return fmt.Sprintf("%d seconds", seconds)
+	case seconds < 2*3600:
+		return fmt.Sprintf("about %d minutes", (seconds+59)/60)
+	default:
+		return fmt.Sprintf("about %d hours", (seconds+3599)/3600)
+	}
 }
 
 // NeedsPerson reports whether only a person can clear this refusal.

@@ -182,22 +182,34 @@ func runStatus(cmd *cobra.Command, opts *statusOptions, serviceFlag, version str
 	if err != nil {
 		return err
 	}
-	whoami, err := client.Whoami(cmd.Context())
-	if err != nil {
-		return serviceFailure(cmd, err)
-	}
 	cfg, _ := config.Load()
 	choice := chooseWorkspace(opts.workspace, cfg, client.BaseURL, repoURL)
+	// What status knows without the service, printed when the service
+	// refuses, as when it rate-limits the login, since that is when the
+	// service, login and workspace matter most.
+	local := statusLocalReport{
+		Service:    client.BaseURL,
+		SignedIn:   client.Token != "",
+		Source:     choice.Source,
+		Chosen:     localChoice(choice),
+		Repository: localRepository(repoURL),
+	}
+	whoami, err := client.Whoami(cmd.Context())
+	if err != nil {
+		return localStatusFailure(cmd, opts.format, local, err)
+	}
+	local.Account, local.Workspace = &whoami.Account, &whoami.Workspace
 	workspace, err := chosenWorkspace(whoami, choice)
 	if err != nil {
 		return serviceFailure(cmd, err)
 	}
 	if choice.Source != sourceLogin {
 		client.Workspace = workspace.ID
+		local.Chosen = &statusWorkspaceRef{ID: workspace.ID, Name: workspace.Name}
 	}
 	repository, err := repositoryStatus(cmd.Context(), client, repoURL)
 	if err != nil {
-		return serviceFailure(cmd, err)
+		return localStatusFailure(cmd, opts.format, local, err)
 	}
 	answer := statusReport{
 		Service:    client.BaseURL,
