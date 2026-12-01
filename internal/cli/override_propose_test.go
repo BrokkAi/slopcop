@@ -344,6 +344,8 @@ func TestAcceptInAnotherWorktreeNamesWhereTheProposalWaits(t *testing.T) {
 	}
 	worktree := filepath.Join(parent, "other worktree")
 	runGit(t, repo, "worktree", "add", "--detach", worktree)
+	// As git names it: on Windows, with forward slashes.
+	worktree = runGit(t, worktree, "rev-parse", "--show-toplevel")
 	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "wrong")
 	if code != 0 {
 		t.Fatalf("propose: %s", stderr)
