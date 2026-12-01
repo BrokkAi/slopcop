@@ -542,7 +542,7 @@ func TestOverrideRules(t *testing.T) {
 		{2, "incomplete", true, true, true},
 		{1, "findings", true, true, true},
 	} {
-		if err := s.SetStatic(tc.exit, tc.status, tc.blocks, tc.runFailed); err != nil {
+		if err := s.SetStatic(tc.exit, tc.status, tc.blocks, notRunIf(tc.runFailed)); err != nil {
 			t.Fatal(err)
 		}
 		err := s.Override("reason", c.Tree)
@@ -553,7 +553,7 @@ func TestOverrideRules(t *testing.T) {
 			t.Errorf("override reason missing %s: %v", tc.status, err)
 		}
 	}
-	if err := s.SetStatic(2, "incomplete", false, false); err != nil {
+	if err := s.SetStatic(2, "incomplete", false, StaticRan); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Override("reason", c.Tree); err != nil {
@@ -576,7 +576,7 @@ func TestOverrideRules(t *testing.T) {
 	}
 	// A clean review beside a failed analyzer run: the override accepts the
 	// static half alone, and adds no round for reviewers to read.
-	if err := s.SetStatic(2, "incomplete", true, true); err != nil {
+	if err := s.SetStatic(2, "incomplete", true, StaticRunFailed); err != nil {
 		t.Fatal(err)
 	}
 	if err := Unmark(root, c.Tree); err != nil {
@@ -594,7 +594,7 @@ func TestOverrideRules(t *testing.T) {
 		t.Fatalf("failed-run override added a review round: %v %+v", err, rounds)
 	}
 	// Run failed but a blocking static finding too: still refused.
-	if err := s.SetStatic(1, "findings", true, false); err != nil {
+	if err := s.SetStatic(1, "findings", true, StaticRan); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Override("reason", c.Tree); err == nil || !strings.Contains(err.Error(), "static") {
@@ -839,4 +839,12 @@ func TestNewIntentReusesAnApprovedCleanReview(t *testing.T) {
 			}
 		})
 	}
+}
+
+// notRunIf is StaticRunFailed when failed, and StaticRan otherwise.
+func notRunIf(failed bool) NotRun {
+	if failed {
+		return StaticRunFailed
+	}
+	return StaticRan
 }

@@ -142,7 +142,7 @@ func (s *Store) Propose(reason, currentTree string) (Proposal, error) {
 		return Proposal{}, err
 	}
 	p := Proposal{ID: "op-" + hex.EncodeToString(id), Time: time.Now().UTC(), Tree: currentTree, Reason: reason}
-	r, err := s.overridable(currentTree)
+	r, err := s.overridable(currentTree, true)
 	switch {
 	case errors.Is(err, ErrUnchecked):
 		p.Unchecked = true

@@ -33,6 +33,8 @@ const (
 	// checkNotFound answers a read by id that the service cannot match to a
 	// check of this login.
 	checkNotFound = "check_not_found"
+	// rateLimited is the refusal of a request over the service's rate limit.
+	rateLimited = "rate_limited"
 	// defaultRetryAfter is the wait when check_running names none, and
 	// maxRetryAfter bounds a wait the service names.
 	defaultRetryAfter = 5 * time.Second
@@ -159,6 +161,10 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 	// byID turns off once the service doesn't know an id it gave, so a
 	// service that loses ids is asked the old way for the rest of the wait.
 	checkID, byID := "", true
+	// accepted says the service answered check_running, so it has the
+	// check: a refusal after that, such as rate_limited on asking again,
+	// leaves the check running, not unrun.
+	accepted := false
 	for {
 		var (
 			response   Response
@@ -184,9 +190,17 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 		case ctx.Err() != nil:
 			// Interrupted mid-request; the service keeps the check.
 			return Response{}, ctx.Err()
+		case accepted && errors.As(err, &serviceError) && serviceError.Body.Code == rateLimited:
+			// The service may finish the check, with findings, while
+			// it limits the asking, so the check is pending, not unrun.
+			if wait := serviceError.RetryAfterSeconds(); wait > 0 {
+				pending.RetryAfter = wait
+			}
+			return Response{}, pending
 		case !errors.As(err, &serviceError) || serviceError.Body.Code != checkRunning:
 			return Response{}, err
 		}
+		accepted = true
 		if byID {
 			checkID = serviceError.Body.CheckID
 		}
@@ -264,7 +278,7 @@ func (c *Client) pollOnce(ctx context.Context, checkID, failOn, certainty string
 // checkAnswer decodes one answer to a check, posted or asked for by id.
 func checkAnswer(status int, header http.Header, payload []byte) (Response, time.Duration, error) {
 	if status < 200 || status >= 300 {
-		return Response{}, retryAfter(header), decodeError(status, payload)
+		return Response{}, retryAfter(header), decodeError(status, header, payload)
 	}
 
 	var decoded Response
@@ -429,12 +443,12 @@ func (c *Client) Unignore(ctx context.Context, findingID string) (IgnoreResponse
 }
 
 func (c *Client) postFinding(ctx context.Context, path, name, findingID string) (IgnoreResponse, error) {
-	status, _, payload, err := c.postJSON(ctx, path, IgnoreRequest{FindingID: findingID})
+	status, header, payload, err := c.postJSON(ctx, path, IgnoreRequest{FindingID: findingID})
 	if err != nil {
 		return IgnoreResponse{}, err
 	}
 	if status < 200 || status >= 300 {
-		return IgnoreResponse{}, decodeError(status, payload)
+		return IgnoreResponse{}, decodeError(status, header, payload)
 	}
 	var decoded IgnoreResponse
 	if err := json.Unmarshal(payload, &decoded); err != nil {
@@ -491,12 +505,12 @@ type IgnoredBy struct {
 // failures come back as *Error.
 func (c *Client) Ignores(ctx context.Context, repoURL string, page int) (IgnoreList, error) {
 	query := url.Values{"repoUrl": {repoURL}, "page": {strconv.Itoa(page)}}
-	status, _, payload, err := c.getJSON(ctx, ignoresPath+"?"+query.Encode())
+	status, header, payload, err := c.getJSON(ctx, ignoresPath+"?"+query.Encode())
 	if err != nil {
 		return IgnoreList{}, err
 	}
 	var decoded IgnoreList
-	if err := decodeAnswer(status, ignoresPath, payload, &decoded); err != nil {
+	if err := decodeAnswer(status, header, ignoresPath, payload, &decoded); err != nil {
 		return IgnoreList{}, err
 	}
 	if decoded.Ignores == nil {
@@ -550,12 +564,12 @@ func (c *Client) RecordReviewDisposition(ctx context.Context, checkID string, di
 }
 
 func (c *Client) postReview(ctx context.Context, path string, body any) (string, error) {
-	status, _, payload, err := c.postJSON(ctx, path, body)
+	status, header, payload, err := c.postJSON(ctx, path, body)
 	if err != nil {
 		return "", err
 	}
 	if status < 200 || status >= 300 {
-		return "", decodeError(status, payload)
+		return "", decodeError(status, header, payload)
 	}
 	var answer struct {
 		Status string `json:"status"`
@@ -566,7 +580,9 @@ func (c *Client) postReview(ctx context.Context, path string, body any) (string,
 	return answer.Status, nil
 }
 
-func decodeError(status int, payload []byte) *Error {
+// decodeError builds the *Error for a non-2xx answer, keeping the wait its
+// Retry-After header names.
+func decodeError(status int, header http.Header, payload []byte) *Error {
 	var body ErrorBody
 	err := json.Unmarshal(payload, &body)
 	if known, ok := knownErrors[body.Code]; err == nil && ok && body.Message == "" {
@@ -588,5 +604,22 @@ func decodeError(status int, payload []byte) *Error {
 			body.Remedy = fmt.Sprintf("Check the service URL, then retry. Response: %s", excerpt)
 		}
 	}
-	return &Error{StatusCode: status, Body: body}
+	return &Error{StatusCode: status, Body: body, RetryAfter: namedRetryAfter(header, time.Now())}
+}
+
+// namedRetryAfter is the wait a Retry-After header names, in delta-seconds
+// or as an HTTP date, and 0 when it names none. Unlike retryAfter it is not
+// bounded: it is what to tell the caller, not how long Check sleeps.
+func namedRetryAfter(header http.Header, now time.Time) time.Duration {
+	value := strings.TrimSpace(header.Get("Retry-After"))
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(value); err == nil {
+		return time.Duration(max(seconds, 0)) * time.Second
+	}
+	if at, err := http.ParseTime(value); err == nil && at.After(now) {
+		return at.Sub(now).Round(time.Second)
+	}
+	return 0
 }

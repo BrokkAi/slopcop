@@ -691,7 +691,12 @@ explanation"`.** This accepts every finding of the last **complete** review of
 the current snapshot, only when the static half has no new findings at or
 above the push level and completed, was skipped, or did not run. It also
 accepts a static half whose analyzer run failed (`runFailures`) beside a clean
-or overridable review, for a run that keeps failing after a retry. Later
+or overridable review, for a run that keeps failing after a retry. A static
+half the service refused with `rate_limited` is different: wait the
+`retryAfterSeconds` it names and check again; if it is still limited, only the
+user may accept the tree, so propose it (below) and tell them the service is
+rate-limiting checks and did not check it. `--reason` refuses it. No other
+static failure is accepted. Later
 review rounds of the branch show the reviewers this reason beside the findings
 it accepted, and a finding that repeats one of them at lines you have not
 changed since is left out, under `review.overridden` with the `round` that

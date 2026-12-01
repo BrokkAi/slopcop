@@ -55,6 +55,9 @@ const (
 	// reviewBusyCode is a check that gave up waiting for another review or
 	// override in the same checkout.
 	reviewBusyCode = "review_busy"
+	// rateLimitedCode is the service's refusal of a request over its rate
+	// limit, which says nothing about the change.
+	rateLimitedCode = "rate_limited"
 	// interruptedText is printed when Ctrl-C or SIGTERM stops a check that
 	// was sent: a service that received it keeps it, so asking again picks up
 	// its result.
@@ -200,6 +203,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if err != nil {
 		return err
 	}
+	// Read before this check's review replaces the record: a hosted check
+	// of this tree an earlier run left running may still report findings.
+	earlierPending := pendingBefore(store, prepared.snapshot.Tree)
 	if errors.Is(storeErr, review.ErrBusy) {
 		return checkFailure(cmd, reviewBusy(settings.Timeout), format, opts.sarifFile, reportOptions)
 	}
@@ -293,6 +299,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	default:
 		static = staticOutcome{exit: 0, status: "clean"}
 	}
+	if earlierPending && staticRateLimited(static, mode) {
+		static = stillPending(cmd, static)
+	}
 	reviewRunning := false
 	if reviewDone != nil {
 		select {
@@ -331,8 +340,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		if mode == modeBoth {
 			// An override may accept a failed analyzer run only beside a
 			// review that passed, or whose findings it accepts with it.
-			runFailed := staticRunFailedOnly(static, mode, blockLevel) && (reviewPasses(mode, verdict, prepared) || verdict.Overridable())
-			if err := store.SetStatic(static.exit, static.status, !staticPasses(static, mode, blockLevel), runFailed); err != nil {
+			notRun := review.StaticRan
+			if reviewPasses(mode, verdict, prepared) || verdict.Overridable() {
+				notRun = staticNotRun(static, mode, blockLevel)
+			}
+			if err := store.SetStatic(static.exit, static.status, !staticPasses(static, mode, blockLevel), notRun); err != nil {
 				verdict.Status = review.StatusFailed
 				verdict.Error = err.Error()
 			}
@@ -545,7 +557,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if err := writeSARIFFile(opts.sarifFile, render); err != nil {
 		return err
 	}
-	overridable := verdict.Overridable() && (staticPasses(static, mode, blockLevel) || staticRunFailedOnly(static, mode, blockLevel))
+	overridable := verdict.Overridable() && (staticPasses(static, mode, blockLevel) || staticNotRun(static, mode, blockLevel) != review.StaticRan)
 	if notice := reviewFailureNotice(reportOptions.ExitReason, failingReviewFindings(verdict), failOn, format, overridable); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
@@ -613,6 +625,33 @@ func staticFailure(cmd *cobra.Command, err error) staticOutcome {
 		code = service.ExitNeedsPerson
 	}
 	return staticOutcome{failure: serviceError, exit: code, status: "failed"}
+}
+
+// pendingBefore says the last check in store was of tree and left its
+// hosted check running.
+func pendingBefore(store *review.Store, tree string) bool {
+	if store == nil {
+		return false
+	}
+	last, err := store.Last()
+	return err == nil && last != nil && last.Capture.Tree == tree && last.StaticStatus == "pending"
+}
+
+// stillPending is the outcome of a check of a tree whose hosted check an
+// earlier run left running, when the service rate-limited this one: the
+// earlier check may still report findings, so the static half is pending,
+// not a refusal an override could accept.
+func stillPending(cmd *cobra.Command, limited staticOutcome) staticOutcome {
+	pending := &service.Pending{
+		RetryAfter: limited.failure.RetryAfterSeconds(),
+		Message:    "The check an earlier run sent for this tree is still running, and the service rate-limited asking for it.",
+		Remedy:     "Run the same check again to wait for its result.",
+	}
+	if pending.RetryAfter <= 0 {
+		pending.RetryAfter = 5
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+pending.Message+" "+pending.Remedy)
+	return staticOutcome{pending: pending, exit: service.ExitPending, status: "pending"}
 }
 
 // gateResult is what gateCheck decided about the hosted half.
@@ -705,7 +744,7 @@ func recordStaticRefusal(root, tree string, static staticOutcome, held *review.S
 	}
 	last, err := store.Last()
 	if err == nil && last != nil && last.Capture.Tree == tree {
-		err = store.SetStatic(static.exit, static.status, true, false)
+		err = store.SetStatic(static.exit, static.status, true, review.StaticRan)
 	}
 	return err
 }
@@ -2289,14 +2328,47 @@ func staticRunFailedOnly(static staticOutcome, mode, level string) bool {
 		staticBlockingCount(*static.response, level) == 0 && len(static.response.RunFailures) > 0
 }
 
+// staticRateLimited says the service refused the static half with
+// rate_limited. The limit is the login's or the workspace's, not a judgment
+// of the change, so the half checked nothing.
+func staticRateLimited(static staticOutcome, mode string) bool {
+	return mode != modeAI && static.failure != nil && static.failure.Body.Code == rateLimitedCode
+}
+
+// staticNotRun is why the static half blocks the push only because it
+// checked nothing: its analyzer run failed, which an override may accept, or
+// the service rate-limited it, which only a person may. It is
+// review.StaticRan otherwise, a real static failure or a blocking finding
+// included.
+func staticNotRun(static staticOutcome, mode, level string) review.NotRun {
+	switch {
+	case staticRunFailedOnly(static, mode, level):
+		return review.StaticRunFailed
+	case staticRateLimited(static, mode):
+		return review.StaticRateLimited
+	}
+	return review.StaticRan
+}
+
 // runFailureNotice is the stderr line for a check whose tree is unapproved
-// only because the static analyzer run failed, when an override would accept
-// it. It is "" otherwise. It prints in every format: an agent reads json and
-// would otherwise find no way past a run that fails every time.
+// only because the static half checked nothing, its analyzer run failed or
+// the service rate-limited it, when an override would accept it. It is ""
+// otherwise. It prints in every format: an agent reads json and would
+// otherwise find no way past a run that fails every time.
 func runFailureNotice(static staticOutcome, verdict review.Verdict, prepared preparedCheck, mode, level string) string {
-	if mode != modeBoth || !staticRunFailedOnly(static, mode, level) ||
+	notRun := staticNotRun(static, mode, level)
+	if mode != modeBoth || notRun == review.StaticRan ||
 		(!reviewPasses(mode, verdict, prepared) && !verdict.Overridable()) {
 		return ""
+	}
+	if notRun == review.StaticRateLimited {
+		wait := "Wait"
+		if seconds := static.failure.RetryAfterSeconds(); seconds > 0 {
+			wait = fmt.Sprintf("Wait the %d seconds the service asked for", seconds)
+		}
+		return "slopcop: the service rate-limited the static check, so it checked nothing and the tree is not approved for push. " +
+			wait + " and run the check again. If the limit lasts, only the user may accept the tree: " +
+			"propose it with `slopcop override --propose --reason \"why this tree is safe to push\"`, and tell them the service refused to check it."
 	}
 	failure := static.response.RunFailures[0]
 	cause := report.Printable(failure.Reason)
@@ -2378,6 +2450,13 @@ func approvalReason(empty, reviewPassed bool, verdict review.Verdict, static sta
 			}
 			return fmt.Sprintf("the static analyzer run failed (%s), so it checked nothing; %s", failures[0].Reason, remedy)
 		}
+	}
+	if staticRateLimited(static, mode) {
+		remedy := "wait and run the check again"
+		if mode == modeBoth {
+			remedy += ", and if the limit lasts, propose an override with slopcop override --propose for the user to accept"
+		}
+		return "the service rate-limited the static check, so it checked nothing; " + remedy
 	}
 	return "the static check did not complete (failed, pending, or unknown status)"
 }

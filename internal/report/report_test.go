@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/review"
@@ -2788,5 +2789,28 @@ func TestWriteExclusionsNamesIncludedFiles(t *testing.T) {
 	writeExclusions(&out, &service.Exclusions{Config: ".slopcop/config.toml", Scopes: []service.ExclusionScope{}}, false)
 	if !strings.Contains(out.String(), "Excluded by .slopcop/config.toml: 0") {
 		t.Errorf("a [check] without include keeps its header:\n%s", out.String())
+	}
+}
+
+// A rate-limited failure says how long the service asked to wait, in json
+// and SARIF, so an agent can sleep for it instead of guessing.
+func TestFailureCarriesTheServiceWait(t *testing.T) {
+	failure := &service.Error{StatusCode: 429, RetryAfter: 90 * time.Second, Body: service.ErrorBody{
+		Code: "rate_limited", Message: "This check was rate limited.", Remedy: "Wait and retry.", Retryable: true,
+	}}
+	var out bytes.Buffer
+	if err := WriteFailure(&out, failure, FormatJSON, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(out.Bytes(), &document); err != nil || document["retryAfterSeconds"] != float64(90) {
+		t.Fatalf("json = %s (%v)", out.String(), err)
+	}
+	out.Reset()
+	if err := WriteFailure(&out, failure, FormatSARIF, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"slopcop.retryAfterSeconds": 90`) {
+		t.Errorf("sarif = %s", out.String())
 	}
 }

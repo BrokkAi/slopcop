@@ -10,7 +10,9 @@ top-up link verbatim. In `human`, nothing goes to stdout and stderr starts with
 `slopcop: <code>:`; in `json`, stdout is
 `{"status": "failed", "code": …, "message": …, "remedy": …, "retryable": …}`,
 plus `installUrl` or `topUpUrl` when the service sent one. Retry only when
-`retryable` is `true`.
+`retryable` is `true`. When the service names how long to wait, in a
+`Retry-After` header, `human` adds a line saying so and `json` adds
+`retryAfterSeconds`; sleep that long before retrying.
 
 A check exits `4` when only a person can clear the refusal, and `2` otherwise.
 The remedies name no client, so the CLI adds its own command after some, such
@@ -70,7 +72,7 @@ is added by the check.
 | `check_not_found` | handled | The service has no recent check with that id for this login. The CLI sends the change again. |
 | `indexing_in_progress` | 2 | The service is still indexing the repository. Run the check again later. |
 | `client_outdated` | 2 | This slopcop is older than the service accepts. [Upgrade](/get-started/install/#upgrade) and run the check again. |
-| `rate_limited` | 2, retryable | Too many requests; wait the `Retry-After`. |
+| `rate_limited` | 2, retryable | Too many requests; wait `retryAfterSeconds` (the service's `Retry-After`), then retry. If it lasts, only a person may accept the tree: propose it with `slopcop override --propose`. |
 | `service_unavailable` | 2, retryable | Retry; the service is unavailable. |
 | `service_unreachable` | 2, retryable | The CLI answers this itself when a request gets no answer, such as when the network is down or the service's host does not resolve. The service may still have received the request. Check the connection and any proxy, VPN, or firewall, then run the same command again. |
 | `review_busy` | 2, retryable | The CLI answers this itself when another review or override in the same checkout is still running after the review timeout. The check sent nothing and spent no static check. Run it again when the other one finishes, or raise `--review-timeout`. |

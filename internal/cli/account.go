@@ -96,14 +96,21 @@ machine maps to a workspace, a Checkout line names that workspace. Run
 			if err != nil {
 				return err
 			}
-			whoami, err := client.Whoami(cmd.Context())
-			if err != nil {
-				return serviceFailure(cmd, err)
-			}
-			out := cmd.OutOrStdout()
 			// A configuration that cannot be read was already refused.
 			cfg, _ := config.Load()
 			services := storedServices(cfg)
+			whoami, err := client.Whoami(cmd.Context())
+			if err != nil {
+				// What whoami knows without the service, for when it
+				// refuses, as when it rate-limits the login.
+				return localWhoamiFailure(cmd, format, whoamiLocalReport{
+					Service:  client.BaseURL,
+					SignedIn: client.Token != "",
+					Checkout: newLocalCheckout(whoamiCheckout(cfg, client.BaseURL, service.Whoami{})),
+					Services: services,
+				}, err)
+			}
+			out := cmd.OutOrStdout()
 			checkout := whoamiCheckout(cfg, client.BaseURL, whoami)
 			if format == "json" {
 				return writeJSON(out, struct {

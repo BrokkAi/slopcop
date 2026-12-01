@@ -287,9 +287,13 @@ func reportOverride(out io.Writer, store *review.Store, repo, tree string) (*rev
 	what := "the review's findings"
 	if last, err := store.Last(); err == nil && last != nil {
 		if last.StaticRunFailedOnly() {
-			what = "the static check whose analyzer run failed"
+			static := "the static check whose analyzer run failed"
+			if last.StaticNotRun == review.StaticRateLimited {
+				static = "the static check the service rate-limited"
+			}
+			what = static
 			if last.Verdict.Status == review.StatusFindings {
-				what = "the review's findings and the static check whose analyzer run failed"
+				what = "the review's findings and " + static
 			}
 		}
 		if last.Check != nil && last.Check.Tracked {

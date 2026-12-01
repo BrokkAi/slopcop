@@ -1543,9 +1543,12 @@ type failureReport struct {
 	Message       string        `json:"message"`
 	Remedy        string        `json:"remedy"`
 	Retryable     bool          `json:"retryable"`
-	InstallURL    string        `json:"installUrl,omitempty"`
-	TopUpURL      string        `json:"topUpUrl,omitempty"`
-	SkillUpdated  []SkillUpdate `json:"skillUpdated,omitempty"`
+	// RetryAfterSeconds is how long the service asked the caller to wait
+	// before retrying, such as for rate_limited; absent when it named no wait.
+	RetryAfterSeconds int           `json:"retryAfterSeconds,omitempty"`
+	InstallURL        string        `json:"installUrl,omitempty"`
+	TopUpURL          string        `json:"topUpUrl,omitempty"`
+	SkillUpdated      []SkillUpdate `json:"skillUpdated,omitempty"`
 	// SizeBreakdown is set only for repository_too_large: the largest
 	// paths of the base tree, measured locally.
 	SizeBreakdown *reposize.Breakdown `json:"sizeBreakdown,omitempty"`
@@ -1560,27 +1563,32 @@ func writeFailureBase(w io.Writer, failure *service.Error, format string, option
 		return nil
 	case FormatJSON:
 		return encode(w, failureReport{
-			OmittedFiles:  options.OmittedFiles,
-			BinaryFiles:   options.BinaryFiles,
-			Status:        status(service.StatusFailed, options),
-			StaticStatus:  options.StaticStatus,
-			ExitReason:    options.ExitReason,
-			Approved:      options.Approved,
-			Review:        reviewValue(options.Review),
-			ReviewSkipped: options.ReviewSkipped,
-			Code:          failure.Body.Code,
-			Message:       failure.Error(),
-			Remedy:        failure.Body.Remedy,
-			Retryable:     failure.Body.Retryable,
-			InstallURL:    failure.Body.InstallURL,
-			TopUpURL:      failure.Body.TopUpURL,
-			SkillUpdated:  options.SkillUpdated,
-			SizeBreakdown: options.SizeBreakdown,
+			OmittedFiles:      options.OmittedFiles,
+			BinaryFiles:       options.BinaryFiles,
+			Status:            status(service.StatusFailed, options),
+			StaticStatus:      options.StaticStatus,
+			ExitReason:        options.ExitReason,
+			Approved:          options.Approved,
+			Review:            reviewValue(options.Review),
+			ReviewSkipped:     options.ReviewSkipped,
+			Code:              failure.Body.Code,
+			Message:           failure.Error(),
+			Remedy:            failure.Body.Remedy,
+			Retryable:         failure.Body.Retryable,
+			RetryAfterSeconds: failure.RetryAfterSeconds(),
+			InstallURL:        failure.Body.InstallURL,
+			TopUpURL:          failure.Body.TopUpURL,
+			SkillUpdated:      options.SkillUpdated,
+			SizeBreakdown:     options.SizeBreakdown,
 		}, "json report")
 	case FormatSARIF:
 		id := failure.Body.Code
 		if id == "" {
 			id = "slopcop.failed"
+		}
+		properties := map[string]any{"slopcop.retryable": failure.Body.Retryable}
+		if wait := failure.RetryAfterSeconds(); wait > 0 {
+			properties["slopcop.retryAfterSeconds"] = wait
 		}
 		return encode(w, sarifLogWithReview(options, sarifRun{
 			Tool:    sarifTool{Driver: sarifDriver{Name: "SlopCop", InformationURI: "https://slopcop.com", Rules: []sarifRule{}}},
@@ -1591,7 +1599,7 @@ func writeFailureBase(w io.Writer, failure *service.Error, format string, option
 					Level:      "error",
 					Message:    sarifMessage{Text: strings.TrimSpace(failure.Error() + " " + failure.Body.Remedy)},
 					Descriptor: &sarifDescriptor{ID: id},
-					Properties: map[string]any{"slopcop.retryable": failure.Body.Retryable},
+					Properties: properties,
 				}},
 			}},
 			Properties: runProperties(map[string]any{"slopcop.status": service.StatusFailed}, options),

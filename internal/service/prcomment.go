@@ -79,12 +79,12 @@ type NotConnected struct {
 // endpoint answers 404.
 func (c *Client) CommentPullRequest(ctx context.Context, checkID string, request PullRequestCommentRequest) (PullRequestCommentResponse, error) {
 	path := "/v1/check/" + url.PathEscape(checkID) + "/pull-request-comments"
-	status, _, payload, err := c.postJSON(ctx, path, request)
+	status, header, payload, err := c.postJSON(ctx, path, request)
 	if err != nil {
 		return PullRequestCommentResponse{}, err
 	}
 	if status < 200 || status >= 300 {
-		return PullRequestCommentResponse{}, decodeError(status, payload)
+		return PullRequestCommentResponse{}, decodeError(status, header, payload)
 	}
 	var decoded PullRequestCommentResponse
 	if err := json.Unmarshal(payload, &decoded); err != nil {

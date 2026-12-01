@@ -190,12 +190,107 @@ func TestStatusPrintsTheServiceRemedy(t *testing.T) {
 	repo := newRepo(t, "https://github.com/Acme/widgets.git")
 
 	code, stdout, stderr := runCLI(t, "status", "--root", repo, "--service", server.URL)
-	if code != 2 || stdout != "" {
+	if code != 2 || !strings.Contains(stdout, "Login:      not signed in\n") ||
+		!strings.Contains(stdout, "Remote:     unavailable (auth_required): Sign in to check a change.\n") {
 		t.Fatalf("exit = %d, stdout = %q", code, stdout)
 	}
 	for _, want := range []string{"Sign in to check a change.", "Approve this login in the browser.", "Sign in with `slopcop login`."} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr = %q, want %q", stderr, want)
 		}
+	}
+}
+
+// rateLimitedService answers every request rate_limited, asking for a
+// wait of retryAfter.
+func rateLimitedService(t *testing.T, retryAfter string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", retryAfter)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"Too many requests.","remedy":"Wait and retry.","retryable":true}`))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// TestStatusPrintsItsLocalHalfWhenRateLimited covers BrokkAi/slopcop#284:
+// a rate limit is when the service, login and workspace matter most, so
+// status still says what it knows without the service.
+func TestStatusPrintsItsLocalHalfWhenRateLimited(t *testing.T) {
+	isolateUserConfig(t)
+	t.Setenv("SLOPCOP_TOKEN", "secret")
+	server := rateLimitedService(t, "900")
+	repo := newRepo(t, "https://github.com/Acme/widgets.git")
+
+	code, stdout, stderr := runCLI(t, "status", "--root", repo, "--service", server.URL, "--workspace", "Experimental")
+	if code != 2 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	want := "Repository: Acme/widgets (github)\n" +
+		"State:      unknown (the service did not answer)\n" +
+		"Workspace:  \"Experimental\"\n" +
+		"Chosen by:  --workspace\n" +
+		"Login:      signed in\n" +
+		"Service:    " + server.URL + "\n" +
+		"Remote:     unavailable (rate_limited): Too many requests.\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if !strings.Contains(stderr, "The service asks to wait about 15 minutes before trying again.") {
+		t.Errorf("stderr = %q", stderr)
+	}
+
+	code, stdout, _ = runCLI(t, "status", "--root", repo, "--service", server.URL, "--format", "json")
+	var decoded struct {
+		Service    string `json:"service"`
+		SignedIn   bool   `json:"signedIn"`
+		Source     string `json:"workspaceSource"`
+		Repository struct {
+			FullName string `json:"fullName"`
+			State    string `json:"state"`
+		} `json:"repository"`
+		Unavailable struct {
+			Code              string `json:"code"`
+			Retryable         bool   `json:"retryable"`
+			RetryAfterSeconds int    `json:"retryAfterSeconds"`
+		} `json:"unavailable"`
+	}
+	if code != 2 || json.Unmarshal([]byte(stdout), &decoded) != nil {
+		t.Fatalf("exit = %d, stdout = %q", code, stdout)
+	}
+	if decoded.Service != server.URL || !decoded.SignedIn || decoded.Source != sourceLogin ||
+		decoded.Repository.FullName != "Acme/widgets" || decoded.Repository.State != statusUnknown ||
+		decoded.Unavailable.Code != "rate_limited" || !decoded.Unavailable.Retryable || decoded.Unavailable.RetryAfterSeconds != 900 {
+		t.Errorf("json = %+v", decoded)
+	}
+}
+
+func TestWhoamiPrintsItsLocalHalfWhenRateLimited(t *testing.T) {
+	isolateUserConfig(t)
+	t.Setenv("SLOPCOP_TOKEN", "secret")
+	server := rateLimitedService(t, "30")
+
+	code, stdout, stderr := runCLI(t, "whoami", "--service", server.URL)
+	if code != 2 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	want := "Login:     signed in\n" +
+		"Service:   " + server.URL + "\n" +
+		"Remote:    unavailable (rate_limited): Too many requests.\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+	if !strings.Contains(stderr, "The service asks to wait 30 seconds before trying again.") {
+		t.Errorf("stderr = %q", stderr)
+	}
+	code, stdout, _ = runCLI(t, "whoami", "--service", server.URL, "--format", "json")
+	var decoded map[string]any
+	if code != 2 || json.Unmarshal([]byte(stdout), &decoded) != nil {
+		t.Fatalf("exit = %d, stdout = %q", code, stdout)
+	}
+	if unavailable, _ := decoded["unavailable"].(map[string]any); unavailable["retryAfterSeconds"] != float64(30) {
+		t.Errorf("json = %v", decoded)
 	}
 }

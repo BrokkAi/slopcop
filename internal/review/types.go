@@ -276,12 +276,18 @@ type Record struct {
 	StaticExit *int `json:"staticExit,omitempty"`
 	// StaticBlocksPush records whether the hosted result prevents approval.
 	StaticBlocksPush bool `json:"staticBlocksPush,omitempty"`
-	// StaticRunFailed records that the hosted result blocks only because an
-	// analyzer run failed and checked nothing: it reported no finding at or
-	// above the push level, and the check judged the review to pass or its
-	// findings overridable. `slopcop override --reason` may accept such a
+	// StaticRunFailed records that the hosted result blocks only because it
+	// checked nothing: an analyzer run failed with no finding at or above the
+	// push level, or the service rate-limited the check (which only a person
+	// may accept); and the check judged the review to pass or its findings
+	// overridable. `slopcop override --reason` may accept such a
 	// tree. A record from before it leaves it false, so it never does.
 	StaticRunFailed bool `json:"staticRunFailed,omitempty"`
+	// StaticNotRun says why StaticRunFailed: run_failed, or rate_limited
+	// for a static half the service refused under its rate limit, which only
+	// a person may accept. A record from before it leaves it empty for a
+	// failed analyzer run.
+	StaticNotRun NotRun `json:"staticNotRun,omitempty"`
 	// StaticStatus is the hosted half's own status; empty in AI mode.
 	StaticStatus string `json:"staticStatus,omitempty"`
 	// StaticRequired records that this "ai" review ran where the static half
