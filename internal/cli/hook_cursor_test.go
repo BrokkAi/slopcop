@@ -200,3 +200,40 @@ func TestCursorHookChecksEveryRepositoryInTheWorkspace(t *testing.T) {
 		t.Fatalf("answer = %+v, checks = %d", answer, fake.checks)
 	}
 }
+
+// The payloads Cursor Agent CLI 2026.12.02 sent, captured live: afterFileEdit
+// names the model's family and stop the model as selected, with no model_id
+// or model_params. The check gets the family with the selected effort.
+func TestCursorHookOnCapturedPayloads(t *testing.T) {
+	isolateHook(t)
+	t.Setenv("GROK_HOOK_EVENT", "")
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "calc.py", "def add(a, b):\n    return a + b\n")
+	fake := &fakeService{active: []string{"BrokkAi/slopcop"}, findings: []string{"calc.py"}}
+	server := fake.start(t, repo)
+
+	runCursorHookWith(t, server.URL, cursorPayload(t, "cursor-afterFileEdit-2026.12.02.json", repo, nil))
+	answer := runCursorHookWith(t, server.URL, cursorPayload(t, "cursor-stop-2026.12.02.json", repo, nil))
+	if !strings.Contains(answer.FollowupMessage, "Fix calc.py") || fake.checks != 1 {
+		t.Fatalf("answer = %+v, checks = %d", answer, fake.checks)
+	}
+	got := fake.lastAttribution
+	if got == nil || got.HarnessVersion != "2026.12.02-5c6ebdc" || len(got.Models) != 1 ||
+		got.Models[0].Model != "grok-4.7" || got.Models[0].Effort != "medium" {
+		t.Fatalf("attribution = %+v", got)
+	}
+}
+
+// Cursor Agent CLI sends beforeShellExecution with an empty cwd (captured
+// live with 2026.08.25), so the gate judges the command in the workspace root.
+func TestCursorGateOnACapturedPayload(t *testing.T) {
+	t.Setenv("GROK_HOOK_EVENT", "")
+	unchecked := armedRepo(t, false)
+	if answer := cursorGate(t, cursorPayload(t, "cursor-beforeShellExecution-2026.08.25.json", unchecked, nil)); answer["permission"] != "allow" {
+		t.Fatalf("status = %+v", answer)
+	}
+	sends := cursorPayload(t, "cursor-beforeShellExecution-2026.08.25.json", unchecked, map[string]any{"command": "git status && git " + "push"})
+	if answer := cursorGate(t, sends); answer["permission"] != "deny" || !strings.Contains(answer["agent_message"], "push blocked") {
+		t.Fatalf("sends = %+v", answer)
+	}
+}

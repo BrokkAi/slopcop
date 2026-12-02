@@ -12,8 +12,9 @@ payload. This page covers those hooks. The Cursor Agent CLI gave way to Grok
 Build's terminal app, the `grok` command, which has hooks of its own in
 `~/.grok`; for that one see [Grok and Kimi Code](/agents/grok-kimi/).
 
-What follows is built from the Agents Window hooks documentation and the
-session records Cursor Agent CLI 2026.08.25 writes.
+What follows is built from the Agents Window hooks documentation, and
+checked live with Cursor Agent CLI 2026.08.25 and 2026.12.02, which run the
+same hooks from a project's `.cursor/hooks.json`.
 
 ## Checking a change
 
@@ -37,12 +38,14 @@ SlopCop's sit beside yours: the rest of the file is left as it was, and
   completes after it edited files in the repository, the hook checks the
   change. New findings in those files go back to the agent as a
   `followup_message`, which Cursor sends as your next message. A turn you
-  aborted, or that failed, is not followed up. Cursor shows nothing else a
+  aborted, or that failed, is not followed up. The CLI fires `stop` only in
+  its interactive mode: a headless run (`-p`) ends with `sessionEnd` instead,
+  so it is not checked. Cursor shows nothing else a
   stop hook says, so the findings that remain after a follow-up are left for
   `slopcop check` to show.
 - **Edit recorder:** the same command on `afterFileEdit`. It notes which file
-  the agent edited and the model and effort of the generation that made the
-  edit, for the Stop hook to read.
+  the agent edited and the model that made the edit, for the Stop hook to
+  read; the Stop hook adds the turn's effort (see below).
 - **Push gate:** `slopcop gate --hook cursor` on `beforeShellExecution`, which
   Cursor runs before every command the agent runs in the shell. The gate
   answers every command: it allows those that push nothing, and denies a
@@ -51,6 +54,10 @@ SlopCop's sit beside yours: the rest of the file is left as it was, and
 
 The Stop hook counts the times it held the agent itself, and holds it at most
 twice in a row, below Cursor's own limit of five follow-ups.
+
+Cursor also runs a project's `.cursor/hooks.json`. If a Cursor Agent CLI does
+not run SlopCop's hooks from `~/.cursor/hooks.json` (see below), the same three
+entries work there.
 
 The `grok` terminal app also runs `.cursor/hooks.json`. It sets
 `GROK_HOOK_EVENT` for every hook it runs, and there these hooks do nothing:
@@ -62,25 +69,41 @@ and pushes.
 Cursor's session records do not name the model: its transcript
 (`~/.cursor/projects/<project>/agent-transcripts/`) holds the messages and
 tool calls, but no model, effort or tool result. Every hook payload does carry
-the model (`model_id`) and its settings (`model_params`, which includes
-`effort` when one is set). So the edit recorder writes each edit, with the
-model and effort that made it, to a ledger of its own in SlopCop's cache
-directory (`slopcop/cursor/<conversation id>.jsonl`), and the Stop hook sends
-those as the check's attribution, with the harness `cursor`. A ledger no hook
-has written to for 30 days is removed.
+the model. So the edit recorder writes each edit, with the model that made it,
+to a ledger of its own in SlopCop's cache directory
+(`slopcop/cursor/<conversation id>.jsonl`), and the Stop hook sends those as
+the check's attribution, with the harness `cursor`. A ledger no hook has
+written to for 30 days is removed.
+
+Cursor's documentation has the model in `model_id` and the effort in
+`model_params`. The CLI sends neither: `afterFileEdit` names the model's
+family, such as `grok-4.7`, and `stop` the model as selected, such as
+`grok-4.7-medium`. The Stop hook writes that name to the ledger too, and each
+turn's edits take their effort from it, `medium` here. On Auto the CLI names
+the model only as `default`.
 
 A check you or the agent run by hand finds no Cursor session: the commands
 Cursor's agent runs carry nothing that names the conversation. Only the Stop
 hook's checks are attributed.
 
+## What has been checked live
+
+With Cursor Agent CLI 2026.08.25 and 2026.12.02 on macOS, from a project's
+`.cursor/hooks.json`:
+
+- The edit recorder and Stop hook ran, and the ledger named the model and,
+  from the stop, the effort.
+- The gate allowed ordinary commands, and denied a push of an unchecked tree:
+  Cursor did not run it and showed the agent SlopCop's reason word for word.
+- A `followup_message` came back to the agent as the next message, and
+  `loop_count` counted it.
+
 ## Not yet checked
 
-- These hooks are built from the documentation; the payloads in SlopCop's
-  tests follow it, and still need checking against a live session of the
-  desktop app.
-- A reported bug in some Cursor Agent CLI releases on macOS keeps the CLI from
-  loading `~/.cursor/hooks.json`, while project hooks load. Where an older
-  Cursor Agent CLI is still in use, the hooks may not run there.
+- The desktop app itself, and the `grok` terminal app.
+- Whether the CLI loads `~/.cursor/hooks.json`: a reported bug in some
+  releases on macOS keeps it from loading user-level hooks, while project
+  hooks load.
 - Cursor can also run Claude Code's hooks. Whether it runs SlopCop's Claude
   Code hooks from `~/.claude/settings.json` beside these is not yet checked;
   Cursor's transcript names no model, so the Claude Code Stop hook would find
