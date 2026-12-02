@@ -1,12 +1,13 @@
 ---
 title: The Stop hook
-description: "The automatic check hook slopcop init installs for Claude Code, Codex, Grok and GitHub Copilot CLI. When it runs, what it hands back to the agent, how it stays quiet, and how to remove it."
+description: "The automatic check hook slopcop init installs for Claude Code, Codex, Grok, GitHub Copilot CLI and OpenCode. When it runs, what it hands back to the agent, how it stays quiet, and how to remove it."
 sidebar:
   order: 8
 ---
 
 `slopcop init` adds a static-only `Stop` hook at user level for Claude Code,
-Codex, Grok and Copilot CLI, and leaves everything else in each file as it was:
+Codex, Grok, Copilot CLI and OpenCode, and leaves everything else in each file
+as it was:
 
 | File | Harness |
 | --- | --- |
@@ -14,6 +15,7 @@ Codex, Grok and Copilot CLI, and leaves everything else in each file as it was:
 | `hooks.json` under `CODEX_HOME`, or `~/.codex` | Codex |
 | `hooks/slopcop.json` under `GROK_HOME`, or `~/.grok` | Grok |
 | `settings.json` under `COPILOT_HOME`, or `~/.copilot` | GitHub Copilot CLI |
+| `plugins/slopcop.js` under `$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode` | OpenCode |
 
 One install covers every checkout. Kimi Code keeps its hooks in `config.toml`,
 which init does not edit; see
@@ -27,7 +29,12 @@ again.
 The hook is a backstop, not a replacement. The skill keeps telling the agent to
 check as it works; the hook catches a session that stopped without doing so.
 
-The Claude Code, Codex, Grok and Copilot CLI settings also get a PreToolUse push gate. It
+OpenCode runs hooks only as JavaScript plugins, so its hook is a small plugin
+file of SlopCop's own, which hands each event to `slopcop` and does what it
+answers; see [OpenCode](/agents/opencode/#the-stop-hook-and-push-gate).
+
+The Claude Code, Codex, Grok and Copilot CLI settings also get a PreToolUse push gate, and
+OpenCode's plugin runs the same gate before a tool runs. It
 blocks `git push`, `gh pr create`, and the GitHub MCP tools that push files or
 open a pull request until HEAD's tree has a passing check or valid override.
 The gate leaves a repository alone until SlopCop has created review state
@@ -94,7 +101,8 @@ quiet for the rest of the session, until a check by hand completes. A brief
 outage is only reported.
 
 The hook runs as `slopcop hook claude || true` (and `slopcop hook codex ||
-true`, or `|| exit /b 0` under Windows' `cmd`), so even a `slopcop` that cannot
+true`, or `|| exit /b 0` under Windows' `cmd`; OpenCode's plugin ignores a
+failed run), so even a `slopcop` that cannot
 run it, such as an older one first on `PATH`, lets the agent stop. Init warns
 when that is the case, because no check would run.
 

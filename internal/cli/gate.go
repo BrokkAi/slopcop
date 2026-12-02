@@ -750,7 +750,41 @@ type gateInput struct {
 	ToolName  string `json:"tool_name"`
 	ToolInput struct {
 		Command string `json:"command"`
+		// Workdir is where OpenCode's bash tool runs the command.
+		Workdir string `json:"workdir"`
 	} `json:"tool_input"`
+}
+
+// openCodeGitHubPushTool matches the GitHub MCP tools that open a pull
+// request or push files as OpenCode names an MCP tool: its server's name and
+// the tool's, each with characters other than letters, digits, _ and -
+// replaced by _, joined by _ (packages/opencode/src/mcp/catalog.ts).
+var openCodeGitHubPushTool = regexp.MustCompile(`^[A-Za-z0-9_-]+_(create_pull_request|push_files)$`)
+
+// fromOpenCode reads a payload SlopCop's OpenCode plugin sends before a tool
+// runs, which holds OpenCode's tool name and arguments, as the Claude Code
+// payload the gate judges. OpenCode's shell tool is bash, and runs its
+// command in its workdir argument, resolved against the session's
+// directory, when it has one.
+func (in gateInput) fromOpenCode() gateInput {
+	switch {
+	case in.ToolName == "bash":
+		in.ToolName = "Bash"
+		if workdir := in.ToolInput.Workdir; workdir != "" && in.CWD != "" {
+			if !filepath.IsAbs(workdir) {
+				workdir = filepath.Join(in.CWD, workdir)
+			}
+			in.CWD = filepath.Clean(workdir)
+		}
+	case openCodeGitHubPushTool.MatchString(in.ToolName):
+		match := openCodeGitHubPushTool.FindStringSubmatch(in.ToolName)
+		in.ToolName = "mcp__opencode__" + match[1]
+	default:
+		// No other OpenCode tool pushes; a name that matched one of
+		// Claude Code's would be another tool.
+		in.ToolName = ""
+	}
+	return in
 }
 
 // armedRoot is the checkout that holds dir, and whether SlopCop's review
@@ -862,7 +896,7 @@ rather than allowing an unchecked push.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if hook != "" {
-				if hook != "claude" && hook != "codex" && hook != "grok" && hook != "copilot" {
+				if hook != "claude" && hook != "codex" && hook != "grok" && hook != "copilot" && hook != "opencode" {
 					return fmt.Errorf("unknown gate hook %q", hook)
 				}
 				// Grok also runs the Claude Code compatibility settings. Its
@@ -874,6 +908,9 @@ rather than allowing an unchecked push.`,
 				decoder := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), (4<<20)+1))
 				if err := decoder.Decode(&input); err != nil {
 					return gateBlock(cmd, fmt.Errorf("slopcop: invalid %s hook input: %w", hook, err))
+				}
+				if hook == "opencode" {
+					input = input.fromOpenCode()
 				}
 				if input.CWD != "" {
 					_ = cleanupInstalledLegacyRepository(legacyRepoRoot(input.CWD))

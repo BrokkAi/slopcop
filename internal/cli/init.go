@@ -708,7 +708,8 @@ reads. Claude Code gets its Stop hook and push gate in settings.json under
 CLAUDE_CONFIG_DIR or ~/.claude. Codex gets both in hooks.json under CODEX_HOME
 or ~/.codex, and requires /hooks trust. Grok gets both in
 hooks/slopcop.json under GROK_HOME or ~/.grok, and Copilot CLI in settings.json
-under COPILOT_HOME or ~/.copilot. The push gate blocks git push,
+under COPILOT_HOME or ~/.copilot. OpenCode gets both as a plugin,
+plugins/slopcop.js under XDG_CONFIG_HOME/opencode or ~/.config/opencode. The push gate blocks git push,
 gh pr create, and GitHub MCP tools that push or open a pull request until
 HEAD's tree passed a check. Repositories that have never run SlopCop are left
 alone. Init also removes clone-local hooks and skills written by the earlier

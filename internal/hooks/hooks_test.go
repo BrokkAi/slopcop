@@ -23,6 +23,7 @@ func isolateHome(t *testing.T) string {
 	t.Setenv("CODEX_HOME", "")
 	t.Setenv("GROK_HOME", "")
 	t.Setenv("COPILOT_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}

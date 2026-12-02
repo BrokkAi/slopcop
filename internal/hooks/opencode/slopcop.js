@@ -1,0 +1,94 @@
+// SlopCop's OpenCode plugin, written by `slopcop init` and removed by
+// `slopcop init --remove-hooks`. Edits to this file are replaced on the next
+// `slopcop init`. slopcop-opencode-plugin
+//
+// It hands OpenCode's events to slopcop and does what slopcop answers:
+// - When a session goes idle, `slopcop hook opencode` checks what it wrote.
+//   Findings to fix go back to the agent as a new prompt; anything else to
+//   say goes to the user as a toast.
+// - Before a shell command or a GitHub MCP tool that pushes runs,
+//   `slopcop gate --hook opencode` judges it, and exit 2 blocks the tool.
+// - The agent's shell commands get OPENCODE_SESSION_ID, so a check the agent
+//   runs records which models made the session's edits.
+import { spawn } from "node:child_process"
+
+// run passes payload to slopcop on stdin. A slopcop that cannot be run, or
+// fails, answers nothing and blocks nothing.
+function run(args, payload, cwd) {
+  return new Promise((resolve) => {
+    let stdout = ""
+    let stderr = ""
+    let child
+    try {
+      child = spawn("slopcop", args, { cwd, stdio: ["pipe", "pipe", "pipe"], windowsHide: true })
+    } catch (error) {
+      resolve({ code: -1, stdout, stderr: String(error) })
+      return
+    }
+    child.stdout.on("data", (data) => (stdout += data))
+    child.stderr.on("data", (data) => (stderr += data))
+    child.on("error", (error) => resolve({ code: -1, stdout, stderr: String(error) }))
+    child.on("close", (code) => resolve({ code, stdout, stderr }))
+    child.stdin.on("error", () => {})
+    child.stdin.end(JSON.stringify(payload))
+  })
+}
+
+// parseAnswer reads the Stop hook's answer. Output that is not one, as from a
+// slopcop too old to know OpenCode, is no answer: nothing to do.
+function parseAnswer(stdout) {
+  try {
+    const answer = JSON.parse(stdout)
+    return answer && typeof answer === "object" ? answer : {}
+  } catch (error) {
+    return {}
+  }
+}
+
+// Tools the push gate judges: OpenCode's shell, and GitHub MCP tools, under
+// any server name, that open a pull request or push files.
+const gated = /^(bash|[A-Za-z0-9_-]+_(create_pull_request|push_files))$/
+
+export const SlopCop = async ({ client, directory }) => {
+  // Sessions whose last stop slopcop held, so the next is a held agent's.
+  const held = new Set()
+  // Sessions whose check is still running.
+  const running = new Set()
+  return {
+    "shell.env": async (input, output) => {
+      if (input.sessionID && !output.env.OPENCODE_SESSION_ID) {
+        output.env.OPENCODE_SESSION_ID = input.sessionID
+      }
+    },
+    event: async ({ event }) => {
+      if (event.type !== "session.idle") return
+      const id = event.properties?.sessionID
+      if (!id || running.has(id)) return
+      running.add(id)
+      try {
+        const payload = { hook_event_name: "Stop", session_id: id, cwd: directory, stop_hook_active: held.delete(id) }
+        const { stdout } = await run(["hook", "opencode"], payload, directory)
+        const answer = parseAnswer(stdout)
+        if (answer.systemMessage) {
+          await client.tui
+            .showToast({ body: { title: "SlopCop", message: answer.systemMessage, variant: "warning", duration: 15000 } })
+            .catch(() => {})
+        }
+        if (answer.decision === "block" && answer.reason) {
+          held.add(id)
+          await client.session
+            .promptAsync({ path: { id }, body: { parts: [{ type: "text", text: answer.reason }] } })
+            .catch(() => held.delete(id))
+        }
+      } finally {
+        running.delete(id)
+      }
+    },
+    "tool.execute.before": async (input, output) => {
+      if (!gated.test(input.tool)) return
+      const payload = { cwd: directory, tool_name: input.tool, tool_input: output.args ?? {} }
+      const { code, stderr } = await run(["gate", "--hook", "opencode"], payload, directory)
+      if (code === 2) throw new Error(stderr.trim() || "slopcop: push blocked")
+    },
+  }
+}

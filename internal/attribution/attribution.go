@@ -47,6 +47,10 @@ var hookHarnesses = map[string]struct {
 	// Copilot CLI's Stop hook payload names the same session its agent's
 	// commands do (checked live with Copilot CLI 1.0.114).
 	CopilotHarness: {"COPILOT_AGENT_SESSION_ID", copilotFrom},
+	// SlopCop's OpenCode plugin sends the session that went idle.
+	OpenCodeHarness: {"OPENCODE_SESSION_ID", func(getenv func(string) string, repoRoot, _ string) (*service.Attribution, []string) {
+		return openCode(getenv, repoRoot)
+	}},
 }
 
 // DetectHook returns the attribution of the session a Stop hook of harness
