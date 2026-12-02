@@ -1,0 +1,74 @@
+{
+  "_comment": "CAPTURED on 2026-12-02 from a live OpenCode 1.18.26 session through SlopCop's plugin: what the plugin handed slopcop on stdin for each Stop and push-gate call, in order. The repository path is replaced by {{repo}}.",
+  "calls": [
+    {
+      "command": "gate --hook opencode",
+      "payload": {
+        "cwd": "{{repo}}",
+        "tool_name": "bash",
+        "tool_input": {
+          "command": "echo \"session=$OPENCODE_SESSION_ID\"",
+          "workdir": "{{repo}}"
+        }
+      }
+    },
+    {
+      "command": "gate --hook opencode",
+      "payload": {
+        "cwd": "{{repo}}",
+        "tool_name": "bash",
+        "tool_input": {
+          "command": "git add -A && git commit -q -m notes",
+          "workdir": "{{repo}}"
+        }
+      }
+    },
+    {
+      "command": "gate --hook opencode",
+      "payload": {
+        "cwd": "{{repo}}",
+        "tool_name": "bash",
+        "tool_input": {
+          "command": "git push origin main",
+          "workdir": "{{repo}}"
+        }
+      }
+    },
+    {
+      "command": "hook opencode",
+      "payload": {
+        "hook_event_name": "Stop",
+        "session_id": "ses_dc9d56417ffedZvXwnJ04zqr7m",
+        "cwd": "{{repo}}",
+        "stop_hook_active": false
+      }
+    },
+    {
+      "command": "hook opencode",
+      "payload": {
+        "hook_event_name": "Stop",
+        "session_id": "ses_dc9d56417ffedZvXwnJ04zqr7m",
+        "cwd": "{{repo}}",
+        "stop_hook_active": true
+      }
+    },
+    {
+      "command": "hook opencode",
+      "payload": {
+        "hook_event_name": "Stop",
+        "session_id": "ses_dc9d3ac4effee2HGDV30logufi",
+        "cwd": "{{repo}}",
+        "stop_hook_active": false
+      }
+    },
+    {
+      "command": "hook opencode",
+      "payload": {
+        "hook_event_name": "Stop",
+        "session_id": "ses_dc9d3b855ffedy3Jy54X88QVj1",
+        "cwd": "{{repo}}",
+        "stop_hook_active": false
+      }
+    }
+  ]
+}

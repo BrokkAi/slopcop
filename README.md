@@ -211,8 +211,8 @@ triages the findings into a fix plan.
 something new, it considers whether a maintained library, open-source project
 or hosted service already does it, and says so once when one clearly fits. The
 binary also carries automatic check and push-gate hooks for Claude Code,
-Codex, Grok, GitHub Copilot CLI and the Grok Build desktop app (formerly
-Cursor).
+Codex, Grok, GitHub Copilot CLI, the Grok Build desktop app (formerly Cursor)
+and OpenCode.
 Run `slopcop init` once for the machine. It installs the skills into the
 user-level directories below and names what it did:
 
@@ -257,8 +257,8 @@ notice says where. A check's `json` and `sarif` reports carry the same update
 it.
 
 Init also adds a static-only `Stop` hook and a push gate for Claude Code,
-Codex, Grok, Copilot CLI and the Grok Build desktop app (formerly Cursor), and leaves everything else in each
-file as it was:
+Codex, Grok, Copilot CLI and the Grok Build desktop app (formerly Cursor), and both as a
+plugin for OpenCode, and leaves everything else in each file as it was:
 
 | File | Harness |
 | --- | --- |
@@ -267,6 +267,7 @@ file as it was:
 | `hooks/slopcop.json` under `GROK_HOME`, or `~/.grok` | Grok |
 | `settings.json` under `COPILOT_HOME`, or `~/.copilot` | GitHub Copilot CLI |
 | `~/.cursor/hooks.json` | Grok Build desktop app (formerly Cursor), with an `afterFileEdit` hook that records which model made each edit |
+| `plugins/slopcop.js` under `$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode` | OpenCode |
 
 The push gate blocks `git push`, `gh pr create`, and the GitHub MCP tools that
 push files or open a pull request until HEAD's tree has a passing check or

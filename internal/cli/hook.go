@@ -49,6 +49,10 @@ var hookHarnesses = map[string]string{
 	// The Grok Build desktop app, formerly Cursor, keeps Cursor's hooks,
 	// with a payload and answer of their own; see runCursorHook.
 	"cursor": attribution.CursorHarness,
+	// SlopCop's OpenCode plugin runs the hook when a session goes idle,
+	// with Claude Code's payload: hook_event_name Stop, session_id, cwd and
+	// stop_hook_active.
+	"opencode": attribution.OpenCodeHarness,
 }
 
 // repositoryProviders names the provider the service lists a repository
@@ -79,8 +83,8 @@ type hookOutput struct {
 
 func newHookCommand(serviceURL *string, version string) *cobra.Command {
 	return &cobra.Command{
-		Use:    "hook <claude|codex|grok|kimi|copilot|cursor>",
-		Short:  "Run a check from a Claude Code, Codex, Grok, Kimi Code, Copilot CLI or Grok Build desktop (formerly Cursor) Stop hook",
+		Use:    "hook <claude|codex|grok|kimi|copilot|cursor|opencode>",
+		Short:  "Run a check from a Claude Code, Codex, Grok, Kimi Code, Copilot CLI, Grok Build desktop (formerly Cursor) or OpenCode Stop hook",
 		Hidden: true,
 		// A harness reads exit 2 from a Stop hook as an order to keep going,
 		// so the hook takes any arguments and always exits 0 with its
@@ -140,6 +144,12 @@ func runHook(cmd *cobra.Command, harness, serviceURL, version string) (output ho
 			return hookOutput{}
 		}
 		harness = attribution.CopilotHarness
+	}
+	// OpenCode's subagents go idle when their task ends. Their edits are
+	// read with the session that started them, whose stop checks them, and
+	// a block would send the findings to a subagent that has finished.
+	if harness == attribution.OpenCodeHarness && attribution.OpenCodeSubagent(input.SessionID) {
+		return hookOutput{}
 	}
 	input.Harness = harness
 	input.StopHookActive = input.StopHookActive || input.StopHookActiveCamel

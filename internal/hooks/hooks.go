@@ -1,6 +1,6 @@
 // Package hooks installs and removes SlopCop's user-level Stop hooks and push
-// gates for Claude Code, Codex, Grok, GitHub Copilot CLI and the Grok Build
-// desktop app, formerly Cursor.
+// gates for Claude Code, Codex, Grok, GitHub Copilot CLI, the Grok Build
+// desktop app, formerly Cursor, and OpenCode.
 package hooks
 
 import (
@@ -285,7 +285,7 @@ func Repository(root string, install bool, skip func(string) bool) (Result, erro
 }
 
 // GateInstalled reports whether user-level Claude Code, Codex, Grok, Copilot CLI or Grok Build desktop settings
-// hold SlopCop's push gate. A check says whether its tree may be pushed only
+// hold SlopCop's push gate, or OpenCode holds SlopCop's plugin. A check says whether its tree may be pushed only
 // where the gate will ask; elsewhere, such as in CI, the line would be noise.
 // The root is accepted for compatibility; installation is machine-wide now.
 func GateInstalled(_ string) bool {
@@ -298,7 +298,7 @@ func GateInstalled(_ string) bool {
 			return true
 		}
 	}
-	return false
+	return openCodePluginInstalled()
 }
 
 // Install registers SlopCop's Stop hooks and push gates in each harness
@@ -318,7 +318,7 @@ func Remove() (Result, error) {
 func reconcile(install bool) (Result, error) {
 	var result Result
 	found := userHarnesses()
-	if len(found) == 0 {
+	if len(found) == 0 && openCodeDir() == "" {
 		return result, errors.New("locate the user home directory: set HOME, or CLAUDE_CONFIG_DIR and CODEX_HOME")
 	}
 	var groups [][]harness
@@ -352,6 +352,18 @@ func reconcile(install bool) (Result, error) {
 				result.NeedsTrust = result.NeedsTrust || h.needsTrust
 			}
 		}
+	}
+	// OpenCode takes a plugin file, not a hook in a settings file.
+	changed, present, err := reconcileOpenCode(install)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	if changed != "" {
+		result.ChangedPaths = appendUnique(result.ChangedPaths, changed)
+	}
+	if install && present && err == nil {
+		result.Installed = appendUnique(result.Installed, "opencode")
+		result.Gates = appendUnique(result.Gates, "opencode")
 	}
 	return result, errors.Join(errs...)
 }
@@ -546,6 +558,7 @@ func Find() map[string]Presence {
 		p.Stop = !missing[h.name]
 		found[h.name] = p
 	}
+	found["opencode"] = openCodePresence()
 	return found
 }
 

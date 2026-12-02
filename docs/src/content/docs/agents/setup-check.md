@@ -23,7 +23,7 @@ asking.
 
 ## What it reports
 
-For Claude Code, Codex, Grok, Copilot CLI and the Grok Build desktop app (formerly Cursor), when the harness is installed here, doctor
+For Claude Code, Codex, Grok, Copilot CLI, the Grok Build desktop app (formerly Cursor) and OpenCode, when the harness is installed here, doctor
 reports whether the `slopcop` skill, the Stop hook and the push gate are each
 present. It then gives one of three states:
 
@@ -74,7 +74,8 @@ listed or removed.
 | Grok | skill in `~/.agents/skills`, Stop hook and push gate in `hooks/slopcop.json` |
 | Copilot CLI | skill in `~/.agents/skills`, Stop hook and push gate in `settings.json` under `COPILOT_HOME` or `~/.copilot` |
 | Grok Build desktop (formerly Cursor) | skill in `~/.agents/skills`, Stop hook (with its `afterFileEdit` edit recorder) and push gate in `~/.cursor/hooks.json` |
-| Kimi Code, opencode, others | the shared skill only; hooks for these are set up by hand |
+| OpenCode | skill in `~/.agents/skills`, Stop hook and push gate in the plugin `plugins/slopcop.js` under `$XDG_CONFIG_HOME/opencode` or `~/.config/opencode` |
+| Kimi Code, others | the shared skill only; hooks for these are set up by hand |
 
 Hooks deployed through managed settings (see [Managed rollout](/agents/managed-rollout/))
 live outside these files, so doctor reports them as missing.

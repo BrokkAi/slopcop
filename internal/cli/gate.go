@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -750,6 +751,8 @@ type gateInput struct {
 	ToolName  string `json:"tool_name"`
 	ToolInput struct {
 		Command string `json:"command"`
+		// Workdir is where OpenCode's bash tool runs the command.
+		Workdir string `json:"workdir"`
 	} `json:"tool_input"`
 	// Command and WorkspaceRoots are Cursor's beforeShellExecution
 	// payload, which names the command line and the directory it runs in
@@ -769,6 +772,67 @@ func (input gateInput) fromCursor() gateInput {
 		input.CWD = input.WorkspaceRoots[0]
 	}
 	return input
+}
+
+// openCodeGitHubPushTool matches the GitHub MCP tools that open a pull
+// request or push files as OpenCode names an MCP tool: its server's name and
+// the tool's, each with characters other than letters, digits, _ and -
+// replaced by _, joined by _ (packages/opencode/src/mcp/catalog.ts).
+var openCodeGitHubPushTool = regexp.MustCompile(`^[A-Za-z0-9_-]+_(create_pull_request|push_files)$`)
+
+// fromOpenCode reads a payload SlopCop's OpenCode plugin sends before a tool
+// runs, which holds OpenCode's tool name and arguments, as the Claude Code
+// payload the gate judges. OpenCode's shell tool is bash, and runs its
+// command in its workdir argument, resolved against the session's
+// directory, when it has one.
+func (in gateInput) fromOpenCode() gateInput {
+	switch {
+	case in.ToolName == "bash":
+		in.ToolName = "Bash"
+		if workdir := in.ToolInput.Workdir; workdir != "" && in.CWD != "" {
+			in.CWD = openCodeWorkdir(in.CWD, workdir)
+		}
+	case openCodeGitHubPushTool.MatchString(in.ToolName):
+		match := openCodeGitHubPushTool.FindStringSubmatch(in.ToolName)
+		in.ToolName = "mcp__opencode__" + match[1]
+	default:
+		// No other OpenCode tool pushes; a name that matched one of
+		// Claude Code's would be another tool.
+		in.ToolName = ""
+	}
+	return in
+}
+
+// openCodeDrivePath matches the forms of a Windows drive's root that
+// OpenCode reads in a path from a POSIX shell: /c:/, /c/, /cygdrive/c/ and
+// /mnt/c/ (FSUtil.windowsPath, packages/core/src/fs-util.ts at v1.18.26).
+var openCodeDrivePath = regexp.MustCompile(`^/(?:([a-zA-Z]):(?:[\\/]|$)|([a-zA-Z])(?:/|$)|cygdrive/([a-zA-Z])(?:/|$)|mnt/([a-zA-Z])(?:/|$))`)
+
+// openCodeWindowsPath is a path as OpenCode reads it on Windows: a POSIX
+// drive path such as /c/repo is C:/repo.
+func openCodeWindowsPath(path string) string {
+	match := openCodeDrivePath.FindStringSubmatch(path)
+	if match == nil {
+		return path
+	}
+	return strings.ToUpper(match[1]+match[2]+match[3]+match[4]) + ":/" + path[len(match[0]):]
+}
+
+// openCodeWorkdir is the directory OpenCode's bash tool runs a command in
+// for its workdir argument, resolved against the session's directory as
+// OpenCode resolves it. On Windows a rooted path with no drive is on the
+// session's drive.
+func openCodeWorkdir(cwd, workdir string) string {
+	if runtime.GOOS == "windows" {
+		workdir = openCodeWindowsPath(workdir)
+		if !filepath.IsAbs(workdir) && (strings.HasPrefix(workdir, "/") || strings.HasPrefix(workdir, `\`)) {
+			workdir = filepath.VolumeName(cwd) + workdir
+		}
+	}
+	if !filepath.IsAbs(workdir) {
+		workdir = filepath.Join(cwd, workdir)
+	}
+	return filepath.Clean(workdir)
 }
 
 // armedRoot is the checkout that holds dir, and whether SlopCop's review
@@ -880,7 +944,7 @@ rather than allowing an unchecked push.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if hook != "" {
-				if hook != "claude" && hook != "codex" && hook != "grok" && hook != "copilot" && hook != "cursor" {
+				if hook != "claude" && hook != "codex" && hook != "grok" && hook != "copilot" && hook != "cursor" && hook != "opencode" {
 					return fmt.Errorf("unknown gate hook %q", hook)
 				}
 				// Grok also runs the Claude Code compatibility settings. Its
@@ -904,6 +968,9 @@ rather than allowing an unchecked push.`,
 				}
 				if hook == "cursor" {
 					input = input.fromCursor()
+				}
+				if hook == "opencode" {
+					input = input.fromOpenCode()
 				}
 				if input.CWD != "" {
 					_ = cleanupInstalledLegacyRepository(legacyRepoRoot(input.CWD))

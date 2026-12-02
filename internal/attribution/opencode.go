@@ -34,11 +34,15 @@ var openCodeEditTools = []string{"edit", "write", "patch"}
 // database records the model and variant of every assistant step and the
 // state of every tool call in it. A failed edit ends in the error state.
 //
-// The layout read here is OpenCode 2's, from its source: the session_v2,
+// Two layouts are read. OpenCode 2's, from its source: the session_v2,
 // session_message and session_part tables (packages/core/src/session/sql.ts)
 // and the assistant message and tool part shapes
 // (packages/schema/src/session-message.ts) at
 // github.com/anomalyco/opencode@893e8dc43f05e872d4cac603486ce8a7181170fa.
+// And OpenCode 1's, the released line (1.18.26 checked): the session, message
+// and part tables, an assistant message's modelID and variant, and the tool
+// parts of packages/schema/src/v1/session.ts. OpenCode 1 puts no session id
+// in the agent's commands; SlopCop's plugin adds OPENCODE_SESSION_ID there.
 func openCode(getenv func(string) string, repoRoot string) (*service.Attribution, []string) {
 	sessionID := strings.TrimSpace(getenv("OPENCODE_SESSION_ID"))
 	if !sessionIDPattern.MatchString(sessionID) || strings.Trim(sessionID, ".") == "" {
@@ -104,12 +108,17 @@ func openCodeSession(path, sessionID string) (version string, edits []fileEdit, 
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), openCodeTimeout)
 	defer cancel()
-	if db.QueryRowContext(ctx, `SELECT version FROM session_v2 WHERE id = ?`, sessionID).Scan(&version) != nil {
+	query, targets := "", openCodeTargets
+	if db.QueryRowContext(ctx, `SELECT version FROM session_v2 WHERE id = ?`, sessionID).Scan(&version) == nil {
+		var parts int
+		_ = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_part'`).Scan(&parts)
+		query = openCodeEditsQuery(parts > 0)
+	} else if db.QueryRowContext(ctx, `SELECT version FROM session WHERE id = ?`, sessionID).Scan(&version) == nil {
+		query, targets = openCodeV1EditsQuery(), openCodeV1Targets
+	} else {
 		return "", nil, false
 	}
-	var parts int
-	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'session_part'`).Scan(&parts)
-	rows, err := db.QueryContext(ctx, openCodeEditsQuery(parts > 0), sessionID)
+	rows, err := db.QueryContext(ctx, query, sessionID)
 	if err != nil {
 		return version, nil, true
 	}
@@ -125,7 +134,7 @@ func openCodeSession(path, sessionID string) (version string, edits []fileEdit, 
 		if effort == "default" {
 			effort = ""
 		}
-		for _, target := range openCodeTargets([]byte(part)) {
+		for _, target := range targets([]byte(part)) {
 			if resolved, ok := openCodePath(directory, target); ok {
 				edits = append(edits, fileEdit{model, effort, resolved})
 			}
@@ -176,6 +185,112 @@ WHERE p.session_id IN tree AND p.type = 'tool'
   AND json_extract(p.data, '$.name') IN (` + tools + `)`
 	}
 	return query
+}
+
+// openCodeV1EditTools are the tools that write a file in OpenCode 1. It
+// offers apply_patch to GPT models in place of edit and write.
+var openCodeV1EditTools = []string{"edit", "write", "apply_patch"}
+
+// openCodeV1EditsQuery selects, for each completed edit tool call of an
+// OpenCode 1 session and its descendants, the session's directory, the model
+// and variant of the assistant message that made it, and the tool part.
+func openCodeV1EditsQuery() string {
+	return `
+WITH RECURSIVE tree(id) AS (
+  SELECT id FROM session WHERE id = ?1
+  UNION SELECT s.id FROM session s JOIN tree ON s.parent_id = tree.id
+)
+SELECT s.directory, json_extract(m.data, '$.modelID'), json_extract(m.data, '$.variant'), p.data
+FROM part p
+JOIN message m ON m.id = p.message_id
+JOIN session s ON s.id = p.session_id
+WHERE p.session_id IN tree
+  AND json_extract(m.data, '$.role') = 'assistant'
+  AND json_extract(m.data, '$.modelID') IS NOT NULL
+  AND json_extract(p.data, '$.type') = 'tool'
+  AND json_extract(p.data, '$.state.status') = 'completed'
+  AND json_extract(p.data, '$.tool') IN ('` + strings.Join(openCodeV1EditTools, "', '") + `')`
+}
+
+// openCodeV1ToolPart is the part of an OpenCode 1 tool call this package
+// reads: the filePath edit and write name, and the files apply_patch wrote.
+type openCodeV1ToolPart struct {
+	Tool  string `json:"tool"`
+	State struct {
+		Input struct {
+			FilePath string `json:"filePath"`
+		} `json:"input"`
+		Metadata struct {
+			Files []struct {
+				FilePath string `json:"filePath"`
+				MovePath string `json:"movePath"`
+				Type     string `json:"type"`
+			} `json:"files"`
+		} `json:"metadata"`
+	} `json:"state"`
+}
+
+// openCodeV1Targets are the files one completed OpenCode 1 edit tool call
+// wrote. A patch's move names its destination; a delete writes nothing.
+func openCodeV1Targets(data []byte) []string {
+	var part openCodeV1ToolPart
+	if json.Unmarshal(data, &part) != nil {
+		return nil
+	}
+	if part.Tool != "apply_patch" {
+		if part.State.Input.FilePath == "" {
+			return nil
+		}
+		return []string{part.State.Input.FilePath}
+	}
+	var targets []string
+	for _, file := range part.State.Metadata.Files {
+		switch {
+		case file.Type == "delete":
+		case file.MovePath != "":
+			targets = append(targets, file.MovePath)
+		case file.FilePath != "":
+			targets = append(targets, file.FilePath)
+		}
+	}
+	return targets
+}
+
+// OpenCodeSubagent reports whether the OpenCode session sessionID is a
+// subagent's, one with a parent session, in any database that may hold it.
+// Its edits count toward its parent's session, whose stop checks them.
+func OpenCodeSubagent(sessionID string) bool {
+	if !sessionIDPattern.MatchString(sessionID) {
+		return false
+	}
+	for _, database := range openCodeDatabases(os.Getenv) {
+		if parent, ok := openCodeParent(database, sessionID); ok {
+			return parent != ""
+		}
+	}
+	return false
+}
+
+// openCodeParent reads a session's parent from one database. ok is false
+// when the database does not hold the session.
+func openCodeParent(path, sessionID string) (parent string, ok bool) {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
+	db, err := sql.Open("sqlite", openCodeDSN(path))
+	if err != nil {
+		return "", false
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), openCodeTimeout)
+	defer cancel()
+	for _, table := range []string{"session_v2", "session"} {
+		var value sql.NullString
+		if db.QueryRowContext(ctx, `SELECT parent_id FROM `+table+` WHERE id = ?`, sessionID).Scan(&value) == nil {
+			return value.String, true
+		}
+	}
+	return "", false
 }
 
 // openCodeToolPart is the part of a completed tool call this package reads:
