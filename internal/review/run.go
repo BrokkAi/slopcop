@@ -11,8 +11,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/BrokkAi/slopcop/internal/gitx"
 )
 
 // Run performs or reuses a review; setup failures become a failed Verdict.
@@ -145,38 +143,18 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	history := earlierRounds(opts.Root, rounds, capture) + overriddenText
 	p := &panel{ctx: ctx, root: opts.Root, trees: reviewTrees{base: capture.BaseTree, checked: capture.CheckedTree()}, dir: dir, timeout: timeout, commands: commands, adapters: adapters, copilot: copilot, ollamaModel: opts.Settings.Models[Ollama], min: minCompleted, fallbacks: slices.Clone(opts.Settings.Fallbacks), reviewerEfforts: opts.Settings.ReviewerEfforts, fallbackEfforts: slices.Clone(opts.Settings.FallbackEfforts)}
 	defer p.cleanupPatches()
-	binaryDiffPath := ""
-	if hasBinaryNumstat(capture.Numstat) {
-		for _, adapter := range adapters {
-			if adapter != "codex" {
-				continue
-			}
-			text, extractErr := gitx.BinaryFileText(opts.Root, capture.BaseTree, capture.CheckedTree())
-			if extractErr == nil {
-				body := text.Text
-				if !text.Complete {
-					body += "\n[Readable binary diffs truncated; inspect the files with git diff --text.]\n"
-				}
-				path := filepath.Join(dir, "binary-diffs.txt")
-				if os.WriteFile(path, []byte(body), 0600) == nil {
-					binaryDiffPath = path
-				}
-			}
-			break
-		}
-	}
 	p.prompt = func(f Family) string {
 		patchDir := ""
 		if needsPatchDir(adapters[f]) {
 			patchDir, _ = p.ensurePatches()
 		}
-		return reviewPrompt(opts.Root, capture, in, history, patchDir, adapters[f], binaryDiffPath)
+		return reviewPrompt(opts.Root, capture, in, history, patchDir, adapters[f])
 	}
 	promptPatchDir := ""
 	if needsPatchDir(adapters[order[0]]) {
 		promptPatchDir, _ = p.ensurePatches()
 	}
-	prompt := reviewPrompt(opts.Root, capture, in, history, promptPatchDir, adapters[order[0]], binaryDiffPath)
+	prompt := reviewPrompt(opts.Root, capture, in, history, promptPatchDir, adapters[order[0]])
 	if err = os.WriteFile(filepath.Join(dir, "prompt.txt"), []byte(prompt), 0600); err != nil {
 		v.Error = "write review prompt: " + err.Error()
 		save()

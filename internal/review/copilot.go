@@ -352,6 +352,9 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 	if adapter == antigravityAdapter {
 		return startAntigravity(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
 	}
+	if adapter == codexAdapter {
+		return startCodex(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
+	}
 	if adapter == kimiAdapter {
 		return startKimi(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
 	}

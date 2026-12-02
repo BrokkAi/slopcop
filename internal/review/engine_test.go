@@ -370,7 +370,7 @@ func TestReviewerWithoutRestrictiveModeFails(t *testing.T) {
 func TestAdapterStartsInAPrivateDirectory(t *testing.T) {
 	root, c, s := reviewRepo(t)
 	trace := filepath.Join(t.TempDir(), "trace")
-	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, Adapters: map[string][]string{"codex": fakeAdapter("cwd", "gpt-6.10-terra", trace)}}}
+	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Flash}, Adapters: map[string][]string{"dsh": fakeAdapter("cwd", "deepseek-flash", trace)}}}
 	if v := Run(context.Background(), s, c, o); v.Status != StatusClean {
 		t.Fatalf("%+v", v)
 	}

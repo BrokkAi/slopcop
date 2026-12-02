@@ -10,8 +10,8 @@ import (
 // pinnedRevision and pinnedPrompt are the review revision and the hash of the
 // prompt it was set for. Change them together.
 const (
-	pinnedRevision = 1
-	pinnedPrompt   = "354ab2aa6ff628bfce923430a375787feb3564ef06eb8a97e49630a5cb03c20e"
+	pinnedRevision = 2
+	pinnedPrompt   = "77ba31cda1ec1daae2ff1fe9edc3c030f864dba289cddd83f37f9bf63d3dc84b"
 )
 
 // TestReviewRevisionPinsThePrompt renders every part of the review prompt, so
@@ -30,7 +30,7 @@ func TestReviewRevisionPinsThePrompt(t *testing.T) {
 	var b strings.Builder
 	for _, adapter := range []string{"codex", "claude", antigravityAdapter, kimiAdapter, grokAdapter, ollamaAdapter, string(OpenRouter)} {
 		b.WriteString(reviewPrompt("/repo", capture, intent{Source: intentNone}, "", "/patches", adapter))
-		b.WriteString(reviewPrompt("/repo", capture, intent{Source: intentFallback, Text: "intent"}, history, "/patches", adapter, "/binary-diffs.txt"))
+		b.WriteString(reviewPrompt("/repo", capture, intent{Source: intentFallback, Text: "intent"}, history, "/patches", adapter))
 		b.WriteString(reviewPrompt("/repo", merged, intent{Source: "user messages", Text: "intent"}, history, "/patches", adapter))
 	}
 	b.WriteString(retryNote("error"))

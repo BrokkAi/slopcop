@@ -20,7 +20,7 @@ var rubric string
 // a change to the prompt; a change to how replies are judged has no such
 // guard. Reviewer and adapter commands are in the keys themselves. It is a
 // variable so a test can bump it.
-var reviewRevision = 1
+var reviewRevision = 2
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
@@ -28,7 +28,7 @@ func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'",
 // sandboxRules keeps a Codex reviewer inside its read-only sandbox. Codex
 // asks before running a command outside it, slopcop refuses, and the refusal
 // ends the reviewer's turn without a verdict.
-const sandboxRules = "Commands run in a read-only sandbox without network access. Run only read-only commands such as git diff, git show, rg and sed. Do not build, run tests, or install anything. Never ask for approval or escalated permissions: every such request is refused and ends your review. If a command fails in the sandbox, read the files instead.\n"
+const sandboxRules = "Commands run in a read-only sandbox without network access. Run only read-only commands such as cat, rg and sed. Do not build, run tests, or install anything. Never ask for approval or escalated permissions: every such request is refused and ends your review. If a command fails in the sandbox, read the files instead.\n"
 
 // retryNote tells a retried reviewer why its first attempt ended without a
 // verdict, so it can finish from the diff and file reads.
@@ -45,7 +45,7 @@ func retryNote(firstError string) string {
 
 // reviewPrompt pins both trees and labels transcript and repository text as
 // untrusted. history is the earlierRounds section, or "" on a first review.
-func reviewPrompt(root string, capture Capture, in intent, history string, patchDir string, adapter string, binaryDiffPaths ...string) string {
+func reviewPrompt(root string, capture Capture, in intent, history string, patchDir string, adapter string) string {
 	var b strings.Builder
 	b.WriteString(rubric)
 	b.WriteString("\n\n## Task\nReview the change from the base tree to a snapshot of the working tree independently and provide prioritized findings.\n")
@@ -57,10 +57,10 @@ func reviewPrompt(root string, capture Capture, in intent, history string, patch
 		fmt.Fprintf(&b, "\nThe chronological user messages below are the authoritative intent (%s).\n<user_messages order=\"chronological\">\n%s\n</user_messages>\n", in.Source, in.Text)
 	}
 	fmt.Fprintf(&b, "\nPer-file diffstat for the captured changes (%d changed lines):\n<changed_files source=\"git diff --numstat of the captured trees\" trust=\"deterministic\" changed_lines=\"%d\">\n%s\n</changed_files>\n", capture.ChangedLines, capture.ChangedLines, boundReviewSection(capture.Numstat, changedFilesLimit, "changed files"))
-	// A Gemini, Kimi, Grok or Ollama reviewer sees only an export of the snapshot in its
-	// workspace.
+	// A Codex, Gemini, Kimi, Grok or Ollama reviewer sees only an export of the
+	// snapshot in its workspace.
 	shownRoot := root
-	if adapter == antigravityAdapter || adapter == kimiAdapter || adapter == grokAdapter || adapter == ollamaAdapter {
+	if adapter == codexAdapter || adapter == antigravityAdapter || adapter == kimiAdapter || adapter == grokAdapter || adapter == ollamaAdapter {
 		shownRoot = antigravityRepoDir
 	} else if IsChatAdapter(adapter) {
 		// A chat reviewer's paths start at the root; its location on this
@@ -73,24 +73,13 @@ func reviewPrompt(root string, capture Capture, in intent, history string, patch
 	}
 	if capture.Unattributed != "" {
 		fmt.Fprintf(&b, "The review could not tell the reviewed commits from other history here (%s), so the diff may include changes pulled, merged or switched to outside the reviewed commits. ", capture.Unattributed)
-		if adapter == "codex" {
-			fmt.Fprintf(&b, "Before reporting a finding, confirm with `git -C %s log` that the reviewed commits made the change.\n", shellQuote(root))
-		} else {
-			b.WriteString("Before reporting a finding, keep in mind that some changes may come from merged-in history outside the reviewed commits.\n")
-		}
+		b.WriteString("Before reporting a finding, keep in mind that some changes may come from merged-in history outside the reviewed commits.\n")
 	}
 	if capture.DiffTree != "" {
 		b.WriteString("Large data artifacts were omitted before this review. Review only the changed paths in this captured diff; their omitted contents have not been analyzed.\n")
 	}
-	if adapter == "codex" {
-		fmt.Fprintf(&b, "Inspect the changes between the base tree and snapshot tree with git and read-only tools of your choice (pass `--no-ext-diff --no-textconv --ignore-submodules=none` when calling `git -C %s diff`, and inspect files or subsets rather than dumping a large diff in one command). If `git diff` prints `Binary files differ` or omits hunks for a path listed with numeric line counts in `<changed_files>` (for example because repository `.gitattributes` marks it `binary` or `-diff`), pass `--text` (`git -C %s diff --text --no-ext-diff --no-textconv --ignore-submodules=none %s %s -- <path>`) so repository attributes cannot hide text changes.\n", shellQuote(root), shellQuote(root), capture.BaseTree, capture.CheckedTree())
-		if hasBinaryNumstat(capture.Numstat) {
-			b.WriteString("For binary entries (-\t-\t in <changed_files>), ordinary git diff shows only Binary files differ. ")
-			if len(binaryDiffPaths) > 0 && binaryDiffPaths[0] != "" {
-				fmt.Fprintf(&b, "Inspect extracted readable binary diffs at %s, or ", binaryDiffPaths[0])
-			}
-			fmt.Fprintf(&b, "run `git -C %s diff --text --no-ext-diff --no-textconv --ignore-submodules=none %s %s -- <path>` for each binary path.\n", shellQuote(root), capture.BaseTree, capture.CheckedTree())
-		}
+	if adapter == codexAdapter {
+		b.WriteString(codexRules)
 		b.WriteString(sandboxRules)
 	} else if adapter == antigravityAdapter {
 		b.WriteString(antigravityRules)
