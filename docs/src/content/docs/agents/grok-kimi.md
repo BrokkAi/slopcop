@@ -21,6 +21,10 @@ elsewhere.
 
 ## Grok
 
+This is Grok Build's terminal app, the `grok` command, which also took over
+from the Cursor Agent CLI. Grok Build's desktop app, formerly the Cursor
+editor, keeps Cursor's hooks; see [Grok Build desktop](/agents/cursor/).
+
 `slopcop init` writes the `Stop` hook and push gate to
 `hooks/slopcop.json` under `GROK_HOME`, or `~/.grok`. Grok loads every `*.json`
 file in that directory, so the hooks live in a file of their own and your other

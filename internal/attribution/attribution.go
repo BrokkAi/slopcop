@@ -47,6 +47,7 @@ var hookHarnesses = map[string]struct {
 	// Copilot CLI's Stop hook payload names the same session its agent's
 	// commands do (checked live with Copilot CLI 1.0.114).
 	CopilotHarness: {"COPILOT_AGENT_SESSION_ID", copilotFrom},
+	CursorHarness:  {cursorSessionVariable, cursorFrom},
 }
 
 // DetectHook returns the attribution of the session a Stop hook of harness

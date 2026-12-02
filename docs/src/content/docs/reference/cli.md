@@ -309,7 +309,7 @@ See [False positives](/checks/false-positives/#add-a-word-to-the-dictionary).
 ## `slopcop init`
 
 Run once to install user-level skills and static-only Stop hooks and push gates
-for Claude Code, Codex, Grok and Copilot CLI. The gate enforces only repositories where
+for Claude Code, Codex, Grok, Copilot CLI and the Grok Build desktop app (formerly Cursor). The gate enforces only repositories where
 SlopCop has review state, so it does not block unrelated projects. When run in
 a checkout, init also removes the hooks, skills and exclude entries written by
 the earlier per-repository releases; other checkouts migrate themselves the
@@ -325,7 +325,7 @@ first time their old hook runs the upgraded binary. See
 ## `slopcop doctor`
 
 Report whether SlopCop's skill, Stop hook and push gate are installed for each
-agent harness here (Claude Code, Codex, Grok, Copilot CLI), and the init command that adds
+agent harness here (Claude Code, Codex, Grok, Copilot CLI, Grok Build desktop), and the init command that adds
 what is missing. It also names a bundled skill that is not installed next to
 the others, and whether a check installs it or only `slopcop init` does. Run in
 a checkout, it also lists hooks and skills left by the
@@ -333,13 +333,15 @@ earlier per-repository releases. Local only: it sends nothing, probes no
 reviewer and changes nothing. Flags: `--root <path>`, `--format human|json`.
 Exits `0`. See [Checking your setup](/agents/setup-check/).
 
-## `slopcop hook <claude|codex|grok|kimi|copilot>`
+## `slopcop hook <claude|codex|grok|kimi|copilot|cursor>`
 
-Run a check from a Claude Code, Codex, Grok, Kimi Code or Copilot CLI Stop
-hook. It reads the hook's input on stdin and answers in the harness's hook
+Run a check from a Claude Code, Codex, Grok, Kimi Code, Copilot CLI or Grok Build desktop
+(formerly Cursor) Stop hook. It reads the hook's input on stdin and answers in the harness's hook
 protocol. `slopcop init` installs it as `slopcop hook claude || true`,
 `slopcop hook codex || true`, `slopcop hook grok || true` and
-`slopcop hook copilot || true`; Kimi Code's is
+`slopcop hook copilot || true`, and `slopcop hook cursor || true` on
+the Grok Build desktop app's `stop` and `afterFileEdit`, where it records which
+model made each edit (see [Grok Build desktop](/agents/cursor/)); Kimi Code's is
 added by hand (see [Grok and Kimi Code](/agents/grok-kimi/)). It is not meant
 to be run by hand.
 
@@ -439,7 +441,9 @@ does not fail the check.
 
 The PreToolUse hook runs `slopcop gate --hook claude` in Claude Code (and
 Grok), `slopcop gate --hook codex` in Codex and `slopcop gate --hook copilot`
-in Copilot CLI. It blocks `git push`, `gh pr create`, and the GitHub MCP tools that push files or
+in Copilot CLI. The Grok Build desktop app runs `slopcop gate --hook cursor` on
+`beforeShellExecution` and reads its answer as JSON, `{"permission": ...}`,
+for every command. It blocks `git push`, `gh pr create`, and the GitHub MCP tools that push files or
 open a pull request until HEAD's tree has a passing check or valid override,
 and names a proposed override for that tree when one waits for a person. It
 also blocks `slopcop override --accept` from the agent; a `--reason` that
@@ -640,6 +644,7 @@ Print the version. A release binary prints its tag; a plain `go install` prints
 | `GROK_SESSION_ID`, `GROK_HOME` | set by Grok; the same |
 | `KIMI_CODE_HOME` | Kimi Code's data directory, read by its Stop hook |
 | `COPILOT_AGENT_SESSION_ID`, `COPILOT_HOME` | set by Copilot CLI or you; name the session the CLI reads model attribution from, and where its hooks are installed |
+| `CURSOR_PROJECT_DIR` | set by the Grok Build desktop app (formerly Cursor) for its hooks; the Stop hook checks there when the payload names no workspace root |
 
 See [Configuration](/reference/configuration/) for precedence and the files
 the CLI writes.

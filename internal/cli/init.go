@@ -707,8 +707,10 @@ machine. The skills go into the user-level directories each installed harness
 reads. Claude Code gets its Stop hook and push gate in settings.json under
 CLAUDE_CONFIG_DIR or ~/.claude. Codex gets both in hooks.json under CODEX_HOME
 or ~/.codex, and requires /hooks trust. Grok gets both in
-hooks/slopcop.json under GROK_HOME or ~/.grok, and Copilot CLI in settings.json
-under COPILOT_HOME or ~/.copilot. The push gate blocks git push,
+hooks/slopcop.json under GROK_HOME or ~/.grok, Copilot CLI in settings.json
+under COPILOT_HOME or ~/.copilot, and the Grok Build desktop app (formerly
+Cursor) in ~/.cursor/hooks.json, with a hook that records which model made
+each edit. The push gate blocks git push,
 gh pr create, and GitHub MCP tools that push or open a pull request until
 HEAD's tree passed a check. Repositories that have never run SlopCop are left
 alone. Init also removes clone-local hooks and skills written by the earlier
