@@ -37,6 +37,9 @@ func cursorPayload(t *testing.T, name, repo string, set map[string]any) string {
 // answer as Cursor reads it.
 func runCursorHookWith(t *testing.T, serviceURL, payload string) cursorHookAnswer {
 	t.Helper()
+	if os.Getenv("GROK_HOOK_EVENT") != "" {
+		t.Fatal("GROK_HOOK_EVENT is set; the hook would stand down")
+	}
 	command := &cobra.Command{}
 	command.SetContext(context.Background())
 	command.SetIn(strings.NewReader(payload))
@@ -45,6 +48,7 @@ func runCursorHookWith(t *testing.T, serviceURL, payload string) cursorHookAnswe
 
 func TestCursorHookFollowsUpOnFindingsInTheFilesItEdited(t *testing.T) {
 	isolateHook(t)
+	t.Setenv("GROK_HOOK_EVENT", "")
 	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
 	writeFile(t, repo, "calc.py", "def add(a, b):\n    return a + b\n")
 	fake := &fakeService{active: []string{"BrokkAi/slopcop"}, findings: []string{"calc.py"}}
@@ -75,6 +79,7 @@ func TestCursorHookFollowsUpOnFindingsInTheFilesItEdited(t *testing.T) {
 
 func TestCursorHookLeavesAnAbortedTurnAlone(t *testing.T) {
 	isolateHook(t)
+	t.Setenv("GROK_HOOK_EVENT", "")
 	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
 	writeFile(t, repo, "calc.py", "def add(a, b):\n    return a + b\n")
 	fake := &fakeService{active: []string{"BrokkAi/slopcop"}, findings: []string{"calc.py"}}
@@ -92,6 +97,7 @@ func TestCursorHookLeavesAnAbortedTurnAlone(t *testing.T) {
 
 func TestCursorHookSaysWhenItCannotReadThePayload(t *testing.T) {
 	isolateHook(t)
+	t.Setenv("GROK_HOOK_EVENT", "")
 	answer := runCursorHookWith(t, "http://127.0.0.1:1", "")
 	if answer.FollowupMessage != "" || !strings.Contains(answer.SystemMessage, "payload") {
 		t.Fatalf("answer = %+v", answer)
@@ -142,5 +148,36 @@ func TestCursorGateAnswersEveryShellCommand(t *testing.T) {
 	}
 	if answer := cursorGate(t, "not json"); answer["permission"] != "deny" || !strings.Contains(answer["agent_message"], "invalid cursor hook input") {
 		t.Fatalf("invalid payload = %+v", answer)
+	}
+}
+
+// The grok TUI also runs .cursor/hooks.json, beside its own hooks in ~/.grok
+// where SlopCop's grok hook and gate do the work, so the Cursor hooks stand
+// down there.
+func TestCursorHooksStandDownUnderTheGrokTUI(t *testing.T) {
+	isolateHook(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "calc.py", "def add(a, b):\n    return a + b\n")
+	fake := &fakeService{active: []string{"BrokkAi/slopcop"}, findings: []string{"calc.py"}}
+	server := fake.start(t, repo)
+	t.Setenv("GROK_HOOK_EVENT", "")
+	runCursorHookWith(t, server.URL, cursorPayload(t, "cursor-afterFileEdit-docs.json", repo, nil))
+
+	t.Setenv("GROK_HOOK_EVENT", "Stop")
+	command := &cobra.Command{}
+	command.SetContext(context.Background())
+	command.SetIn(strings.NewReader(cursorPayload(t, "cursor-stop-docs.json", repo, nil)))
+	if output := runCursorHook(command, server.URL, "test"); output != (hookOutput{}) || fake.checks != 0 {
+		t.Fatalf("output = %+v, checks = %d", output, fake.checks)
+	}
+
+	t.Setenv("GROK_HOOK_EVENT", "PreToolUse")
+	cmd := newGateCommand()
+	cmd.SetIn(strings.NewReader(cursorPayload(t, "cursor-beforeShellExecution-docs.json", armedRepo(t, false), nil)))
+	cmd.SetArgs([]string{"--hook", "cursor"})
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := cmd.Execute(); err != nil || out.Len() != 0 {
+		t.Fatalf("gate under grok: err = %v, output %q", err, out.String())
 	}
 }

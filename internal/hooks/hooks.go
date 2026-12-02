@@ -1,5 +1,6 @@
 // Package hooks installs and removes SlopCop's user-level Stop hooks and push
-// gates for Claude Code, Codex, Grok and GitHub Copilot CLI.
+// gates for Claude Code, Codex, Grok, GitHub Copilot CLI and the Grok Build
+// desktop app, formerly Cursor.
 package hooks
 
 import (
@@ -131,8 +132,8 @@ func harnesses() []harness {
 		// them without asking (checked live with 1.0.114). It honours the
 		// handler's timeout and a Stop hook's block decision.
 		{name: "copilot", dir: dir("COPILOT_HOME", ".copilot"), file: "settings.json"},
-		// Cursor reads user hooks from ~/.cursor/hooks.json, in a shape of
-		// its own, and runs those of every source, so SlopCop's sit beside
+		// The Grok Build desktop app, formerly Cursor, reads user hooks
+		// from ~/.cursor/hooks.json, in a shape of its own, and runs those of every source, so SlopCop's sit beside
 		// the user's. Its Stop event is stop.
 		{name: "cursor", dir: dir("", ".cursor"), file: "hooks.json", flat: true, event: "stop"},
 	}
@@ -283,7 +284,7 @@ func Repository(root string, install bool, skip func(string) bool) (Result, erro
 	return result, errors.Join(errs...)
 }
 
-// GateInstalled reports whether user-level Claude Code, Codex, Grok, Copilot CLI or Cursor settings
+// GateInstalled reports whether user-level Claude Code, Codex, Grok, Copilot CLI or Grok Build desktop settings
 // hold SlopCop's push gate. A check says whether its tree may be pushed only
 // where the gate will ask; elsewhere, such as in CI, the line would be noise.
 // The root is accepted for compatibility; installation is machine-wide now.

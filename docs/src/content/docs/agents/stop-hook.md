@@ -1,12 +1,12 @@
 ---
 title: The Stop hook
-description: "The automatic check hook slopcop init installs for Claude Code, Codex, Grok, GitHub Copilot CLI and Cursor. When it runs, what it hands back to the agent, how it stays quiet, and how to remove it."
+description: "The automatic check hook slopcop init installs for Claude Code, Codex, Grok, GitHub Copilot CLI and the Grok Build desktop app (formerly Cursor). When it runs, what it hands back to the agent, how it stays quiet, and how to remove it."
 sidebar:
   order: 8
 ---
 
 `slopcop init` adds a static-only `Stop` hook at user level for Claude Code,
-Codex, Grok, Copilot CLI and Cursor, and leaves everything else in each file as it was:
+Codex, Grok, Copilot CLI and the Grok Build desktop app (formerly Cursor), and leaves everything else in each file as it was:
 
 | File | Harness |
 | --- | --- |
@@ -14,7 +14,7 @@ Codex, Grok, Copilot CLI and Cursor, and leaves everything else in each file as 
 | `hooks.json` under `CODEX_HOME`, or `~/.codex` | Codex |
 | `hooks/slopcop.json` under `GROK_HOME`, or `~/.grok` | Grok |
 | `settings.json` under `COPILOT_HOME`, or `~/.copilot` | GitHub Copilot CLI |
-| `~/.cursor/hooks.json` | Cursor (see [Cursor](/agents/cursor/)) |
+| `~/.cursor/hooks.json` | Grok Build desktop app, formerly Cursor (see [Grok Build desktop](/agents/cursor/)) |
 
 One install covers every checkout. Kimi Code keeps its hooks in `config.toml`,
 which init does not edit; see
@@ -28,7 +28,7 @@ again.
 The hook is a backstop, not a replacement. The skill keeps telling the agent to
 check as it works; the hook catches a session that stopped without doing so.
 
-The Claude Code, Codex, Grok, Copilot CLI and Cursor settings also get a push gate (Cursor's on `beforeShellExecution`, the others' on PreToolUse). It
+The Claude Code, Codex, Grok, Copilot CLI and Grok Build desktop settings also get a push gate (the desktop app's on `beforeShellExecution`, the others' on PreToolUse). It
 blocks `git push`, `gh pr create`, and the GitHub MCP tools that push files or
 open a pull request until HEAD's tree has a passing check or valid override.
 The gate leaves a repository alone until SlopCop has created review state

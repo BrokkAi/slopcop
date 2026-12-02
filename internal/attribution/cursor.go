@@ -11,8 +11,11 @@ import (
 	"github.com/BrokkAi/slopcop/internal/service"
 )
 
-// CursorHarness is the harness name a Cursor agent session's attribution
-// carries, from the Cursor Agent CLI or the editor, which run the same hooks.
+// CursorHarness is the harness name a session's attribution carries when it
+// comes from Cursor's hooks: the Grok Build desktop app ("Agents Window"),
+// formerly the Cursor editor, and the Cursor Agent CLI from before Grok Build
+// replaced it with the grok TUI. They keep Cursor's hook files, events and
+// payload, so the name stays.
 const CursorHarness = "cursor"
 
 // cursorSessionVariable is not a variable Cursor sets: its agent's commands

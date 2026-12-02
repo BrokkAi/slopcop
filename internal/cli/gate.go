@@ -888,6 +888,11 @@ rather than allowing an unchecked push.`,
 				if hook == "claude" && os.Getenv("GROK_HOOK_EVENT") != "" {
 					return nil
 				}
+				// The grok TUI also runs .cursor/hooks.json; SlopCop's grok
+				// gate judges its pushes.
+				if hook == "cursor" && underGrokHook() {
+					return nil
+				}
 				var input gateInput
 				decoder := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), (4<<20)+1))
 				if err := decoder.Decode(&input); err != nil {

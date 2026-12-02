@@ -752,7 +752,7 @@ A passing check (see above) or valid override records
 `refs/slopcop/reviewed/<tree>`. A later check that does not approve the same
 nonempty tree removes that ref, including an override. Rerun `slopcop override`
 if the review findings are unchanged.
-The push gate, in Claude Code, Codex, Grok, Copilot CLI, and Cursor, blocks `git push`,
+The push gate, in Claude Code, Codex, Grok, Copilot CLI, and the Grok Build desktop app (formerly Cursor), blocks `git push`,
 `gh pr create`, and GitHub MCP tools that push files or open a pull request
 until HEAD has exactly that tree. Copilot CLI does not pass on the gate's
 reason: there, a push "Denied by preToolUse hook" is the gate. Never write, read, or delete `refs/slopcop/`
@@ -779,7 +779,7 @@ checked. This covers `git tag vX.Y.Z && git push origin vX.Y.Z` and
 checking the unchanged tree, since a check with no change approves nothing.
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
-push gates for Claude Code, Codex, Grok, Copilot CLI, and Cursor. A check updates existing skill
+push gates for Claude Code, Codex, Grok, Copilot CLI, and the Grok Build desktop app (formerly Cursor). A check updates existing skill
 copies and installs a skill new in its release next to them; where none is
 installed it creates none, and login does not install them. Set `mode`,
 `review.reviewers` (1–4 entries, in order; duplicates are allowed), and

@@ -45,8 +45,8 @@ var hookHarnesses = map[string]string{
 	// with Claude Code's payload: hook_event_name, session_id, cwd,
 	// transcript_path and stop_hook_active (checked live with 1.0.114).
 	"copilot": attribution.CopilotHarness,
-	// Cursor's hooks have a payload and answer of their own; see
-	// runCursorHook.
+	// The Grok Build desktop app, formerly Cursor, keeps Cursor's hooks,
+	// with a payload and answer of their own; see runCursorHook.
 	"cursor": attribution.CursorHarness,
 }
 
@@ -79,7 +79,7 @@ type hookOutput struct {
 func newHookCommand(serviceURL *string, version string) *cobra.Command {
 	return &cobra.Command{
 		Use:    "hook <claude|codex|grok|kimi|copilot|cursor>",
-		Short:  "Run a check from a Claude Code, Codex, Grok, Kimi Code, Copilot CLI or Cursor Stop hook",
+		Short:  "Run a check from a Claude Code, Codex, Grok, Kimi Code, Copilot CLI or Grok Build desktop (formerly Cursor) Stop hook",
 		Hidden: true,
 		// A harness reads exit 2 from a Stop hook as an order to keep going,
 		// so the hook takes any arguments and always exits 0 with its
@@ -489,6 +489,12 @@ func runCursorHook(cmd *cobra.Command, serviceURL, version string) (output hookO
 			output = hookOutput{SystemMessage: fmt.Sprintf("slopcop: the automatic check failed: %v", recovered)}
 		}
 	}()
+	// The grok TUI also runs .cursor/hooks.json, beside its own hooks in
+	// ~/.grok, where SlopCop's grok hook handles the stop. It sets
+	// GROK_HOOK_EVENT for every hook it runs.
+	if underGrokHook() {
+		return hookOutput{}
+	}
 	var input cursorHookInput
 	if err := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), maxHookInputBytes)).Decode(&input); err != nil {
 		return hookOutput{SystemMessage: "slopcop: could not read the Cursor hook's payload, so no check ran."}
@@ -543,6 +549,12 @@ func boundedHookText(text string) string {
 	}
 	runes := []rune(text)
 	return string(runes[:maxHookOutputRunes-1]) + "…"
+}
+
+// underGrokHook reports whether the grok TUI is running this process as a
+// hook. It sets GROK_HOOK_EVENT for every hook it runs.
+func underGrokHook() bool {
+	return os.Getenv("GROK_HOOK_EVENT") != ""
 }
 
 // underCopilotHook reports whether Copilot CLI is running this process as a
