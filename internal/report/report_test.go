@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -2472,6 +2473,50 @@ func TestReviewFindingsCarryIdsAndOverriddenOnesAreSetApart(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("human report missing %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// TestOverridesShownToTheReviewersAreListed checks that a review whose
+// reviewers were shown finding overrides says so, in json and human, even
+// when they heeded them and nothing was left out.
+func TestOverridesShownToTheReviewersAreListed(t *testing.T) {
+	verdict := review.Verdict{Status: review.StatusClean, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusClean, Text: "No findings."},
+	}, PromptOverrides: []string{"rv-0123456789ab", "rv-ba9876543210"}}
+	options := Options{Review: &verdict, Status: "clean"}
+
+	var out bytes.Buffer
+	if err := Write(&out, service.Response{Status: service.StatusClean}, FormatJSON, options); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Review map[string]json.RawMessage `json:"review"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	var shown []string
+	if err := json.Unmarshal(doc.Review["shownOverrides"], &shown); err != nil || !slices.Equal(shown, verdict.PromptOverrides) {
+		t.Fatalf("shownOverrides %v (%v) in %s", shown, err, out.String())
+	}
+	if _, ok := doc.Review["overridden"]; ok {
+		t.Fatalf("nothing was left out, yet overridden is set: %s", out.String())
+	}
+
+	out.Reset()
+	writeReviewHuman(&out, verdict)
+	if want := "  The reviewers were shown 2 findings you overrode and told not to raise them again\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("human report missing %q:\n%s", want, out.String())
+	}
+
+	// A review shown none says nothing about them.
+	verdict.PromptOverrides = nil
+	out.Reset()
+	if err := Write(&out, service.Response{Status: service.StatusClean}, FormatJSON, options); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "shownOverrides") {
+		t.Fatalf("shownOverrides without any: %s", out.String())
 	}
 }
 

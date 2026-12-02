@@ -343,7 +343,8 @@ are results of the `slopcop-review` run, with the id in
 ones, and override a wrong one with `slopcop override <rv-id> --reason "..."` (see below).
 `review.overridden` lists the findings left out because they match a finding
 you overrode, each with `overrideId`; they are not counted and do not fail the
-check.
+check. `review.shownOverrides` lists the ids of the overridden findings the
+reviewers were shown and told not to raise again.
 
 A review finding fails the check under every `--fail-on` but `never`: it has a
 priority, not a static severity, so `note`, `warning` and `error` do not
@@ -693,6 +694,8 @@ If the check reviews again instead (`review.reused` is `false`: the code,
 the reviewers or the slopcop release changed), the reviewers are shown the
 override and usually leave the point out, so `review.overridden` is empty;
 that is expected, and the finding is gone from `review.findings` all the same.
+`review.shownOverrides` lists the ids of the overrides the reviewers were
+shown: check that yours is there.
 
 After each check, read `review.overridden`: it should hold only the point you
 overrode. An entry with `match: words` was matched by similar wording at the
