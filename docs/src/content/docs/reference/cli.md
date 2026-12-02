@@ -56,7 +56,7 @@ slopcop --root ../repo --base origin/main
 | `--timeout DURATION` | how long to wait for the result; a check still running then exits `3` (default `10m0s`) |
 | `-w`, `--workspace NAME\|ID` | workspace to run in, and bill, by name or id, instead of the one this checkout is mapped to or this login is bound to (also `SLOPCOP_WORKSPACE`) |
 | `--if-enabled` | skip a repository the workspace has disabled or has past its active limit, exiting `0` without sending a check; one it has never added is added |
-| `--verbose` | print the resolved request to stderr, and name each inconclusive check in `human` |
+| `--verbose` | print a summary of the request (not the patch) to stderr, and name each inconclusive check in `human` |
 
 Exit codes: `0` clean, `1` new findings, `2` incomplete or failed, `3` still
 running, `4` refused and a person must act, `130`/`143` interrupted. See

@@ -217,6 +217,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if notice := omittedFilesNotice(reportOptions.OmittedFiles); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
+	if notice := withheldSecretsNotice(prepared.snapshot.Withheld); notice != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+	}
 	unreviewedIncludeNotice(cmd.ErrOrStderr(), prepared, mode)
 	if unverified := report.UnverifiedBinaryFiles(prepared.binaryFiles); len(unverified) > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %d changed binary file(s) could not be verified as a known format, so their content has not been fully reviewed. The report lists them.\n", len(unverified))
@@ -1213,7 +1216,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	// A default base that yields an empty patch, such as the upstream of a
 	// branch with nothing unpushed, gives way to the next default, so a check
 	// right after a push still covers the branch's work.
-	snapshot, err := gitx.CaptureWorkingTree(repoRoot, selection.Files)
+	snapshot, err := gitx.CaptureWorkingTree(repoRoot, selection.Files, includedSecrets(opts.include))
 	if err != nil {
 		return prepared, err
 	}
@@ -1510,6 +1513,37 @@ func validateInclude(patterns []string) error {
 	return nil
 }
 
+// includedSecrets keeps the untracked files that look like they hold
+// credentials which --include names, read as gitignore lines as it is
+// everywhere else.
+func includedSecrets(include []string) gitx.SecretKeeper {
+	if len(include) == 0 {
+		return nil
+	}
+	return func(paths []string) (map[string]bool, error) {
+		return reposize.MatchPatterns(context.Background(), paths, include)
+	}
+}
+
+// withheldSecretsNotice says which untracked files the check left out
+// because they look like they hold credentials, and how to send one anyway.
+func withheldSecretsNotice(withheld []string) string {
+	if len(withheld) == 0 {
+		return ""
+	}
+	const shown = 5
+	names := withheld
+	more := ""
+	if len(names) > shown {
+		names, more = names[:shown], fmt.Sprintf(" and %d more", len(withheld)-shown)
+	}
+	printable := make([]string, len(names))
+	for i, name := range names {
+		printable[i] = report.Printable(name)
+	}
+	return fmt.Sprintf("slopcop: left %d untracked file(s) that look like they hold credentials out of the upload and the reviewed diff: %s%s. Reviewers that work in your checkout can still open them. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), strings.Join(printable, ", "), more)
+}
+
 // includeOverExclude wraps exclude so that it keeps no changed path that
 // include matches read as gitignore lines, the syntax of [check] exclude,
 // from the repository root: those are the files a request carrying include
@@ -1740,6 +1774,9 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 		return err
 	}
 	summary := excludedOnlySummary(len(paths), source)
+	if notice := withheldSecretsNotice(prepared.snapshot.Withheld); notice != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+	}
 	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+"; nothing to check.")
 	unreviewedIncludeNotice(cmd.ErrOrStderr(), prepared, mode)
 	if prepared.base.warning != "" {

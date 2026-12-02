@@ -15,7 +15,7 @@ func TestFilteredCaptureDiffAndReuseScope(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "large.json"), []byte(strings.Repeat("j", 500001)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(root, nil)
+	snapshot, err := gitx.CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

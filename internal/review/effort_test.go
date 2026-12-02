@@ -61,7 +61,7 @@ func TestUnsupportedEffortsDoNotRetry(t *testing.T) {
 	if !errors.Is(err, errEffort) || retryable(ctx, err) {
 		t.Fatal(err)
 	}
-	_, err = startCopilotModel(ctx, "", nil, Terra, copilotAuto, true, "test", "", time.Second, "high")
+	_, err = startCopilotModel(ctx, "", "", nil, Terra, copilotAuto, true, "test", "", time.Second, "high")
 	if !errors.Is(err, errEffort) || retryable(ctx, err) {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestACPExplicitEffortAndDuplicateSlots(t *testing.T) {
 
 func TestCopilotExplicitRefusalDoesNotDowngrade(t *testing.T) {
 	root, _, _ := reviewRepo(t)
-	s, err := startCopilotModel(context.Background(), root, copilotFake("copilot-no-effort", "claude-haiku-4.5", ""), Haiku, "claude-haiku-4.5", false, "test", t.TempDir(), time.Second*10, "max")
+	s, err := startCopilotModel(context.Background(), root, "", copilotFake("copilot-no-effort", "claude-haiku-4.5", ""), Haiku, "claude-haiku-4.5", false, "test", t.TempDir(), time.Second*10, "max")
 	if err == nil && s != nil {
 		defer s.stop()
 	}

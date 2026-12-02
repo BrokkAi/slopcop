@@ -282,7 +282,13 @@ func openOverrideStore(repo string) (*review.Store, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	// Files the last check sent though they look like secrets, as its
+	// --include asked, stay in the tree the override names.
+	var keep gitx.SecretKeeper
+	if last, err := store.Last(); err == nil && last != nil {
+		keep = gitx.KeepIn(repo, last.Capture.Tree)
+	}
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, keep)
 	if err != nil {
 		store.Close()
 		return nil, "", err

@@ -60,7 +60,7 @@ func TestFilterCheckTreeClassificationAndPatchRoundTrip(t *testing.T) {
 	indexBefore := git(t, root, "ls-files", "-s")
 	cachedBefore := git(t, root, "diff", "--cached")
 	statusBefore := git(t, root, "status", "--porcelain")
-	snapshot, err := CaptureWorkingTree(root, nil)
+	snapshot, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestFilterCheckTreeIncludesExactGlobAndRenamePaths(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "rename-source.json"), filepath.Join(root, "rename-destination.txt")); err != nil {
 		t.Fatal(err)
 	}
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestFilterCheckTreeUnusualPaths(t *testing.T) {
 	writeFile(t, root, jsonPath, "new-json-"+strings.Repeat("J", 500001))
 	writeFile(t, root, binaryPath, "\x00new-binary-"+strings.Repeat("B", 500001))
 	writeFile(t, root, "kept.txt", "after\n")
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestFilterCheckTreeDirectoryFileTransitionRequiresInclude(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, root, "large.json/main.go", "package main\n")
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -388,7 +388,7 @@ func TestFilterCheckTreeLeavesOutExcludedPaths(t *testing.T) {
 	}
 	writeFile(t, root, "records/new.json", `{"new":true}`)
 	writeFile(t, root, "src/main.go", "package main\n\nfunc main() {}\n")
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -475,7 +475,7 @@ func TestFilterReviewTreeKeepsAnIncludedExcludedRenameWhole(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "research/old.py"), filepath.Join(root, "research/new.py")); err != nil {
 		t.Fatal(err)
 	}
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -507,7 +507,7 @@ func TestFilterTreeReincludesAWholeExcludedTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, root, "research/item", "a file now\n")
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -544,7 +544,7 @@ func TestFilterReviewTreeKeepsALargeReincludedTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, root, "research/item", "\x00"+strings.Repeat("b", 500001))
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -589,7 +589,7 @@ func TestFilterCheckTreeSendsAPartlyExcludedTransitionWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, root, "data/main.go", "package main\n")
-	target, err := CaptureWorkingTree(root, nil)
+	target, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}

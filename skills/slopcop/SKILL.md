@@ -220,8 +220,8 @@ than the reviewers (Codex for `terra`/`sol`, Claude for `haiku`/`sonnet`/`opus`,
 no reviewers configured, run `slopcop init` or set `review.reviewers`. Do not
 change reviewers or adapters to get past a failure; report it to the user. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
-reviewers run in Codex's read-only sandbox.
+files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+reviewers run in Codex's read-only sandbox, which stops writes but not reads.
 
 For intent, the CLI reads the user's own messages from the Claude Code
 transcript or Codex rollout when found, then uses `--intent TEXT`, else
@@ -293,8 +293,8 @@ ones, which `summary.lessCertainFindings` otherwise counts), `--policy
 PATH` for a repository-relative `.rqlp` file (repeatable), and
 `--no-policy-discovery` to drop the `.slopcop/policies/**/*.rqlp` rules that
 otherwise join automatically. `--timeout DURATION` bounds the whole wait for a
-result (default 10 minutes) and `--verbose` prints the resolved request to
-stderr. `--if-enabled` is the automatic path for the static half: it sends
+result (default 10 minutes) and `--verbose` prints a summary of the request,
+not the patch, to stderr. `--if-enabled` is the automatic path for the static half: it sends
 nothing when the workspace has disabled the repository, but local review still
 runs.
 

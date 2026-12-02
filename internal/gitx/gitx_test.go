@@ -116,7 +116,7 @@ func TestCaptureWorkingTreeAndCommitIdentity(t *testing.T) {
 	indexBefore := git(t, root, "ls-files", "-s")
 	stagedBefore := git(t, root, "diff", "--cached")
 
-	snapshot, err := CaptureWorkingTree(root, []string{"ignored/policy.rqlp"})
+	snapshot, err := CaptureWorkingTree(root, []string{"ignored/policy.rqlp"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +618,7 @@ func TestTreePatchDeletionsCarryNoContent(t *testing.T) {
 		}
 	}
 	writeFile(t, root, "kept.txt", "after\n")
-	snapshot, err := CaptureWorkingTree(root, nil)
+	snapshot, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
@@ -683,16 +683,16 @@ func TestSnapshotNamesTheCheckedOutBranch(t *testing.T) {
 	writeFile(t, root, "a.txt", "one\n")
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-qm", "base")
-	snapshot, err := CaptureWorkingTree(root, nil)
+	snapshot, err := CaptureWorkingTree(root, nil, nil)
 	if err != nil || snapshot.Branch != "main" {
 		t.Fatalf("snapshot on main = %+v, %v", snapshot, err)
 	}
 	git(t, root, "checkout", "-q", "-b", "feature/x")
-	if snapshot, err = CaptureWorkingTree(root, nil); err != nil || snapshot.Branch != "feature/x" {
+	if snapshot, err = CaptureWorkingTree(root, nil, nil); err != nil || snapshot.Branch != "feature/x" {
 		t.Fatalf("snapshot on feature/x = %+v, %v", snapshot, err)
 	}
 	git(t, root, "checkout", "-q", "--detach")
-	if snapshot, err = CaptureWorkingTree(root, nil); err != nil || snapshot.Branch != "" || CurrentBranch(root) != "" {
+	if snapshot, err = CaptureWorkingTree(root, nil, nil); err != nil || snapshot.Branch != "" || CurrentBranch(root) != "" {
 		t.Fatalf("snapshot of a detached HEAD = %+v, %v", snapshot, err)
 	}
 }

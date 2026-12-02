@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,7 +27,14 @@ type Snapshot struct {
 	// HEAD was detached. The checkout may be on another one by the time a
 	// check that began with this snapshot ends.
 	Branch string
+	// Withheld are the untracked files left out of both trees because
+	// their names say they hold credentials; see UntrackedSecretFiles.
+	Withheld []string
 }
+
+// SecretKeeper says which of the untracked files that look like they hold
+// credentials to capture all the same, such as those --include names.
+type SecretKeeper func(paths []string) (map[string]bool, error)
 
 // CaptureWorkingTree writes the working tree to tree objects through a
 // temporary index, so the user's index and worktree are never modified. Tree
@@ -34,15 +42,19 @@ type Snapshot struct {
 // deletions, and untracked files an ignore rule does not exclude; an approval
 // names it, so committing the checked state unchanged gives HEAD the same
 // tree. PatchTree adds the selected policy files even when ignored, since the
-// service must receive them; it equals Tree when none is ignored.
-func CaptureWorkingTree(root string, policyFiles []string) (Snapshot, error) {
-	return captureWorkingTree(root, policyFiles, os.Environ())
+// service must receive them; it equals Tree when none is ignored. Untracked
+// files whose names say they hold credentials stay out of both, unless keep,
+// when set, keeps them, or, for PatchTree, they are policy files; Withheld
+// lists the ones left out of PatchTree.
+func CaptureWorkingTree(root string, policyFiles []string, keep SecretKeeper) (Snapshot, error) {
+	return captureWorkingTree(root, policyFiles, keep, os.Environ())
 }
 
 // WorkingTreeID is the Tree CaptureWorkingTree would capture, for a command
 // that must change nothing: new objects go to a temporary directory that is
 // removed afterwards, with the repository's own objects readable through it.
-func WorkingTreeID(root string) (string, error) {
+// keep is as for CaptureWorkingTree.
+func WorkingTreeID(root string, keep SecretKeeper) (string, error) {
 	objects, err := Run(root, "rev-parse", "--git-path", "objects")
 	if err != nil {
 		return "", err
@@ -64,7 +76,7 @@ func WorkingTreeID(root string) (string, error) {
 		alternates += string(os.PathListSeparator) + existing
 	}
 	env := withEnv(withEnv(os.Environ(), "GIT_OBJECT_DIRECTORY", scratch), "GIT_ALTERNATE_OBJECT_DIRECTORIES", alternates)
-	snapshot, err := captureWorkingTree(root, nil, env)
+	snapshot, err := captureWorkingTree(root, nil, keep, env)
 	if err != nil {
 		return "", err
 	}
@@ -72,7 +84,7 @@ func WorkingTreeID(root string) (string, error) {
 }
 
 // captureWorkingTree is CaptureWorkingTree with git run in baseEnv.
-func captureWorkingTree(root string, policyFiles, baseEnv []string) (Snapshot, error) {
+func captureWorkingTree(root string, policyFiles []string, keep SecretKeeper, baseEnv []string) (Snapshot, error) {
 	snapshot := Snapshot{Branch: CurrentBranch(root)}
 	dir, err := os.MkdirTemp("", "slopcop-index-")
 	if err != nil {
@@ -95,6 +107,18 @@ func captureWorkingTree(root string, policyFiles, baseEnv []string) (Snapshot, e
 	if _, err := RunBytes(root, env, "add", "--all", "--", "."); err != nil {
 		return snapshot, err
 	}
+	withheld, err := withholdSecrets(root, env, keep)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	// A selected policy file goes back into PatchTree below, so only the
+	// others are reported. Tree leaves it out either way, as WorkingTreeID,
+	// which knows of no policy files, does.
+	for _, name := range withheld {
+		if !slices.Contains(policyFiles, name) {
+			snapshot.Withheld = append(snapshot.Withheld, name)
+		}
+	}
 	if snapshot.Tree, err = writeTree(root, env); err != nil {
 		return Snapshot{}, err
 	}
@@ -115,6 +139,35 @@ func captureWorkingTree(root string, policyFiles, baseEnv []string) (Snapshot, e
 	}
 	snapshot.PatchTree, err = writeTree(root, env)
 	return snapshot, err
+}
+
+// withholdSecrets takes the untracked files that look like they hold
+// credentials out of the temporary index, apart from those keep keeps, and
+// returns the ones it took out.
+func withholdSecrets(root string, env []string, keep SecretKeeper) ([]string, error) {
+	secrets, err := UntrackedSecretFiles(root, env)
+	if err != nil || len(secrets) == 0 {
+		return nil, err
+	}
+	kept := map[string]bool{}
+	if keep != nil {
+		if kept, err = keep(secrets); err != nil {
+			return nil, err
+		}
+	}
+	var withheld []string
+	for _, name := range secrets {
+		if !kept[name] {
+			withheld = append(withheld, name)
+		}
+	}
+	for _, chunk := range chunks(withheld, 256) {
+		args := append([]string{"--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--"}, chunk...)
+		if _, err := RunBytes(root, env, args...); err != nil {
+			return nil, err
+		}
+	}
+	return withheld, nil
 }
 
 func writeTree(root string, env []string) (string, error) {
@@ -217,7 +270,7 @@ func compactDeletion(section []byte) []byte {
 // once with CaptureWorkingTree and diffs it with TreePatch instead, so both
 // halves see the same content.
 func WorkingTreePatch(root, base string, policyFiles []string) (WorkingChange, error) {
-	snapshot, err := CaptureWorkingTree(root, policyFiles)
+	snapshot, err := CaptureWorkingTree(root, policyFiles, nil)
 	if err != nil {
 		return WorkingChange{}, err
 	}

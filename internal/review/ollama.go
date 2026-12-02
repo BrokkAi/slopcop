@@ -551,6 +551,9 @@ func startOllama(ctx context.Context, root string, trees reviewTrees, base []str
 		refuseAll:   true,
 		dir:         startDir,
 		environment: func(env []string) []string { return opencodeEnvironment(env, tmp, config, server) },
+		// opencode-ai's postinstall swaps its placeholder bin/opencode.exe
+		// for the platform's binary, so the adapter cannot start without it.
+		installScripts: true,
 	})
 	if err != nil {
 		_ = os.RemoveAll(tmp)

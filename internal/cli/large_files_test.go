@@ -111,7 +111,7 @@ func TestOnlyLargeDataSkipsWithoutARequestOrApproval(t *testing.T) {
 	if strings.Contains(stderr, "working tree matches the base") || !strings.Contains(stderr, "nothing was uploaded or analyzed") {
 		t.Fatalf("misleading empty change: %s", stderr)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestOnlyExcludedChangeIsApprovedForPush(t *testing.T) {
 			if err := json.Unmarshal([]byte(out), &doc); err != nil {
 				t.Fatalf("%v: %s %s", err, out, stderr)
 			}
-			snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+			snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -231,7 +231,7 @@ func TestLocalReviewUsesFilteredTreeAndPreservesSnapshotIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := review.Capture{Tree: doc.Review.Tree, DiffTree: doc.Review.DiffTree}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestOnlyExcludedChangeIsSkippedWithoutARequest(t *testing.T) {
 			if !strings.Contains(stderr, tc.wantNotice) || strings.Contains(stderr, "reviewing with") || strings.Contains(stderr, "left ") || strings.Contains(stderr, "only the static check ran") || strings.Contains(stderr, "working tree matches the base") {
 				t.Fatalf("stderr=%s", stderr)
 			}
-			snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+			snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -211,6 +211,9 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	if err != nil {
 		return err
 	}
+	if notice := withheldSecretsNotice(prepared.snapshot.Withheld); notice != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+	}
 	budget := auditBudget{
 		bytes: min(opts.maxBytes, auditServiceMaxBytes-int64(prepared.bytes)),
 		files: min(opts.maxFiles, auditServiceMaxFiles-prepared.files),

@@ -86,7 +86,7 @@ func TestReplayStatus(t *testing.T) {
 // review, and for no other.
 func TestOverrideStateReadsAnEarlierReleasesOverride(t *testing.T) {
 	root, c, s := reviewRepo(t)
-	snapshot, err := gitx.CaptureWorkingTree(root, nil)
+	snapshot, err := gitx.CaptureWorkingTree(root, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
