@@ -45,6 +45,27 @@ function parseAnswer(stdout) {
   }
 }
 
+// lastTurn is the agent, model and variant of the session's last user
+// message. A prompt without them would take OpenCode's defaults, so the fix
+// turn would run as another agent or model than the one being held.
+async function lastTurn(client, id) {
+  try {
+    const { data } = await client.session.messages({ path: { id } })
+    const user = (data ?? []).map((message) => message.info).filter((info) => info?.role === "user").pop()
+    if (!user) return {}
+    const turn = { agent: user.agent }
+    if (user.model?.providerID && user.model?.modelID) {
+      turn.model = { providerID: user.model.providerID, modelID: user.model.modelID }
+    }
+    const variant = user.model?.variant ?? user.variant
+    if (variant) turn.variant = variant
+    return turn
+  } catch (error) {
+    // Without the last turn, OpenCode's defaults are the best there is.
+    return {}
+  }
+}
+
 // Tools the push gate judges: OpenCode's shell, and GitHub MCP tools, under
 // any server name, that open a pull request or push files.
 const gated = /^(bash|[A-Za-z0-9_-]+_(create_pull_request|push_files))$/
@@ -76,9 +97,8 @@ export const SlopCop = async ({ client, directory }) => {
         }
         if (answer.decision === "block" && answer.reason) {
           held.add(id)
-          await client.session
-            .promptAsync({ path: { id }, body: { parts: [{ type: "text", text: answer.reason }] } })
-            .catch(() => held.delete(id))
+          const body = { ...(await lastTurn(client, id)), parts: [{ type: "text", text: answer.reason }] }
+          await client.session.promptAsync({ path: { id }, body }).catch(() => held.delete(id))
         }
       } finally {
         running.delete(id)

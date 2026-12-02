@@ -127,3 +127,36 @@ func TestTheOpenCodePluginCarriesItsMarker(t *testing.T) {
 		t.Fatal("the bundled plugin lacks its marker, so install would refuse to update it and remove would leave it")
 	}
 }
+
+// A plugin linked from a dotfiles copy is installed through the link, and
+// removed by removing the link, which leaves the copy and lets init install
+// again.
+func TestTheOpenCodePluginThroughASymbolicLink(t *testing.T) {
+	home := isolateHome(t)
+	dir := installOpenCode(t, home)
+	plugin := filepath.Join(dir, "plugins", "slopcop.js")
+	copy := filepath.Join(t.TempDir(), "slopcop.js")
+	writeConfig(t, copy, "// "+openCodePluginMarker+" from an older release\n")
+	if err := os.Symlink(copy, plugin); err != nil {
+		t.Skipf("symlink: %v", err)
+	}
+
+	if _, err := Install(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(readConfig(t, copy), openCodePlugin) {
+		t.Fatal("install did not write through the link")
+	}
+	if _, err := Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(plugin); !os.IsNotExist(err) {
+		t.Fatalf("lstat the link after remove: %v", err)
+	}
+	if !bytes.Equal(readConfig(t, copy), openCodePlugin) {
+		t.Fatal("remove deleted the file the link pointed at")
+	}
+	if result, err := Install(); err != nil || !slices.Contains(result.Installed, "opencode") {
+		t.Fatalf("install after remove = %+v, %v", result, err)
+	}
+}

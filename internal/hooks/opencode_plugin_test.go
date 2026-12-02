@@ -36,7 +36,16 @@ const { SlopCop } = await import(process.env.PLUGIN_URL)
 const calls = []
 const client = {
   tui: { showToast: async (o) => { calls.push(["toast", o.body.message]) } },
-  session: { promptAsync: async (o) => { calls.push(["prompt", o.path.id, o.body.parts[0].text]) } },
+  session: {
+    messages: async () => ({ data: [
+      { info: { role: "user", agent: "plan", model: { providerID: "openai", modelID: "gpt-6-luna", variant: "high" } } },
+      { info: { role: "assistant", agent: "plan", modelID: "gpt-6-luna" } },
+    ] }),
+    promptAsync: async (o) => {
+      const { parts, ...turn } = o.body
+      calls.push(["prompt", o.path.id, parts[0].text, JSON.stringify(turn)])
+    },
+  },
 }
 const directory = process.env.SESSION_DIR
 const hooks = await SlopCop({ client, directory })
@@ -101,7 +110,10 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 	}
 	// A hold goes to the agent as a prompt in its session; a message for the
 	// user as a toast.
-	wantCalls := [][]string{{"prompt", "ses_1", "Fix a.go"}, {"toast", "slopcop: 1 new finding(s) remain"}}
+	// The prompt keeps the agent, model and variant of the session's last
+	// turn.
+	turn := `{"agent":"plan","model":{"providerID":"openai","modelID":"gpt-6-luna"},"variant":"high"}`
+	wantCalls := [][]string{{"prompt", "ses_1", "Fix a.go", turn}, {"toast", "slopcop: 1 new finding(s) remain"}}
 	if !reflect.DeepEqual(got.Calls, wantCalls) {
 		t.Errorf("calls = %q, want %q", got.Calls, wantCalls)
 	}

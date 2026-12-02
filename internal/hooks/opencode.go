@@ -79,7 +79,9 @@ func reconcileOpenCode(install bool) (string, bool, error) {
 		if !exists {
 			return "", true, nil
 		}
-		if err := os.Remove(target); err != nil {
+		// The plugin goes, not a file a link to it points at: that copy
+		// is the user's, and removing it would leave the link dangling.
+		if err := os.Remove(path); err != nil {
 			return "", true, fmt.Errorf("remove %s: %w", path, err)
 		}
 		return path, true, nil
