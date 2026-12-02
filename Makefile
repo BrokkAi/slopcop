@@ -21,7 +21,7 @@ PYPI_FLAGS ?= --bin-dir bin
 PYPI_VERSION ?= 0.0.0.dev0
 PYPI_OUTPUT ?= pypi-dist
 
-.PHONY: all build install test test-short vet fmt fmt-check cross-check release-check npm-test npm-pack npm-smoke npm-publish wheels clean
+.PHONY: all build install test test-short vet fmt fmt-check hooks cross-check release-check npm-test npm-pack npm-smoke npm-publish wheels clean
 
 all: build
 
@@ -47,6 +47,11 @@ fmt-check:
 	@files="$$(gofmt -l .)"; if [ -n "$$files" ]; then \
 		echo "gofmt needed:"; echo "$$files"; exit 1; \
 	fi
+
+# hooks points this clone, and all its worktrees, at .githooks, whose
+# pre-commit refuses unformatted Go files.
+hooks:
+	git config core.hooksPath .githooks
 
 # Every release target is a real build input, so a cross-build failure is a
 # release failure.

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Refuses a commit whose staged Go files gofmt would change or cannot parse,
+# as CI's "Check formatting" step does. It reads the staged content, so a file
+# fixed on disk but not added again is still caught. Turn it on with
+# `make hooks`; skip it once with `git commit --no-verify`.
+command -v gofmt >/dev/null 2>&1 || exit 0
+# gofmt accepts a fragment such as `var x = 1` on stdin, so each staged file
+# is checked as a file of its own.
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf "$scratch"' EXIT
+unformatted=()
+while IFS= read -r -d '' file; do
+	copy="$scratch/staged.go"
+	if ! git show ":$file" >"$copy"; then
+		unformatted+=("$file")
+		continue
+	fi
+	if ! out=$(gofmt -l "$copy") || [ -n "$out" ]; then
+		unformatted+=("$file")
+	fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.go')
+if [ ${#unformatted[@]} -gt 0 ]; then
+	echo "gofmt needed, or gofmt could not parse (run \`make fmt\`, then git add):" >&2
+	printf '  %s\n' "${unformatted[@]}" >&2
+	exit 1
+fi
