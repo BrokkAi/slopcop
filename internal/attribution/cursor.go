@@ -35,6 +35,12 @@ const cursorLedgerAge = 30 * 24 * time.Hour
 // afterFileEdit hook records each edit Cursor made, with the model and effort
 // of the generation that made it, in a ledger of its own, and the Stop hook
 // reads that ledger. afterFileEdit fires only for an edit that was written.
+//
+// Checked live with Cursor Agent CLI 2026.08.25: its payloads carry neither
+// model_id nor model_params. afterFileEdit's model is the model's family, such
+// as grok-4.7, and stop's is the model as selected, such as grok-4.7-medium.
+// So the Stop hook also records the selected model, which ends the turn in
+// the ledger, and the effort of the turn's edits is read from it.
 
 // CursorEdit is the part of an afterFileEdit hook payload the ledger keeps.
 type CursorEdit struct {
@@ -53,10 +59,31 @@ type CursorEdit struct {
 
 // cursorLedgerLine is one line of the ledger.
 type cursorLedgerLine struct {
-	Model   string `json:"model"`
+	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
-	Path    string `json:"path"`
+	Path    string `json:"path,omitempty"`
 	Version string `json:"version,omitempty"`
+	// Stop is the model the stop hook named, as selected, which ends a
+	// turn.
+	Stop string `json:"stop,omitempty"`
+}
+
+// cursorEfforts are the efforts a selected model's name can end in.
+var cursorEfforts = map[string]bool{"minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+
+// cursorSelectedEffort is the effort the selected model's name gives model:
+// grok-4.7-medium gives grok-4.7 medium, and grok-4.7-high-fast high. A name
+// that is not model's with more after it gives none.
+func cursorSelectedEffort(model, selected string) string {
+	rest, ok := strings.CutPrefix(selected, model+"-")
+	if !ok {
+		return ""
+	}
+	words := strings.Split(strings.TrimSuffix(rest, "-fast"), "-")
+	if last := words[len(words)-1]; cursorEfforts[last] {
+		return last
+	}
+	return ""
 }
 
 // model is the model the payload names: model_id, or the slug without it.
@@ -110,7 +137,26 @@ func RecordCursorEdit(edit CursorEdit) error {
 	if path == "" || model == "" || !filepath.IsAbs(edit.FilePath) {
 		return nil
 	}
-	line, err := json.Marshal(cursorLedgerLine{model, edit.effort(), filepath.Clean(edit.FilePath), edit.CursorVersion})
+	return appendCursorLedger(path, cursorLedgerLine{Model: model, Effort: edit.effort(), Path: filepath.Clean(edit.FilePath), Version: edit.CursorVersion})
+}
+
+// RecordCursorStop ends the turn in the conversation's ledger with the model
+// its stop hook names, as selected, when the turn edited something.
+func RecordCursorStop(conversationID, selected string) error {
+	path := cursorLedger(strings.TrimSpace(conversationID))
+	selected = strings.TrimSpace(selected)
+	if path == "" || selected == "" {
+		return nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	return appendCursorLedger(path, cursorLedgerLine{Stop: selected})
+}
+
+// appendCursorLedger appends one line to the ledger at path.
+func appendCursorLedger(path string, entry cursorLedgerLine) error {
+	line, err := json.Marshal(entry)
 	if err != nil {
 		return err
 	}
@@ -163,9 +209,23 @@ func cursorFrom(getenv func(string) string, repoRoot, _ string) (*service.Attrib
 		return attribution, nil
 	}
 	var edits []fileEdit
+	// turn is where the edits of the turn not yet ended start.
+	turn := 0
 	readRecord(path, func(line []byte) {
 		var entry cursorLedgerLine
-		if json.Unmarshal(line, &entry) != nil || entry.Model == "" || entry.Path == "" {
+		if json.Unmarshal(line, &entry) != nil {
+			return
+		}
+		if entry.Stop != "" {
+			for i := turn; i < len(edits); i++ {
+				if edits[i].effort == "" {
+					edits[i].effort = cursorSelectedEffort(edits[i].model, entry.Stop)
+				}
+			}
+			turn = len(edits)
+			return
+		}
+		if entry.Model == "" || entry.Path == "" {
 			return
 		}
 		edits = append(edits, fileEdit{entry.Model, entry.Effort, entry.Path})

@@ -126,3 +126,65 @@ func TestCursorPrunesLedgersNoHookWroteForAMonth(t *testing.T) {
 		t.Errorf("recent ledger: %v", err)
 	}
 }
+
+func TestCursorSelectedEffort(t *testing.T) {
+	for _, tc := range []struct{ model, selected, want string }{
+		{"grok-4.7", "grok-4.7-medium", "medium"},
+		{"grok-4.7", "grok-4.7-high-fast", "high"},
+		{"claude-opus-5", "claude-opus-5-thinking-xhigh", "xhigh"},
+		{"grok-4.7", "grok-4.7", ""},
+		{"grok-4.7", "grok-4.70-high", ""},
+		{"composer-2.5", "grok-4.7-medium", ""},
+		{"gpt-5.3-codex", "gpt-5.3-codex-fast", ""},
+	} {
+		if got := cursorSelectedEffort(tc.model, tc.selected); got != tc.want {
+			t.Errorf("cursorSelectedEffort(%q, %q) = %q, want %q", tc.model, tc.selected, got, tc.want)
+		}
+	}
+}
+
+// Cursor Agent CLI names only the model's family in afterFileEdit and the
+// model as selected in stop, so each turn's edits take their effort from
+// the stop that ends the turn.
+func TestCursorTakesEachTurnsEffortFromItsStop(t *testing.T) {
+	isolateCursorCache(t)
+	repo := t.TempDir()
+	edit := func(model, file string) {
+		t.Helper()
+		e := CursorEdit{ConversationID: cursorConversation, Model: model, FilePath: filepath.Join(repo, file), CursorVersion: "2026.12.02-5c6ebdc"}
+		if err := RecordCursorEdit(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := func(selected string) {
+		t.Helper()
+		if err := RecordCursorStop(cursorConversation, selected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edit("grok-4.7", "a.py")
+	stop("grok-4.7-medium")
+	edit("grok-4.7", "b.py")
+	edit("composer-2.5", "c.py")
+	stop("grok-4.7-high")
+
+	got := DetectHook(CursorHarness, repo, cursorConversation, "")
+	want := []service.AttributedModel{
+		{Model: "composer-2.5", Source: SourceTranscript, Files: []string{"c.py"}},
+		{Model: "grok-4.7", Effort: "high", Source: SourceTranscript, Files: []string{"b.py"}},
+		{Model: "grok-4.7", Effort: "medium", Source: SourceTranscript, Files: []string{"a.py"}},
+	}
+	if got == nil || !reflect.DeepEqual(got.Models, want) {
+		t.Fatalf("models = %+v\nwant %+v", got, want)
+	}
+}
+
+func TestCursorStopStartsNoLedger(t *testing.T) {
+	isolateCursorCache(t)
+	if err := RecordCursorStop(cursorConversation, "grok-4.7-medium"); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(cursorLedgerDir()); len(entries) != 0 {
+		t.Fatalf("ledgers written: %v", entries)
+	}
+}

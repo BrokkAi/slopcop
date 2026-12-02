@@ -505,6 +505,9 @@ func runCursorHook(cmd *cobra.Command, serviceURL, version string) (output hookO
 		_ = attribution.RecordCursorEdit(input.CursorEdit)
 		return hookOutput{}
 	case "stop":
+		// The stop hook names the model as selected, with its effort,
+		// which the edits' payloads leave out.
+		_ = attribution.RecordCursorStop(input.ConversationID, input.Model)
 	default:
 		return hookOutput{}
 	}
