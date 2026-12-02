@@ -1,6 +1,6 @@
 ---
 name: slopcop-audit
-description: Audit the code already in a repository when it starts using SlopCop. Decide what should never be checked (docs, scratch files, fixtures, generated output) and propose it as `.slopcop/config.toml`, run `slopcop audit`, which splits the code into check-sized slices, then triage every finding into a fix plan or a verified ignore. Use once, when an existing codebase is added to SlopCop, or when the user asks to audit or baseline existing code or one module. Not for a change (use the slopcop skill), and not a recurring job.
+description: Audit the code already in a repository when it starts using SlopCop. First write a `.slopcop/config.toml` that keeps everything but production code and its tests out (examples, demos, benchmarks, experiments, docs, fixtures, generated and vendored code, large data), run `slopcop audit`, which splits the code into check-sized slices, then triage every finding into a fix plan or a verified ignore. Use once, when an existing codebase is added to SlopCop, or when the user asks to audit or baseline existing code or one module. Not for a change (use the slopcop skill), and not a recurring job.
 ---
 
 # SlopCop audit
@@ -58,12 +58,16 @@ change, and the change rides with every slice.
    tree has them, against a base commit that must be on `origin`. Audit a
    clean checkout of the pushed default branch. An uncommitted change is sent
    with every slice and comes out of each slice's budget, so the only
-   uncommitted files should be the ones this skill proposes below.
+   uncommitted files should be the ones this skill writes below.
 
-## Step 2: Decide what is out of scope
+## Step 2: Write `.slopcop/config.toml` first
 
-A repository that is new to SlopCop usually tracks files no rule should
-check. Find them before paying to audit them.
+Do this before anything is sent. An audit, and every check after it, should
+see production code and the tests for that code, and nothing else. Toy code
+is the noisiest input there is: examples, demos and tutorials are short,
+skip error handling on purpose, and hardcode keys and URLs to keep the point
+clear. Every finding in them is noise the user has to read, and every byte of
+them is a check the workspace pays for.
 
 ```bash
 slopcop audit --plan --format json > <run>/plan.json
@@ -78,54 +82,99 @@ slopcop audit --plan --format json > <run>/plan.json
 | `excludedFiles`, `exclude` | What `.bifrostignore` and `[check] exclude` already leave out |
 | `skipped` | Files left out as `binary`, `generated`, `large` or `config` |
 
-Look for:
+### What stays
 
-- scratch files, notes, agent plans and records of past runs;
-- fixtures, snapshots, recorded data and sample inputs;
-- generated code that `.gitattributes` does not mark, lockfiles, and
-  vendored third-party code;
-- prose, such as a folder of Markdown.
+- Source that ships: the library, service, CLI or app the repository exists
+  to build, and the build and CI scripts that produce or deploy it.
+- Tests of that source, such as `tests/`, `src/test/`, `*_test.go` and
+  `__tests__/`. Tests stay; the data files they load do not. Support code
+  the tests run, such as a small app under `tests/` that the suite boots,
+  stays with them.
+- Fuzz harnesses, and code vendored into the source tree that ships in the
+  build. Their seed corpora and recorded inputs go.
+- Tests of code that goes do not stay. A suite that runs the examples or the
+  documentation's snippets (`tests/test_tutorial/`, `docs_src` tests) goes
+  with them.
 
-Read a few files in a directory before you propose it. A name is not
-evidence. **Never exclude source to make the audit cheaper.**
+### What goes
 
-There are three ways to leave something out, and they differ in how long
-they last:
+Go through `byDirectory` from the largest entry down, and leave out every
+directory that is one of these:
 
-| Tool | Lasts | Use for |
-| --- | --- | --- |
-| `exclude` under `[check]` in `.slopcop/config.toml` | Every later check, pull request check and audit | Paths no rule should ever check |
-| `[[check.exclude_rules]]` in the same file | Every later check | Turning named rules off on some paths (see Triage) |
-| `slopcop audit --exclude <pattern>` | This audit only | Paths worth checking when they change, but not worth auditing now |
+| Kind | Typical paths |
+| --- | --- |
+| Examples, demos, samples, tutorials, playgrounds, starters | `examples/`, `example/`, `demo/`, `demos/`, `samples/`, `tutorial/`, `playground/`, `starter*/`, `cookbook/` |
+| Benchmarks, experiments, prototypes, notebooks | `bench/`, `benchmarks/`, `experiments/`, `prototype/`, `sandbox/`, `notebooks/`, `*.ipynb` |
+| Documentation and its site, including code snippets in it | `docs/`, `doc/`, `website/`, `site/`, `book/`, `*.md`, `*.rst`, `*.mdx` |
+| Fixtures, test data, snapshots, recorded inputs | `fixtures/`, `testdata/`, `test-data/`, `__snapshots__/`, `cassettes/`, `golden/`, `*.snap` |
+| Generated, vendored or third-party code | `vendor/`, `third_party/`, `node_modules/`, `dist/`, `build/`, generated clients, lockfiles, `*.min.js` |
+| Scratch, notes, agent plans and records of past runs | `scratch/`, `tmp/`, `.agents/`, `notes/` |
+| Prose without an extension | `ChangeLog`, `AUTHORS`, `LICENSE*`, `NEWS`; look in the `(none)` row of `byExtension` |
+| Large data | any file over about 256 KiB that is data, a dump, a bundle or generated, not hand-written source |
 
-Excluding a path is not free. No rule checks it afterwards, including the
-rules that find secret-like strings. Say that when you propose excluding
-prose or data, and prefer `--exclude` when in doubt.
+Also look past the top level: `packages/*/examples/`, `src/test/resources/`
+and `crates/*/benches/` are the same kinds of thing. `byDirectory` lists only
+top-level directories, so list the tracked tree to find these: `git ls-files
+| grep -E '/(examples?|demos?|samples?|bench(es|marks)?|fixtures|testdata)/'`,
+and `git ls-files -z | xargs -0 ls -l | sort -k5 -n | tail -30` for the
+largest files. The CLI skips only files over 500,000 bytes, so lockfiles
+(`uv.lock`, `package-lock.json`, `composer.lock`, `go.sum`) and data files
+under that size are in scope until you exclude them.
 
-Write the proposal as the file it would become. Patterns use gitignore
-syntax, matched from the repository root:
+Read two or three files before you exclude a directory. A name is a lead,
+not evidence: `examples/` can hold the product's real plugins, and `lib/`
+can hold vendored code. When a repository *is* examples, such as a tutorial
+or a template, its examples are the product and stay; so does a demo the
+library itself ships, such as a demo window in its public API. A benchmark
+that lives in the test directory is still a benchmark and goes.
+
+**Never exclude production source or its tests to make the audit cheaper.**
+When production code is too much for one audit, audit it in stages (Step 4).
+
+### Write the file
+
+Put every one of these in `.slopcop/config.toml`, not on the command line.
+They are noise in every later check and pull request check too, not only in
+this audit. Patterns use gitignore syntax from the repository root: a
+pattern with a `/` is anchored there, and one without, such as `*.md`,
+matches at any depth:
 
 ```toml
 [check]
-# Paths no rule checks.
+# Only production code and its tests are checked.
 exclude = [
-  "scratch/**",        # working notes, not shipped
-  "fixtures/data/**",  # recorded inputs for tests
-  "third_party/**",    # vendored code we do not maintain
+  "examples/**",           # toy usage, not shipped
+  "benchmarks/**",         # performance harness, not shipped
+  "docs/**",               # documentation site and snippets
+  "tests/fixtures/**",     # recorded inputs; the tests themselves stay
+  "third_party/**",        # vendored code we do not maintain
+  "*.md",                  # prose, at any depth
+  "uv.lock",               # generated lockfile
 ]
 ```
 
-Keep `[check]` to the keys the service reads: `exclude`, `exclude_rules` and
-`fail_on`. When the file already exists, add to its `exclude` list and leave
-everything else as it is.
+Give each line a comment saying what it leaves out and why. Keep `[check]`
+to the keys the service reads: `exclude`, `exclude_rules` and `fail_on`.
+When the file already exists, add to its `exclude` list and leave everything
+else as it is.
 
-- **With a person there:** show the proposed file, and for each line what it
-  leaves out (files and bytes, from the plan). Take their edits. Then write
-  `.slopcop/config.toml` in the working tree and leave it uncommitted for
-  them to commit. The audit reads it from the working tree, so run `--plan`
-  again and confirm `excludedFiles` rose and `checks` fell.
-- **Unattended:** do not write the file. Pass the same patterns with
-  `--exclude`, and put the proposed file in the report.
+An excluded path is checked by no rule, including the rules that find
+secret-like strings. Say that in the report when you exclude prose or data.
+
+`slopcop audit --exclude <pattern>` leaves a path out of this audit only. Use
+it for production code you mean to audit later, in a later stage, never for
+the kinds above.
+
+Write `.slopcop/config.toml` in the working tree and leave it uncommitted.
+The audit reads it from there. Run `--plan` again and confirm `configError`
+is empty and `excludedFiles` rose. `checks` falls when the excluded bytes
+were large; in a small repository it may not move, and the file is still
+worth writing, since every later check reads it.
+
+- **With a person there:** show the file, and for each line the files and
+  bytes it leaves out, from the plan. Take their edits before you go on.
+- **Unattended:** write it all the same, and put it in the report in full,
+  saying it is uncommitted for a person to review and commit.
 
 ## Step 3: Module map
 
@@ -157,7 +206,8 @@ repository has no `.slopcop/audit-modules.json`, propose one:
 2. Split a large package along its real seams, such as a route layer,
    storage, auth, billing or a worker. Aim for 5 to 15 modules. Give each a
    one-line description that says what could go badly wrong there: money,
-   auth, user data, concurrency or parsing.
+   auth, user data, concurrency or parsing. Give nothing Step 2 excluded a
+   module.
 3. With a person there, show it, take their edits, and write
    `.slopcop/audit-modules.json` for them to commit. Unattended, write it in
    the scratch directory, pass it with `--modules <file>`, and say in the
@@ -281,9 +331,9 @@ Write `<run>/report.md`:
 
 - **Header:** repository, commit (short SHA and date), files and bytes
   audited, the number of checks sent, and the workspace billed.
-- **Scope:** what was left out and why, the proposed `.slopcop/config.toml`
-  in full, and whether it was written or only proposed. Say what `skipped`
-  held.
+- **Scope:** what was left out and why, the `.slopcop/config.toml` in full
+  with the files and bytes each line left out, and that it is uncommitted.
+  Say what `skipped` held.
 - **Fix plan:** real findings, ordered by severity and then by module. Each
   entry is a checkbox with the file and line, the policy, the scenario and
   the fix sketch. Group related findings into one task when one fix covers

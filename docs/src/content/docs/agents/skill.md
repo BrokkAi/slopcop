@@ -19,10 +19,11 @@ It audits the code already in a repository, once, when an existing codebase
 starts using SlopCop. It drives
 [`slopcop audit`](/checks/audit-existing-code/):
 
-- **It decides what is out of scope first.** It reads the audit plan, finds
-  the docs, scratch files, fixtures and generated output a new repository
-  often tracks, and proposes a `.slopcop/config.toml` that keeps them out of
-  every check. It writes the file only when you agree.
+- **It writes `.slopcop/config.toml` first.** Before it sends anything, it
+  reads the audit plan and keeps out everything that is not production code
+  or its tests: examples and demos, benchmarks and experiments, docs,
+  fixtures, generated and vendored code, and large data files. It shows you
+  the file and takes your edits, and leaves it uncommitted for you to commit.
 - **It proposes a module map** when the repository has none and the audit is
   large, so slices follow the architecture. You can check it in as
   `.slopcop/audit-modules.json`.
