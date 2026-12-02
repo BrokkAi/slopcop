@@ -2531,7 +2531,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 	}
 	writeConvergence(w, v.Convergence)
 	if len(findings) > 0 && (override == nil || override.Status != review.OverrideAccepted) {
-		fmt.Fprintln(w, "  Fix the real findings. For one that is wrong, run `slopcop override <id> --reason \"why it does not hold\"`, then check again")
+		fmt.Fprintln(w, "  Fix the real findings this change causes or makes worse. A real one outside its scope is a follow-up: raise it with the user, "+
+			"and if they defer it, run `slopcop override <id> --reason \"real, out of scope; deferred to <issue>: ...\"`. "+
+			"For one that is wrong, run `slopcop override <id> --reason \"why it does not hold\"`, then check again")
 	}
 	for _, r := range v.Reviewers {
 		fmt.Fprintf(w, "  %s %s %s: %s\n", printable(r.Name), printable(r.Model), printable(r.Effort), r.Status)

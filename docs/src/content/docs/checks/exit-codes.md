@@ -77,7 +77,11 @@ would otherwise pass a change a reviewer flagged. The static counts in
 review alone fails can show `summary.findings: 0` and `staticStatus: clean`
 and still exit `1`. JSON `exitReason` names what failed it, and stderr says so
 in every format, with the count and where the review findings are listed.
-Fix the real ones and check again. For a wrong one, run
+Fix the real ones the change causes or makes worse and check again. A real
+one outside the change's scope is a follow-up to raise with the user; if they
+defer it, run
+`slopcop override <rv-id> --reason "real, out of scope; deferred to <issue>: ..."`.
+For a wrong one, run
 `slopcop override <rv-id> --reason "..."` and check again: the reused review
 leaves it out, so the check passes, and later reviews do not report it.
 `slopcop override --reason "..."` without an id approves this tree for push
