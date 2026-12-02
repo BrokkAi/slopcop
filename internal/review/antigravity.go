@@ -100,6 +100,9 @@ var errChangeNotExported = errors.New("a changed file is over 1 MiB or has a pat
 // neither.
 type reviewTrees struct {
 	base, checked string
+	// patches is the directory of exported per-file patches, for an
+	// adapter that reads them in place of running git.
+	patches string
 }
 
 // antigravityAskingTools ask permission before they run, so the client's

@@ -14,8 +14,8 @@ review without a SlopCop login, enabled repository, or supported origin.
 `--static` and `--ai` are shortcuts. The review uses Node.js with `npx` and
 existing harness logins. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
-reviewers run in Codex's read-only sandbox. A review finding is a model's judgment, while a static finding traces to a rule.
+files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+reviewers run in Codex's read-only sandbox, which stops writes but not reads. A review finding is a model's judgment, while a static finding traces to a rule.
 
 ## The skill
 
@@ -55,8 +55,8 @@ before changing code, and to run `slopcop ignore <id>` for a false positive.
 The default check includes local review and can take minutes. Run Bash with
 `run_in_background: true`, then poll TaskOutput until it finishes. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
-reviewers run in Codex's read-only sandbox. The user-level push gate init
+files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+reviewers run in Codex's read-only sandbox, which stops writes but not reads. The user-level push gate init
 installs in `settings.json` blocks `git push`, `gh pr create`, and the
 GitHub MCP tools that push files or open a pull request (`create_pull_request`
 and `push_files`, under any server name) until HEAD's tree has a passing

@@ -13,6 +13,17 @@ sidebar:
   can hold unpublished source and binary files, so review what your working
   tree holds before an agent checks it. Git-ignored files stay out, except
   selected `.slopcop/policies` rules.
+- **Uncommitted files that look like credentials stay out**: a file not yet
+  committed, untracked or newly staged, whose name says it holds a secret,
+  such as a `.env*` file (`.env`, `.env.local`, `.envrc`), a `*.pem`,
+  `*.key`, `*.p12` or `*.tfvars` file, an SSH private key (`id_rsa`,
+  `id_ed25519`), `credentials.json`, `client_secret*.json`, `.netrc` or
+  `.git-credentials`, or an `.npmrc`, `.yarnrc.yml` or `.pypirc` that carries a
+  token or password, is left out of the patch and the review, and the check
+  says which on stderr. Templates such as `.env.example` are sent. `--include`
+  sends one anyway. The list catches common names, not every secret: a file
+  you have already committed is sent as it is, and so is a secret inside an
+  ordinary source file.
 - **Large data is omitted by default**: changed `.json`, `.jsonl`, `.ndjson`
   and Git-detected binary files over 500,000 bytes on either side of the change
   are left out of the uploaded patch and captured local-review diff. Reports
@@ -25,7 +36,9 @@ sidebar:
 - **The policy selection** and the `--fail-on` level.
 - **The bearer token** of the login.
 
-`slopcop --verbose` prints the resolved request to stderr before it is sent.
+`slopcop --verbose` prints a summary of the request to stderr before it is
+sent: the endpoint, the base commit, how many files and bytes the patch holds,
+the fail-on level and any attribution. It does not print the patch.
 
 ## What an agent session adds
 
@@ -66,12 +79,32 @@ provider of the model you chose
 Review results and logs stay under `<git-dir>/slopcop/`.
 Use `--mode static` to avoid the local review and these provider requests.
 The prompt carries the captured diff. Reviewers read repository content,
-which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
-reviewers run in Codex's read-only sandbox. A Gemini, Kimi, Grok or Ollama reviewer
-reads a temporary copy of the reviewed tree, which is deleted when it finishes.
-An OpenRouter reviewer reads only the reviewed git tree, through SlopCop's own
-read-only tools.
+which is untrusted, and what a reviewer reads goes to its model provider.
+
+- **Claude, DeepSeek and Copilot reviewers** work in your checkout. They may
+  only read and search files: SlopCop refuses their requests to run commands,
+  change files or fetch from the web. They read the files of your checkout,
+  untracked ones included, and the per-file patches SlopCop exports for them.
+  A read or search they ask permission for is refused when its path, with
+  symbolic links followed, leads outside the checkout or those patches, so a
+  file such as `~/.aws/credentials` stays out of reach of a reviewer that a
+  prompt in the change steers there. A search they ask permission for is
+  also refused when the directory it searches holds such a link. Files inside
+  the checkout, `.env` files included, remain readable.
+- **Codex reviewers** run in your checkout under Codex's read-only sandbox.
+  They inspect the change with `git` and other read-only shell commands, and
+  SlopCop refuses any request to leave the sandbox. The sandbox stops writes
+  and network access, not reads: a Codex reviewer can read any file your user
+  account can. Choose other reviewers, or `--mode static`, where that matters.
+- **Gemini, Kimi, Grok and Ollama reviewers** read a temporary copy of the
+  reviewed tree, which is deleted when they finish, and are refused or stopped
+  on a read outside it.
+- **An OpenRouter reviewer** reads only the reviewed git tree, through
+  SlopCop's own read-only tools.
+
+SlopCop starts the adapters it installs with `npx` with npm's install scripts
+turned off, so installing an adapter runs no package script. The Ollama
+reviewer's opencode is the exception: its install script unpacks its binary.
 
 ### Review tracking
 
@@ -151,7 +184,8 @@ and so the workspace's Checks page can show what was found and ignored.
 ## What stays on your machine
 
 - The credential, in `slopcop/config.json` under the user config directory,
-  written owner-only.
+  written owner-only. `slopcop logout` deletes it from this machine; the
+  service does not yet offer a way for the CLI to revoke it there.
 - The time of the last upgrade notice.
 - Backups of a skill with local edits, under `skill-backups`.
 - The Stop hook's record of the last check in a session, so it does not resend

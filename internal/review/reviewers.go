@@ -252,15 +252,18 @@ func (p *panel) cleanupPatches() {
 func (p *panel) start(name string, f Family) (*runner, error) {
 	p.startMu.Lock()
 	defer p.startMu.Unlock()
+	trees := p.trees
 	if needsPatchDir(p.adapter(f)) {
-		if _, err := p.ensurePatches(); err != nil {
+		patches, err := p.ensurePatches()
+		if err != nil {
 			return nil, err
 		}
+		trees.patches = patches
 	}
 	p.mu.Lock()
 	effort := p.efforts[strings.TrimSuffix(name, "-retry")]
 	p.mu.Unlock()
-	return launch(p.ctx, p.root, p.trees, p.adapter(f), p.commands[f], p.copilot, p.ollamaModel, f, name, p.dir, p.timeout, effort)
+	return launch(p.ctx, p.root, trees, p.adapter(f), p.commands[f], p.copilot, p.ollamaModel, f, name, p.dir, p.timeout, effort)
 }
 
 // adapter names the adapter that runs a family in this panel.

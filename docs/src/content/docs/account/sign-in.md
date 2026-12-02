@@ -56,7 +56,9 @@ The credential lives in `slopcop/config.json` under the user config directory
 Support/slopcop/config.json` on macOS, `%AppData%\slopcop\config.json` on
 Windows) and is written owner-only. It holds one login per service.
 `slopcop logout` forgets the login for the default service, or the one
-`--service` names, and `slopcop logout --all` forgets every one. Next to it the
+`--service` names, and `slopcop logout --all` forgets every one. Logout deletes
+the token from this machine only: the service has no way yet for the CLI to
+revoke it, so a copy of the token kept elsewhere keeps working. Next to it the
 CLI keeps the time of the last [upgrade notice](/get-started/install/#upgrade-notices)
 and any [skill backups](/agents/skill/#local-edits-are-kept).
 

@@ -176,7 +176,7 @@ func TestCheckWaitsForTheReviewLockAndChecksTheTreeThenPresent(t *testing.T) {
 	if patch, _ := c.patch.Load().(string); !strings.Contains(patch, "changed while waiting") {
 		t.Errorf("the check sent the tree from before the wait: %s", patch)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(c.repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(c.repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestCheckWaitsForTheReviewLockAndChecksTheTreeThenPresent(t *testing.T) {
 
 func TestCheckGivesUpOnTheReviewLockWithoutSpendingACheck(t *testing.T) {
 	c := newLockedCheck(t)
-	snapshot, err := gitx.CaptureWorkingTree(c.repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(c.repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestCheckStopsPromptlyWhileWaitingForTheReviewLock(t *testing.T) {
 // unread.
 func TestOverrideDoesNotWaitForTheReviewLock(t *testing.T) {
 	c := newLockedCheck(t)
-	snapshot, err := gitx.CaptureWorkingTree(c.repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(c.repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

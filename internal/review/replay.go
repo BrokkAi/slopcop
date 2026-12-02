@@ -67,7 +67,9 @@ func (r Record) OverrideState(root string) (*OverrideState, error) {
 		}
 	}
 	state := &OverrideState{Status: OverrideUnverified, Reason: accepted.Reason, Tree: r.Capture.Tree, Time: accepted.Time}
-	current, err := gitx.WorkingTreeID(root)
+	// Files the check sent though they look like secrets, as --include
+	// asked, stay in the tree it is compared with.
+	current, err := gitx.WorkingTreeID(root, gitx.KeepIn(root, r.Capture.Tree))
 	if err != nil {
 		return state, err
 	}

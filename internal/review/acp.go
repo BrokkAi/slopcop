@@ -42,6 +42,9 @@ type reviewClient struct {
 	readRoot string
 	// onRead, when set, hears of each read served, before the reply goes out.
 	onRead func(path string)
+	// fence, when set, refuses a read or search that asks for permission on
+	// a path outside the reviewed directories.
+	fence *readFence
 }
 
 // ReadTextFile serves a read from readRoot for an adapter that reads through
@@ -115,10 +118,16 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 // turn, so a reviewer that asks to leave its sandbox would fail its review.
 const declineOptionID = "decline"
 
-// RequestPermission allows only file reading, searching, and thinking. Every
-// other request is refused, preferring a refusal that keeps the turn going.
+// RequestPermission allows only file reading, searching, and thinking, and,
+// behind a fence, only reads and searches inside the reviewed directories.
+// Every other request is refused, preferring a refusal that keeps the turn
+// going.
 func (c *reviewClient) RequestPermission(_ context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
-	if !c.refuseAll && p.ToolCall.Kind != nil && (*p.ToolCall.Kind == acp.ToolKindRead || *p.ToolCall.Kind == acp.ToolKindSearch || *p.ToolCall.Kind == acp.ToolKindThink) {
+	readOutside := ""
+	if c.fence != nil && p.ToolCall.Kind != nil && (*p.ToolCall.Kind == acp.ToolKindRead || *p.ToolCall.Kind == acp.ToolKindSearch) {
+		readOutside = c.fence.outside(p.ToolCall)
+	}
+	if !c.refuseAll && readOutside == "" && p.ToolCall.Kind != nil && (*p.ToolCall.Kind == acp.ToolKindRead || *p.ToolCall.Kind == acp.ToolKindSearch || *p.ToolCall.Kind == acp.ToolKindThink) {
 		if id, ok := permissionOption(p.Options, "", acp.PermissionOptionKindAllowOnce, acp.PermissionOptionKindAllowAlways); ok {
 			return selectedPermission(id), nil
 		}
@@ -130,6 +139,9 @@ func (c *reviewClient) RequestPermission(_ context.Context, p acp.RequestPermiss
 	}
 	c.mu.Lock()
 	c.deniedEdit = deniedRequest(p.ToolCall)
+	if readOutside != "" {
+		c.deniedEdit += fmt.Sprintf(" (%q is outside the reviewed tree)", readOutside)
+	}
 	if c.stderr != nil {
 		fmt.Fprintln(c.stderr, c.deniedEdit)
 	}
@@ -230,6 +242,18 @@ func reviewerEnvironment(f Family, root, data string, env []string) []string {
 		}
 	}
 	return append(env, "DSH_ACP_DATA_DIR="+data)
+}
+
+// withoutInstallScripts stops npx running install scripts of the adapter's
+// package and its dependencies, which would run code from the registry before
+// any reviewer restriction applies. npm reads its settings case-insensitively,
+// so every spelling of the setting is replaced.
+func withoutInstallScripts(env []string) []string {
+	env = slices.DeleteFunc(slices.Clone(env), func(v string) bool {
+		k, _, _ := strings.Cut(v, "=")
+		return strings.EqualFold(k, "npm_config_ignore_scripts")
+	})
+	return append(env, "npm_config_ignore_scripts=true")
 }
 
 // runner owns an adapter process, its ACP session, and the per-reviewer timeout.
@@ -344,11 +368,19 @@ type runnerOptions struct {
 	readRoot string
 	// onRead, when set, hears of each read the client served.
 	onRead func(path string)
+	// readDirs, when set, are the only directories a read or search that
+	// asks for permission may touch; the first is the session's cwd.
+	readDirs []string
+	// installScripts lets npx run the adapter's install scripts, for a
+	// package that needs one to unpack its binary.
+	installScripts bool
 }
 
-// startRunner initializes adapters serially so first-run npx installs never overlap.
-func startRunner(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration) (*runner, error) {
-	return startRunnerWith(ctx, root, argv, f, name, dir, timeout, runnerOptions{})
+// startRunner initializes adapters serially so first-run npx installs never
+// overlap. The reviewer works in the repository, and may read only there and
+// in readDirs, such as the exported patches.
+func startRunner(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration, readDirs ...string) (*runner, error) {
+	return startRunnerWith(ctx, root, argv, f, name, dir, timeout, runnerOptions{readDirs: append([]string{root}, readDirs...)})
 }
 
 // startRunnerWith is startRunner with extra restrictions on the reviewer.
@@ -395,6 +427,9 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	if opts.environment != nil {
 		s.cmd.Env = opts.environment(s.cmd.Env)
 	}
+	if filepath.Base(argv[0]) == "npx" && !opts.installScripts {
+		s.cmd.Env = withoutInstallScripts(s.cmd.Env)
+	}
 	configureProcess(s.cmd)
 	s.cmd.Stderr = s.stderr
 	s.stdin, err = s.cmd.StdinPipe()
@@ -419,6 +454,9 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	}
 	go func() { _ = s.cmd.Wait(); close(s.exited) }()
 	s.client = &reviewClient{stderr: s.stderr, refuseAll: opts.refuseAll, readRoot: opts.readRoot, onRead: opts.onRead}
+	if len(opts.readDirs) > 0 {
+		s.client.fence = newReadFence(opts.readDirs...)
+	}
 	// The guard sees each message before the connection handles it, so a
 	// violation is recorded before the turn can be reported as finished.
 	var incoming io.Reader = io.TeeReader(stdout, s.updates)

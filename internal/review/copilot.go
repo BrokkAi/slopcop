@@ -188,7 +188,7 @@ func (c *copilotCatalog) release(f Family) {
 // it, which it does for a model without effort settings or a CLI that does
 // not know the flag, the reviewer starts again without it. On a failure it
 // returns the stopped runner when there is one, so the result names its log.
-func startCopilot(ctx context.Context, root string, catalog *copilotCatalog, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startCopilot(ctx context.Context, root, patches string, catalog *copilotCatalog, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	models, err := catalog.load(ctx, root, dir, timeout)
 	if err != nil {
 		return nil, err
@@ -197,7 +197,7 @@ func startCopilot(ctx context.Context, root string, catalog *copilotCatalog, f F
 	if err != nil {
 		return nil, err
 	}
-	s, err := startCopilotModel(ctx, root, catalog.base, f, model, auto, name, dir, timeout, efforts...)
+	s, err := startCopilotModel(ctx, root, patches, catalog.base, f, model, auto, name, dir, timeout, efforts...)
 	if err != nil && auto {
 		catalog.release(f)
 	}
@@ -206,9 +206,9 @@ func startCopilot(ctx context.Context, root string, catalog *copilotCatalog, f F
 
 // startCopilotModel starts a reviewer on a chosen model, falling back to the
 // model's default effort as startCopilot describes.
-func startCopilotModel(ctx context.Context, root string, base []string, f Family, model string, auto bool, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startCopilotModel(ctx context.Context, root, patches string, base []string, f Family, model string, auto bool, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	try := func(effort, attempt string) (*runner, error) {
-		s, err := startRunner(ctx, root, copilotArgs(base, model, effort), f, attempt, dir, timeout)
+		s, err := startRunner(ctx, root, copilotArgs(base, model, effort), f, attempt, dir, timeout, patches)
 		if err != nil {
 			return nil, err
 		}
@@ -347,7 +347,7 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 		if catalog == nil {
 			catalog = newCopilotCatalog(argv)
 		}
-		return startCopilot(ctx, root, catalog, f, name, dir, timeout, efforts...)
+		return startCopilot(ctx, root, trees.patches, catalog, f, name, dir, timeout, efforts...)
 	}
 	if adapter == antigravityAdapter {
 		return startAntigravity(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
@@ -367,7 +367,7 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 	if IsChatAdapter(adapter) {
 		return startChat(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
 	}
-	s, err := startRunner(ctx, root, argv, f, name, dir, timeout)
+	s, err := startRunner(ctx, root, argv, f, name, dir, timeout, trees.patches)
 	if err != nil {
 		return nil, err
 	}

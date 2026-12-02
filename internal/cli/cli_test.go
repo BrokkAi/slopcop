@@ -2397,7 +2397,7 @@ func TestAILocalReviewAndOverride(t *testing.T) {
 			if doc.Status != tc.status {
 				t.Fatalf("status %q want %q", doc.Status, tc.status)
 			}
-			snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+			snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2600,7 +2600,7 @@ func TestCombinedExitAndStatus(t *testing.T) {
 				t.Fatalf("failed review hidden: %+v", doc)
 			}
 			if tc.name == "static incomplete review clean" || tc.name == "static pending review clean" {
-				snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+				snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -2688,7 +2688,7 @@ func TestStaticIncompleteApprovesNonemptyTree(t *testing.T) {
 	if code != 2 {
 		t.Fatalf("exit %d out %s err %s", code, out, stderr)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2719,7 +2719,7 @@ func TestOverrideAfterStaticIncomplete(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("override exit %d out %s err %s", code, out, stderr)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2782,7 +2782,7 @@ func TestPushApprovalLevel(t *testing.T) {
 			if doc.Approved != tc.approved {
 				t.Fatalf("approved=%v want %v: %s", doc.Approved, tc.approved, out)
 			}
-			snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+			snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -2873,7 +2873,7 @@ func TestLaterReviewWithdrawsApproval(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("approval check: %d %s %s", code, out, stderr)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2902,7 +2902,7 @@ func TestEmptyCheckPreservesApproval(t *testing.T) {
 	if _, err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2932,7 +2932,7 @@ func TestStaticApprovalWithdrawnByBothReview(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("static: %d %s %s", code, out, stderr)
 	}
-	snapshot, err := gitx.CaptureWorkingTree(repo, nil)
+	snapshot, err := gitx.CaptureWorkingTree(repo, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3008,7 +3008,7 @@ func TestPushApprovalWithIncompleteRules(t *testing.T) {
 			if code != 0 || !strings.Contains(overrideOut, "accepted the static check whose analyzer run failed for tree") {
 				t.Fatalf("override: exit = %d, stdout = %q, stderr = %q", code, overrideOut, overrideErr)
 			}
-			tree, err := gitx.WorkingTreeID(repo)
+			tree, err := gitx.WorkingTreeID(repo, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -3172,7 +3172,7 @@ func TestRateLimitedStaticHalfNeedsAPerson(t *testing.T) {
 			if code != 0 || !strings.Contains(acceptOut, "accepted the static check the service rate-limited for tree") {
 				t.Fatalf("accept: exit = %d, stdout = %q, stderr = %q", code, acceptOut, acceptErr)
 			}
-			tree, err := gitx.WorkingTreeID(repo)
+			tree, err := gitx.WorkingTreeID(repo, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
