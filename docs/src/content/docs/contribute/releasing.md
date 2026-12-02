@@ -8,6 +8,9 @@ sidebar:
 Releases are tag-driven. Pushing a `v*.*.*` tag runs GoReleaser, which builds
 linux, darwin, and windows for amd64 and arm64, packages `tar.gz` archives
 (`zip` on Windows) with `checksums.txt`, and publishes the GitHub release.
+A separate job then signs build provenance for every published archive and
+`checksums.txt` with `actions/attest-build-provenance`, keyless through the
+job's OIDC token; see [Verify a release](/get-started/install/#verify-a-release).
 `.goreleaser.yaml` is the single source of truth; CI runs `goreleaser check`
 and a snapshot build on every change, and `make release-check` runs the same
 locally when GoReleaser is installed.
