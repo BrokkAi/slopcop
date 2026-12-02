@@ -2271,6 +2271,11 @@ type reviewJSON struct {
 	// finding of an earlier round accepted with `slopcop override --reason`,
 	// each with that finding's id and round.
 	Overridden []review.OverriddenFinding `json:"overridden,omitempty"`
+	// ShownOverrides are the ids of the findings overridden with
+	// `slopcop override <rv-id>` that the reviewers were shown and told not to
+	// raise again. A reviewer that heeds one reports nothing for Overridden to
+	// list, so this says which overrides were in effect when it is empty.
+	ShownOverrides []string `json:"shownOverrides,omitempty"`
 	// Convergence is the review's round on its branch and how many of its
 	// findings are new, still open, or raised again after a fix.
 	Convergence *review.Convergence `json:"convergence,omitempty"`
@@ -2295,7 +2300,7 @@ func reviewValue(v *review.Verdict) *reviewJSON {
 	if v == nil {
 		return nil
 	}
-	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused}
+	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused}
 	if result.Reviewers == nil {
 		result.Reviewers = []review.Reviewer{}
 	}
@@ -2528,6 +2533,13 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 			how = " by similar words; read it, and if it is a different problem run `slopcop override --undo " + printable(f.ID) + "` and fix it"
 		}
 		fmt.Fprintf(w, "    %s (matches overridden %s%s)\n", ReviewFindingLine(f.Finding), printable(f.OverrideID), how)
+	}
+	switch count := len(v.PromptOverrides); count {
+	case 0:
+	case 1:
+		fmt.Fprintln(w, "  The reviewers were shown 1 finding you overrode and told not to raise it again")
+	default:
+		fmt.Fprintf(w, "  The reviewers were shown %d findings you overrode and told not to raise them again\n", count)
 	}
 	writeConvergence(w, v.Convergence)
 	if len(findings) > 0 && (override == nil || override.Status != review.OverrideAccepted) {
