@@ -266,7 +266,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		reviewDone = make(chan review.Verdict, 1)
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: reviewing with %s; this can take several minutes.\n", reviewerNames(settings.Reviewers, settings.ReviewerEfforts))
 		if review.UsesCodex(settings) {
-			fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+review.CodexReadNotice)
+			fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+review.CodexReadNotice())
 		}
 		go func() {
 			v := review.Verdict{Status: review.StatusFailed}

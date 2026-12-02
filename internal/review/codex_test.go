@@ -27,17 +27,62 @@ func TestCodexDeniedReads(t *testing.T) {
 	if err = os.Symlink(home, link); err != nil {
 		t.Skip(err)
 	}
-	got, err := codexDeniedReads(workspace, []string{link, checkout, "", "relative"})
+	got, open, err := codexDeniedReads(workspace, link, []string{checkout, "", "relative"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{link, home, checkout}; !slices.Equal(got, want) {
-		t.Fatalf("denied %v, want %v", got, want)
+	if want := []string{link, home, checkout}; !slices.Equal(got, want) || open {
+		t.Fatalf("denied %v (home open %v), want %v", got, open, want)
 	}
-	// A temporary directory inside the home would deny the workspace too.
-	inside := filepath.Join(home, "tmp", "workspace")
-	if _, err = codexDeniedReads(inside, []string{link}); err == nil || !strings.Contains(err.Error(), "TMPDIR") {
-		t.Fatalf("workspace inside a denied root: %v", err)
+	// A checkout that held the workspace would deny it.
+	if _, _, err = codexDeniedReads(workspace, home, []string{base}); err == nil || !strings.Contains(err.Error(), "TMPDIR") {
+		t.Fatalf("workspace inside the checkout: %v", err)
+	}
+}
+
+// TestCodexDeniedReadsWithTempInsideHome fakes Windows' layout, where the
+// temporary directory is under the home: the home's secret locations are
+// denied instead of the home, and the workspace stays readable.
+func TestCodexDeniedReadsWithTempInsideHome(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, checkout := filepath.Join(base, "home"), filepath.Join(base, "checkout")
+	local := filepath.Join(home, "AppData", "Local")
+	workspace := filepath.Join(local, "Temp", "slopcop-codex-1", "workspace")
+	for _, d := range []string{checkout, workspace, filepath.Join(home, ".aws"), filepath.Join(home, ".ssh"), filepath.Join(home, "AppData", "Roaming"), filepath.Join(local, "Google"), filepath.Join(local, "Temp", "other")} {
+		if err = os.MkdirAll(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{filepath.Join(home, ".netrc"), filepath.Join(home, "notes.txt")} {
+		if err = os.WriteFile(f, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, open, err := codexDeniedReads(workspace, home, []string{checkout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !open {
+		t.Fatal("the rest of the home is readable, so the notice must say so")
+	}
+	for _, want := range []string{".aws", ".ssh", ".netrc", filepath.Join("AppData", "Roaming"), filepath.Join("AppData", "Local", "Google"), filepath.Join("AppData", "Local", "Temp", "other")} {
+		if !slices.Contains(got, filepath.Join(home, want)) {
+			t.Errorf("%s is not denied: %v", want, got)
+		}
+	}
+	if !slices.Contains(got, checkout) {
+		t.Errorf("the checkout is not denied: %v", got)
+	}
+	for _, p := range got {
+		if insidePath(p, workspace) {
+			t.Errorf("%s denies the workspace", p)
+		}
+		if p == filepath.Join(home, "notes.txt") {
+			t.Errorf("only secret locations are denied: %v", got)
+		}
 	}
 }
 
@@ -145,8 +190,18 @@ func TestCodexReviewerRunsInAnExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.DefaultPermissions != codexProfile || fs[":root"] != "read" || fs[home] != "deny" || fs[root] != "deny" {
+	if config.DefaultPermissions != codexProfile || fs[":root"] != "read" || fs[root] != "deny" {
 		t.Fatalf("CODEX_CONFIG %s", raw)
+	}
+	// The home is denied whole unless it holds the workspace, as on Windows.
+	homeHoldsWorkspace := slices.ContainsFunc(pathForms(home), func(h string) bool { return insidePath(h, workspace) })
+	if _, denied := fs[home]; denied == homeHoldsWorkspace {
+		t.Fatalf("home %s denied %v, holds the workspace %v: %s", home, denied, homeHoldsWorkspace, raw)
+	}
+	for p := range fs {
+		if p != ":root" && insidePath(p, workspace) {
+			t.Fatalf("%s denies the workspace: %s", p, raw)
+		}
 	}
 	prompt, err := os.ReadFile(trace + ".prompt")
 	if err != nil {

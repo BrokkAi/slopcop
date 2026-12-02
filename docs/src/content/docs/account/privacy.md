@@ -96,16 +96,28 @@ which is untrusted, and what a reviewer reads goes to its model provider.
   under Codex's read-only sandbox, and SlopCop refuses any request to leave
   the sandbox. That sandbox stops writes and network access but on its own
   allows reads anywhere, so SlopCop also starts Codex with a permission
-  profile that denies reads of your home directory (which holds
-  `~/.aws/credentials`, `~/.ssh` and Codex's own login), your checkout and
-  `CODEX_HOME`, and the reviewer's shell inherits only basic environment
-  variables such as `PATH` and `HOME`. Codex's sandbox enforces that profile.
+  profile that denies reads of your checkout and `CODEX_HOME`, and the
+  reviewer's shell inherits only basic environment variables such as `PATH`
+  and `HOME`. Codex's sandbox enforces that profile; SlopCop has verified it
+  on macOS.
+  - When the temporary directory is outside your home directory, as it is by
+    default on macOS and Linux, the profile denies your whole home directory,
+    which holds `~/.aws/credentials`, `~/.ssh` and Codex's own login.
+  - When it is inside your home directory, as it always is on Windows, a
+    denial of the home would deny the copy too, so the profile denies only
+    the home's logins and keys: `.aws`, `.azure`, `.ssh`, `.gnupg`,
+    `.config`, `.codex`, `.claude`, `.claude.json`, `.kube`, `.docker`,
+    `.npmrc`, `.yarnrc`, `.yarnrc.yml`, `.pypirc`, `.netrc`, `_netrc`,
+    `.git-credentials`, `.gitconfig`, `.terraform.d`, `.local`, `Library`,
+    `AppData\Roaming`, `AppData\LocalLow`, and everything in
+    `AppData\Local` apart from the path down to the copy. Other files in
+    your home directory stay readable.
+
   A Codex reviewer can still read other files your user account can outside
-  those directories, such as system files, other files in the temporary
-  directory and mounted volumes, and the check says so when one runs. If
-  `TMPDIR` is inside your home directory, Codex reviewers fail rather than
-  run unconfined; set it outside. Choose other reviewers, or
-  `--mode static`, where that matters.
+  those directories, such as system files, other temporary files and mounted
+  volumes, and the check
+  says so when one runs. Choose other reviewers, or `--mode static`, where
+  that matters.
 - **Gemini, Kimi, Grok and Ollama reviewers** read a temporary copy of the
   reviewed tree, which is deleted when they finish, and are refused or stopped
   on a read outside it.
