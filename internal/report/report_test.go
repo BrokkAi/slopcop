@@ -2468,7 +2468,9 @@ func TestReviewFindingsCarryIdsAndOverriddenOnesAreSetApart(t *testing.T) {
 	for _, want := range []string{
 		"  1 finding reported\n    " + kept.ID + " [P1] internal/x.go:12-14 Drops errors (1-terra)\n",
 		"  1 finding left out: it matches a finding you overrode (it does not fail the check)\n    " + overridden.ID + " [P3] internal/y.go:3 Slow loop (1-terra) (matches overridden rv-0123456789ab by similar words; read it, and if it is a different problem run `slopcop override --undo " + overridden.ID + "` and fix it)\n",
-		"  Fix the real findings. For one that is wrong, run `slopcop override <id> --reason \"why it does not hold\"`, then check again\n",
+		"  Fix the real findings this change causes or makes worse. A real one outside its scope is a follow-up: raise it with the user, " +
+			"and if they defer it, run `slopcop override <id> --reason \"real, out of scope; deferred to <issue>: ...\"`. " +
+			"For one that is wrong, run `slopcop override <id> --reason \"why it does not hold\"`, then check again\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("human report missing %q:\n%s", want, out.String())

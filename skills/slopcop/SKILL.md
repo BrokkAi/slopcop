@@ -360,7 +360,7 @@ to get exit `0`; that is the user's call.
 | Exit | Meaning |
 | --- | --- |
 | `0` | Every half that ran completed and nothing crossed `--fail-on`. The static check is clean, has only findings below `--fail-on` (`status` then says `findings`), or was skipped (by `--if-enabled`, or because every changed file is excluded); the review is clean, or had nothing to review. Check `status` for `skipped` and `review.status` for `empty` before you call the change checked. |
-| `1` | A new static finding crossed `--fail-on`, or a reviewer reported findings (under any `--fail-on` but `never`). JSON `exitReason` is `static_findings`, `review_findings` or `static_and_review_findings`. Fix the real ones and run the check again. |
+| `1` | A new static finding crossed `--fail-on`, or a reviewer reported findings (under any `--fail-on` but `never`). JSON `exitReason` is `static_findings`, `review_findings` or `static_and_review_findings`. Fix the real ones the change causes or makes worse and run the check again; a real one outside the change's scope is a follow-up to raise with the user (see "Know when to stop"). |
 | `2` | Nothing crossed `--fail-on`, but a static check did not complete, the review failed or was incomplete (fewer than `review.minCompleted` reviewers finished after retries and fallbacks; with findings this exits `2` only under `--fail-on never`), or the CLI or service failed. Read the errors and log paths. |
 | `3` | The static check was still running when `--timeout` ran out. Run the same check again; a complete review of the same content is reused. |
 | `4` | The service refused the static check, and only a person can clear it. Do not retry; tell the user the `code` and remedy. |

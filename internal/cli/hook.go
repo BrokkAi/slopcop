@@ -440,7 +440,9 @@ func (s *hookState) answer(written map[string]bool, fresh, stopHookActive, loade
 		return hookOutput{
 			Decision: "block",
 			Reason: boundedHookText("SlopCop found new findings in files you wrote this session. " +
-				"Fix them before you stop; SlopCop checks the change again when you do.\n" + report.Findings(mine)),
+				"Static findings there are almost always this change's own: fix them before you stop, and SlopCop checks the change again when you do. " +
+				"If one predates the change, such as an old problem on a line you only touched or one reported because the check could not compare with the base, " +
+				"do not widen the change for it: tell the user it is a follow-up.\n" + report.Findings(mine)),
 		}
 	case len(mine) > 0 && stopHookActive:
 		s.Handed = true
