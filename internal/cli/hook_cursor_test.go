@@ -181,3 +181,22 @@ func TestCursorHooksStandDownUnderTheGrokTUI(t *testing.T) {
 		t.Fatalf("gate under grok: err = %v, output %q", err, out.String())
 	}
 }
+
+// A workspace can hold several repositories; an edit in any of them is
+// checked, not only one in the first root.
+func TestCursorHookChecksEveryRepositoryInTheWorkspace(t *testing.T) {
+	isolateHook(t)
+	t.Setenv("GROK_HOOK_EVENT", "")
+	first := newRepo(t, "https://github.com/BrokkAi/other.git")
+	second := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, second, "calc.py", "def add(a, b):\n    return a + b\n")
+	fake := &fakeService{active: []string{"BrokkAi/slopcop"}, findings: []string{"calc.py"}}
+	server := fake.start(t, second)
+
+	runCursorHookWith(t, server.URL, cursorPayload(t, "cursor-afterFileEdit-docs.json", second, nil))
+	stop := cursorPayload(t, "cursor-stop-docs.json", second, map[string]any{"workspace_roots": []string{first, second}})
+	answer := runCursorHookWith(t, server.URL, stop)
+	if !strings.Contains(answer.FollowupMessage, "Fix calc.py") || fake.checks != 1 {
+		t.Fatalf("answer = %+v, checks = %d", answer, fake.checks)
+	}
+}

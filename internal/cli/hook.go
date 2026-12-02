@@ -481,8 +481,8 @@ type cursorHookInput struct {
 
 // runCursorHook answers one Cursor hook: afterFileEdit records the edit and
 // the model that made it, and stop checks the change as the Stop hook of
-// another harness does. Cursor's stop payload has no cwd, so the check runs
-// in the first workspace root.
+// another harness does. Cursor's stop payload has no cwd; the check runs in
+// each repository among the workspace roots.
 func runCursorHook(cmd *cobra.Command, serviceURL, version string) (output hookOutput) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -511,19 +511,44 @@ func runCursorHook(cmd *cobra.Command, serviceURL, version string) (output hookO
 	if input.Status != "" && input.Status != "completed" {
 		return hookOutput{}
 	}
-	dir := os.Getenv("CURSOR_PROJECT_DIR")
-	if len(input.WorkspaceRoots) > 0 {
-		dir = input.WorkspaceRoots[0]
+	roots := input.WorkspaceRoots
+	if len(roots) == 0 {
+		roots = []string{os.Getenv("CURSOR_PROJECT_DIR")}
 	}
-	return stopHook(cmd.Context(), hookInput{
-		Harness:   attribution.CursorHarness,
-		Event:     "Stop",
-		CWD:       dir,
-		SessionID: strings.TrimSpace(input.ConversationID),
-		// A stop hook's follow-up is Cursor's way to hold the agent, and
-		// loop_count counts them.
-		StopHookActive: input.LoopCount > 0,
-	}, serviceURL, version)
+	// A workspace can hold several repositories, and the conversation may
+	// have edited any of them, so each is checked as a stop of its own.
+	var combined hookOutput
+	seen := map[string]bool{}
+	for _, dir := range roots {
+		repoRoot, err := gitx.Toplevel(dir)
+		if err != nil || seen[repoRoot] {
+			continue
+		}
+		seen[repoRoot] = true
+		combined = combineHookOutputs(combined, stopHook(cmd.Context(), hookInput{
+			Harness:   attribution.CursorHarness,
+			Event:     "Stop",
+			CWD:       repoRoot,
+			SessionID: strings.TrimSpace(input.ConversationID),
+			// A stop hook's follow-up is Cursor's way to hold the agent,
+			// and loop_count counts them.
+			StopHookActive: input.LoopCount > 0,
+		}, serviceURL, version))
+	}
+	return combined
+}
+
+// combineHookOutputs joins the answers for two repositories: the agent is
+// held when either holds it, with both reasons.
+func combineHookOutputs(a, b hookOutput) hookOutput {
+	join := func(x, y string) string {
+		return boundedHookText(strings.TrimSpace(x + "\n\n" + y))
+	}
+	out := hookOutput{Reason: join(a.Reason, b.Reason), SystemMessage: join(a.SystemMessage, b.SystemMessage)}
+	if a.Decision == "block" || b.Decision == "block" {
+		out.Decision = "block"
+	}
+	return out
 }
 
 // cursorHookAnswer is a stop hook's answer as Cursor reads it: a block is a
