@@ -208,6 +208,15 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 		a.record("process-manifest=" + strings.TrimSpace(string(manifest)))
 		a.record("session-cwd=" + p.Cwd)
 	}
+	// A Codex reviewer's workspace and the config that confines its shell.
+	if strings.HasPrefix(a.mode, "codex-") {
+		a.record("session-cwd=" + p.Cwd)
+		for _, rel := range []string{"repo/change.txt", "patches.txt", "files.txt", "repo/.codex/config.toml", ".git", "repo/.git"} {
+			_, err := os.Lstat(filepath.Join(p.Cwd, rel))
+			a.record(fmt.Sprintf("exists %s=%v", rel, err == nil))
+		}
+		a.record("CODEX_CONFIG=" + os.Getenv("CODEX_CONFIG"))
+	}
 	// An Antigravity reviewer's workspace: what it holds, and how it started.
 	if a.mode == "workspace" {
 		a.record("session-cwd=" + p.Cwd)

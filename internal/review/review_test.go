@@ -41,7 +41,7 @@ func TestConnectionReply(t *testing.T) {
 func TestPrompt(t *testing.T) {
 	c := Capture{BaseTree: "base", Tree: "snap", Numstat: "2\t1\tx", ChangedLines: 3, MergedIn: []string{"other"}, Unattributed: "unknown"}
 	p := reviewPrompt("/repo", c, intent{Source: intentNone}, "", "/patches", "codex")
-	for _, want := range []string{`changed_lines="3"`, "Base tree: base", "other", "unknown", "--ignore-submodules=none", "User intent (unavailable)"} {
+	for _, want := range []string{`changed_lines="3"`, "Base tree: base", "other", "unknown", "Repository root: repo\n", "patches.txt", "User intent (unavailable)"} {
 		if !strings.Contains(p, want) {
 			t.Fatal(want)
 		}
@@ -49,8 +49,8 @@ func TestPrompt(t *testing.T) {
 	if strings.Contains(p, "Captured diff") {
 		t.Fatal("inline diff")
 	}
-	if !strings.Contains(p, "--no-textconv") || !strings.Contains(p, "--text") {
-		t.Fatalf("expected attribute-independent diff guidance for codex: %s", p)
+	if strings.Contains(p, "/repo") || strings.Contains(p, "git -C") {
+		t.Fatalf("a Codex reviewer must not be pointed at the checkout or git: %s", p)
 	}
 	p = reviewPrompt("/repo", c, intent{}, "", "/patches", "copilot")
 	if strings.Contains(p, sandboxRules) || !strings.Contains(p, "/patches/patches.txt") {
@@ -204,7 +204,10 @@ func TestRunFakeACP(t *testing.T) {
 	}
 }
 
-func TestCodexPrimaryDoesNotExportFallbackPatches(t *testing.T) {
+// TestCodexRefusesAChangeItCannotExport checks that a Codex reviewer, which
+// sees only an export of the change, fails rather than approving a changed
+// file that is too large to export.
+func TestCodexRefusesAChangeItCannotExport(t *testing.T) {
 	root, capture, store := reviewRepo(t)
 	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(strings.Repeat("large line\n", 900000)), 0600); err != nil {
 		t.Fatal(err)
@@ -220,27 +223,20 @@ func TestCodexPrimaryDoesNotExportFallbackPatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gitx.ExportPerFilePatches(context.Background(), root, capture.BaseTree, capture.CheckedTree(), t.TempDir(), 8<<20, 128<<20); err == nil {
-		t.Fatal("fixture must exceed export limit")
-	}
-	settings := Settings{Reviewers: []Family{Terra}, Fallbacks: []Family{Opus}, Adapters: map[string][]string{"codex": fakeAdapter("capture-prompt", "gpt-6-terra", filepath.Join(t.TempDir(), "trace")), "claude": fakeAdapter("capture-prompt", "opus", "")}}
+	trace := filepath.Join(t.TempDir(), "trace")
+	settings := Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("codex-capture-prompt", "gpt-6-terra", trace)}}
 	v := Run(context.Background(), store, capture, Options{Root: root, Intent: "request", Settings: settings})
-	if v.Status != StatusClean || len(v.Reviewers) != 1 {
+	if v.Status != StatusFailed || len(v.Reviewers) != 1 || !strings.Contains(v.Reviewers[0].Error, errChangeNotExported.Error()) || v.Reviewers[0].FirstError != "" {
 		t.Fatalf("%+v", v)
 	}
-	// The first prompt's attempted export may fail too: start must report
-	// that reviewer as failed and allow the git-capable fallback to finish.
-	settings.Reviewers = []Family{Opus}
-	settings.Fallbacks = []Family{Terra}
-	v = Run(context.Background(), store, capture, Options{Root: root, Intent: "request", Settings: settings})
-	if v.Status != StatusClean || len(v.Reviewers) != 2 || v.Reviewers[0].Status != StatusFailed {
-		t.Fatalf("fallback after export failure: %+v", v)
+	if _, err := os.Stat(trace); !os.IsNotExist(err) {
+		t.Fatalf("the reviewer started: %v", err)
 	}
 }
 
-func TestBinaryPromptWithoutExtractedFile(t *testing.T) {
+func TestBinaryPromptPointsAtPatches(t *testing.T) {
 	p := reviewPrompt("/repo", Capture{Numstat: "-\t-\trun.sh\n"}, intent{}, "", "", "codex")
-	if !strings.Contains(p, "diff --text") || !strings.Contains(p, "Binary files differ") {
+	if !strings.Contains(p, "binary text") || strings.Contains(p, "git -C") || strings.Contains(p, "--text") {
 		t.Fatal(p)
 	}
 }

@@ -221,7 +221,7 @@ no reviewers configured, run `slopcop init` or set `review.reviewers`. Do not
 change reviewers or adapters to get past a failure; report it to the user. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
 files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
-reviewers run in Codex's read-only sandbox, which stops writes but not reads.
+reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of your home directory and the checkout but not of system or temporary files.
 
 For intent, the CLI reads the user's own messages from the Claude Code
 transcript or Codex rollout when found, then uses `--intent TEXT`, else

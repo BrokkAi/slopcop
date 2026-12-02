@@ -91,11 +91,21 @@ which is untrusted, and what a reviewer reads goes to its model provider.
   prompt in the change steers there. A search they ask permission for is
   also refused when the directory it searches holds such a link. Files inside
   the checkout, `.env` files included, remain readable.
-- **Codex reviewers** run in your checkout under Codex's read-only sandbox.
-  They inspect the change with `git` and other read-only shell commands, and
-  SlopCop refuses any request to leave the sandbox. The sandbox stops writes
-  and network access, not reads: a Codex reviewer can read any file your user
-  account can. Choose other reviewers, or `--mode static`, where that matters.
+- **Codex reviewers** read a temporary copy of the reviewed tree and its
+  per-file patches, deleted when they finish, with read-only shell commands
+  under Codex's read-only sandbox, and SlopCop refuses any request to leave
+  the sandbox. That sandbox stops writes and network access but on its own
+  allows reads anywhere, so SlopCop also starts Codex with a permission
+  profile that denies reads of your home directory (which holds
+  `~/.aws/credentials`, `~/.ssh` and Codex's own login), your checkout and
+  `CODEX_HOME`, and the reviewer's shell inherits only basic environment
+  variables such as `PATH` and `HOME`. Codex's sandbox enforces that profile.
+  A Codex reviewer can still read other files your user account can outside
+  those directories, such as system files, other files in the temporary
+  directory and mounted volumes, and the check says so when one runs. If
+  `TMPDIR` is inside your home directory, Codex reviewers fail rather than
+  run unconfined; set it outside. Choose other reviewers, or
+  `--mode static`, where that matters.
 - **Gemini, Kimi, Grok and Ollama reviewers** read a temporary copy of the
   reviewed tree, which is deleted when they finish, and are refused or stopped
   on a read outside it.

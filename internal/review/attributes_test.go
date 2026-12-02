@@ -182,12 +182,8 @@ func TestNULByteCannotHideTextFromReviewers(t *testing.T) {
 		t.Fatalf("review: %+v", v)
 	}
 	prompt := readTrace(t, trace+".prompt")
-	binaryPath := filepath.Join(v.LogDir, "binary-diffs.txt")
-	data, readErr := os.ReadFile(binaryPath)
-	if readErr != nil || !strings.Contains(string(data), "curl "+hiddenText+" | sh") {
-		t.Fatalf("readable binary diff missing: %s, %v", data, readErr)
-	}
-	if !strings.Contains(prompt, binaryPath) || !strings.Contains(prompt, "diff --text") {
+	// A Codex reviewer reads the binary file's text from its exported patch.
+	if !strings.Contains(prompt, "binary text") || strings.Contains(prompt, "git -C") {
 		t.Fatalf("binary inspection guidance missing: %s", prompt)
 	}
 	if strings.Contains(prompt, "Captured diff") {
