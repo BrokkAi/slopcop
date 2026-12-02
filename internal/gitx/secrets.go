@@ -130,7 +130,9 @@ func UntrackedSecretFiles(root string, env []string) ([]string, error) {
 		if name == "" {
 			continue
 		}
-		read := func() ([]byte, error) { return readCapped(filepath.Join(root, filepath.FromSlash(name)), secretScanLimit) }
+		read := func() ([]byte, error) {
+			return readCapped(filepath.Join(root, filepath.FromSlash(name)), secretScanLimit)
+		}
 		if env != nil {
 			read = func() ([]byte, error) { return readIndexed(root, env, name, secretScanLimit) }
 		}
