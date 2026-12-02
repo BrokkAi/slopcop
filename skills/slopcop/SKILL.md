@@ -72,8 +72,9 @@ a person at a terminal runs it.
 - A service that redirects a request to another host is refused, not
   followed. Report the address it named to the user; do not retry with
   `--service` set to it yourself.
-- `slopcop logout` forgets the login for one service (the default, or the one
-  `--service` names); `--all` forgets every one.
+- `slopcop logout` revokes the login for one service (the default, or the one
+  `--service` names) on that service and forgets it here; `--all` does that
+  for every one.
 
 ## Know which workspace pays
 

@@ -206,8 +206,9 @@ and so the workspace's Checks page can show what was found and ignored.
 ## What stays on your machine
 
 - The credential, in `slopcop/config.json` under the user config directory,
-  written owner-only. `slopcop logout` deletes it from this machine; the
-  service does not yet offer a way for the CLI to revoke it there.
+  written owner-only. `slopcop logout` revokes it on the service it was
+  issued by, then deletes it from this machine. If the service cannot be
+  reached, logout still deletes it here and says the token was not revoked.
 - The time of the last upgrade notice.
 - Backups of a skill with local edits, under `skill-backups`.
 - The Stop hook's record of the last check in a session, so it does not resend

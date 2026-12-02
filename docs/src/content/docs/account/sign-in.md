@@ -8,7 +8,7 @@ sidebar:
 ```console
 slopcop login                           # browser device flow
 slopcop login --token "$SLOPCOP_TOKEN"  # existing credential, for CI and agents
-slopcop logout                          # forget the stored credential for one service
+slopcop logout                          # revoke and forget the stored credential for one service
 ```
 
 The [one-command install](/get-started/install/#one-command) from Agent setup
@@ -55,10 +55,13 @@ The credential lives in `slopcop/config.json` under the user config directory
 (`~/.config/slopcop/config.json` on Linux, `~/Library/Application
 Support/slopcop/config.json` on macOS, `%AppData%\slopcop\config.json` on
 Windows) and is written owner-only. It holds one login per service.
-`slopcop logout` forgets the login for the default service, or the one
-`--service` names, and `slopcop logout --all` forgets every one. Logout deletes
-the token from this machine only: the service has no way yet for the CLI to
-revoke it, so a copy of the token kept elsewhere keeps working. Next to it the
+`slopcop logout` revokes the login for the default service, or the one
+`--service` names, on that service and then deletes it from this machine;
+`slopcop logout --all` does that for every one. Each token is sent only to the
+service it was issued by, so a copy of it kept elsewhere stops working too. If
+the service cannot be reached, or does not offer revocation yet, logout still
+deletes the token here and says it could not revoke it: that token then keeps
+working until it expires, 90 days after the login. Next to it the
 CLI keeps the time of the last [upgrade notice](/get-started/install/#upgrade-notices)
 and any [skill backups](/agents/skill/#local-edits-are-kept).
 

@@ -201,12 +201,16 @@ deployment signs in the commands that follow it.
 
 ## `slopcop logout`
 
-Forget the credential stored for one service: the one `--service` or
-`SLOPCOP_SERVICE` names, else the default. Other logins stay.
+Revoke the credential stored for one service on that service, then forget it:
+the one `--service` or `SLOPCOP_SERVICE` names, else the default. Other logins
+stay. The token is sent only to the service it is stored for, and no redirect
+is followed. When the service cannot revoke it (no answer, or a service
+without revocation), the credential is still forgotten here and logout says so
+on stderr; it exits 0 either way.
 
 | Flag | Meaning |
 | --- | --- |
-| `--all` | forget the credential for every service |
+| `--all` | revoke and forget the credential for every service |
 
 ## `slopcop service`
 
