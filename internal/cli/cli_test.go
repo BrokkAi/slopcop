@@ -179,6 +179,12 @@ func repoTemplate(t *testing.T) string {
 		git("init", "-q", "-b", "main", ".")
 		git("config", "user.email", "test@example.com")
 		git("config", "user.name", "Test")
+		// A commit can start git's automatic maintenance in the background,
+		// which creates and removes .git/objects/maintenance.lock while
+		// newRepo copies the template. Copies keep this config, so tests'
+		// own commits start none either.
+		git("config", "maintenance.auto", "false")
+		git("config", "gc.auto", "0")
 		if repoTemplateOnce.err == nil {
 			repoTemplateOnce.err = os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644)
 		}
