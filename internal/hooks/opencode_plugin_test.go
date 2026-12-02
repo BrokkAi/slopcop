@@ -74,6 +74,9 @@ const gate = {
   read: await before("read", { filePath: "a.go" }),
   pr: await before("github_create_pull_request", { title: "x" }),
 }
+// A stop while the session's check still runs is checked after it.
+const other = { event: { type: "session.idle", properties: { sessionID: "ses_2" } } }
+await Promise.all([hooks.event(other), hooks.event(other)])
 console.log(JSON.stringify({ calls, env: shell.env, gate }))
 `
 
@@ -118,7 +121,8 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 	// The prompt keeps the agent, model and variant of the session's last
 	// turn.
 	turn := `{"agent":"plan","model":{"providerID":"openai","modelID":"gpt-6-luna"},"variant":"high"}`
-	wantCalls := [][]string{{"prompt", "ses_1", "Fix a.go", turn}, {"toast", "slopcop: 1 new finding(s) remain"}}
+	remain := []string{"toast", "slopcop: 1 new finding(s) remain"}
+	wantCalls := [][]string{{"prompt", "ses_1", "Fix a.go", turn}, remain, remain, remain}
 	if !reflect.DeepEqual(got.Calls, wantCalls) {
 		t.Errorf("calls = %q, want %q", got.Calls, wantCalls)
 	}
@@ -129,8 +133,9 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 		t.Errorf("gate = %q", got.Gate)
 	}
 
-	// What slopcop was handed: two Stops, the second after the hold, and a
-	// gate payload for each gated tool, but none for read.
+	// What slopcop was handed: two Stops, the second after the hold, none for
+	// the cancelled turn, a gate payload for each gated tool but none for
+	// read, and both of the other session's Stops, one after the other.
 	entries, err := os.ReadDir(log)
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +145,7 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	sort.Strings(names)
-	wantNames := []string{"0-hook.json", "1-hook.json", "2-gate.json", "3-gate.json", "4-gate.json"}
+	wantNames := []string{"0-hook.json", "1-hook.json", "2-gate.json", "3-gate.json", "4-gate.json", "5-hook.json", "6-hook.json"}
 	if !reflect.DeepEqual(names, wantNames) {
 		t.Fatalf("slopcop ran as %v, want %v", names, wantNames)
 	}
@@ -159,6 +164,11 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 		want := map[string]any{"hook_event_name": "Stop", "session_id": "ses_1", "cwd": dir, "stop_hook_active": active}
 		if got := payload(name); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+	for _, name := range []string{"5-hook.json", "6-hook.json"} {
+		if got := payload(name); got["session_id"] != "ses_2" || got["stop_hook_active"] != false {
+			t.Errorf("%s = %v", name, got)
 		}
 	}
 	want := map[string]any{"cwd": dir, "tool_name": "bash", "tool_input": map[string]any{"command": pushCommand, "workdir": "sub"}}

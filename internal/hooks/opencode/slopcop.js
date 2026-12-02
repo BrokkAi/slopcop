@@ -90,6 +90,34 @@ export const SlopCop = async ({ client, directory }) => {
   const held = new Set()
   // Sessions whose check is still running.
   const running = new Set()
+  // Sessions that stopped again while their check ran.
+  const again = new Set()
+  // stop runs the Stop hook for the session that went idle.
+  const stop = async (id) => {
+    const before = await readTurn(client, id)
+    // A cancelled turn is the user stopping the agent: no check holds it,
+    // as no Stop hook runs when Claude Code is interrupted.
+    if (before.aborted) {
+      held.delete(id)
+      return
+    }
+    const payload = { hook_event_name: "Stop", session_id: id, cwd: directory, stop_hook_active: held.delete(id) }
+    const { stdout } = await run(["hook", "opencode"], payload, directory)
+    const answer = parseAnswer(stdout)
+    if (answer.systemMessage) await toast(client, answer.systemMessage)
+    if (answer.decision === "block" && answer.reason) {
+      // The check can take minutes. A session the user cancelled or moved
+      // on in meanwhile is not resumed; the findings go to the user.
+      const after = await readTurn(client, id)
+      if (!after.aborted && after.last === before.last) {
+        held.add(id)
+        const body = { ...before.turn, parts: [{ type: "text", text: answer.reason }] }
+        await client.session.promptAsync({ path: { id }, body }).catch(() => held.delete(id))
+      } else {
+        await toast(client, answer.reason)
+      }
+    }
+  }
   return {
     "shell.env": async (input, output) => {
       if (input.sessionID && !output.env.OPENCODE_SESSION_ID) {
@@ -99,32 +127,19 @@ export const SlopCop = async ({ client, directory }) => {
     event: async ({ event }) => {
       if (event.type !== "session.idle") return
       const id = event.properties?.sessionID
-      if (!id || running.has(id)) return
+      if (!id) return
+      // A stop while the session's check runs is checked once that one is
+      // done, so the newer turn's edits are not left unchecked.
+      if (running.has(id)) {
+        again.add(id)
+        return
+      }
       running.add(id)
       try {
-        const before = await readTurn(client, id)
-        // A cancelled turn is the user stopping the agent: no check holds it,
-        // as no Stop hook runs when Claude Code is interrupted.
-        if (before.aborted) {
-          held.delete(id)
-          return
-        }
-        const payload = { hook_event_name: "Stop", session_id: id, cwd: directory, stop_hook_active: held.delete(id) }
-        const { stdout } = await run(["hook", "opencode"], payload, directory)
-        const answer = parseAnswer(stdout)
-        if (answer.systemMessage) await toast(client, answer.systemMessage)
-        if (answer.decision === "block" && answer.reason) {
-          // The check can take minutes. A session the user cancelled or moved
-          // on in meanwhile is not resumed; the findings go to the user.
-          const after = await readTurn(client, id)
-          if (!after.aborted && after.last === before.last) {
-            held.add(id)
-            const body = { ...before.turn, parts: [{ type: "text", text: answer.reason }] }
-            await client.session.promptAsync({ path: { id }, body }).catch(() => held.delete(id))
-          } else {
-            await toast(client, answer.reason)
-          }
-        }
+        do {
+          again.delete(id)
+          await stop(id)
+        } while (again.has(id))
       } finally {
         running.delete(id)
       }
