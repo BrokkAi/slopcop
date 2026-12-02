@@ -124,6 +124,24 @@ build that binary from source instead.
   </TabItem>
 </Tabs>
 
+## Verify a release
+
+`checksums.txt` comes from the same release as the archives, so it shows that
+a download arrived intact, not who built it. Every release after v0.0.33
+also carries signed [build provenance](https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds)
+for each archive and for `checksums.txt`. It is signed by GitHub Actions while
+the release workflow runs, with no long-lived key, and records the repository,
+workflow, tag, and commit that built the file. With the
+[GitHub CLI](https://cli.github.com/), check a downloaded file:
+
+```console
+gh attestation verify slopcop_v${ver}_${os}_${arch}.tar.gz --repo BrokkAi/slopcop
+```
+
+It fails unless the file is byte for byte what the BrokkAi/slopcop release
+workflow built. Verifying `checksums.txt` the same way, then the archive
+against it, covers every archive in the release.
+
 ## Local review requirements
 
 The default check needs Node.js with `npx` and existing reviewer harness
