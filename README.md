@@ -414,8 +414,9 @@ after asking at a terminal, and `slopcop service list` shows the stored logins. 
 another service than `https://slopcop.com` says so on stderr.
 
 The credentials live in `slopcop/config.json` under the user config directory,
-which is written owner-only. `slopcop logout` forgets the login for one
-service, and `slopcop logout --all` every one.
+which is written owner-only. `slopcop logout` revokes the login for one
+service on that service and forgets it here, and `slopcop logout --all` does
+that for every one.
 
 Precedence:
 
