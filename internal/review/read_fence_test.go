@@ -89,6 +89,8 @@ func TestReadFence(t *testing.T) {
 		readCall(acp.ToolKindSearch, map[string]any{"pattern": filepath.Join(private, "*")}),
 		readCall(acp.ToolKindSearch, map[string]any{"pattern": "../home/.aws/*"}),
 		readCall(acp.ToolKindSearch, map[string]any{"pattern": "src/../../home/**"}),
+		readCall(acp.ToolKindSearch, map[string]any{"pattern": "*/../../home/.aws/*"}),
+		readCall(acp.ToolKindSearch, map[string]any{"pattern": "src/**/../../../home/*", "path": "."}),
 		// A glob read from the directory the search names.
 		readCall(acp.ToolKindSearch, map[string]any{"pattern": "../../home/.aws/*", "path": "src"}),
 		readCall(acp.ToolKindSearch, map[string]any{"paths": []any{"src", private}}),

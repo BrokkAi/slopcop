@@ -76,6 +76,11 @@ func (f *readFence) outside(call acp.ToolCallUpdate) string {
 		// disk matches nothing.
 		named := len(paths)
 		if s, ok := input["pattern"].(string); ok && s != "" {
+			// Only the part before the first wildcard is resolved below, so
+			// a ".." after it could climb out unchecked.
+			if climbsAfterWildcard(s) {
+				return s
+			}
 			from := f.cwd
 			if named > 0 {
 				from = paths[0]
@@ -237,4 +242,19 @@ func (f *readFence) patternDir(dir, pattern string) string {
 		return ""
 	}
 	return base
+}
+
+// climbsAfterWildcard reports whether a pattern has a ".." path component
+// after its first wildcard.
+func climbsAfterWildcard(pattern string) bool {
+	i := strings.IndexAny(pattern, "*?[{")
+	if i < 0 {
+		return false
+	}
+	for _, part := range strings.FieldsFunc(pattern[i:], func(r rune) bool { return r == '/' || r == filepath.Separator }) {
+		if part == ".." {
+			return true
+		}
+	}
+	return false
 }
