@@ -1,0 +1,67 @@
+name: Dependency audit
+
+# Fails when a dependency has a known vulnerability: govulncheck for the Go
+# module (only vulnerabilities the code can reach, standard library included)
+# and high or critical GitHub advisories for the docs site's npm tree.
+#
+# It is not part of Required on purpose. Its result depends on the advisory
+# databases and the current Go patch release as well as the commit, so a newly
+# published advisory would turn every unrelated pull request red at once. It
+# runs on changes to the dependencies, on master, and weekly, so a new advisory
+# shows up here and gets fixed in its own change.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'go.mod'
+      - 'go.sum'
+      - '**/*.go'
+      - 'docs/package.json'
+      - 'docs/package-lock.json'
+      - '.github/workflows/dependency-audit.yml'
+  push:
+    branches: [master]
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The same toolchain line the release builds with, so the standard
+      # library the check judges is the one that ships.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+  docs-npm:
+    name: docs npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+      # npm audit reads the lockfile; nothing is installed or run.
+      - name: Audit the docs site
+        working-directory: docs
+        run: npm audit --audit-level=high
