@@ -45,6 +45,9 @@ var hookHarnesses = map[string]string{
 	// with Claude Code's payload: hook_event_name, session_id, cwd,
 	// transcript_path and stop_hook_active (checked live with 1.0.114).
 	"copilot": attribution.CopilotHarness,
+	// Cursor's hooks have a payload and answer of their own; see
+	// runCursorHook.
+	"cursor": attribution.CursorHarness,
 }
 
 // repositoryProviders names the provider the service lists a repository
@@ -75,8 +78,8 @@ type hookOutput struct {
 
 func newHookCommand(serviceURL *string, version string) *cobra.Command {
 	return &cobra.Command{
-		Use:    "hook <claude|codex|grok|kimi|copilot>",
-		Short:  "Run a check from a Claude Code, Codex, Grok, Kimi Code or Copilot CLI Stop hook",
+		Use:    "hook <claude|codex|grok|kimi|copilot|cursor>",
+		Short:  "Run a check from a Claude Code, Codex, Grok, Kimi Code, Copilot CLI or Cursor Stop hook",
 		Hidden: true,
 		// A harness reads exit 2 from a Stop hook as an order to keep going,
 		// so the hook takes any arguments and always exits 0 with its
@@ -85,6 +88,10 @@ func newHookCommand(serviceURL *string, version string) *cobra.Command {
 		Args:               cobra.ArbitraryArgs,
 		Run: func(cmd *cobra.Command, args []string) {
 			var output hookOutput
+			if len(args) == 1 && hookHarnesses[args[0]] == attribution.CursorHarness {
+				_ = json.NewEncoder(cmd.OutOrStdout()).Encode(cursorAnswer(runCursorHook(cmd, *serviceURL, version)))
+				return
+			}
 			if len(args) == 1 && hookHarnesses[args[0]] != "" {
 				output = runHook(cmd, hookHarnesses[args[0]], *serviceURL, version)
 			}
@@ -456,6 +463,77 @@ func kimiAnswer(output hookOutput) kimiHookAnswer {
 		return kimiHookAnswer{HookSpecificOutput: &kimiSpecificOutput{"deny", output.Reason}}
 	}
 	return kimiHookAnswer{Message: output.SystemMessage}
+}
+
+// cursorHookInput is the part of a Cursor hook payload the hook reads. Every
+// Cursor hook gets conversation_id, the model and workspace_roots; stop adds
+// status and loop_count, and afterFileEdit file_path.
+type cursorHookInput struct {
+	attribution.CursorEdit
+	Event          string   `json:"hook_event_name"`
+	WorkspaceRoots []string `json:"workspace_roots"`
+	// Status is completed, aborted or error.
+	Status string `json:"status"`
+	// LoopCount is how many follow-ups stop hooks have sent this
+	// conversation since its user last wrote.
+	LoopCount int `json:"loop_count"`
+}
+
+// runCursorHook answers one Cursor hook: afterFileEdit records the edit and
+// the model that made it, and stop checks the change as the Stop hook of
+// another harness does. Cursor's stop payload has no cwd, so the check runs
+// in the first workspace root.
+func runCursorHook(cmd *cobra.Command, serviceURL, version string) (output hookOutput) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			output = hookOutput{SystemMessage: fmt.Sprintf("slopcop: the automatic check failed: %v", recovered)}
+		}
+	}()
+	var input cursorHookInput
+	if err := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), maxHookInputBytes)).Decode(&input); err != nil {
+		return hookOutput{SystemMessage: "slopcop: could not read the Cursor hook's payload, so no check ran."}
+	}
+	switch input.Event {
+	case "afterFileEdit":
+		_ = attribution.RecordCursorEdit(input.CursorEdit)
+		return hookOutput{}
+	case "stop":
+	default:
+		return hookOutput{}
+	}
+	// A turn the user aborted or that failed is not followed up.
+	if input.Status != "" && input.Status != "completed" {
+		return hookOutput{}
+	}
+	dir := os.Getenv("CURSOR_PROJECT_DIR")
+	if len(input.WorkspaceRoots) > 0 {
+		dir = input.WorkspaceRoots[0]
+	}
+	return stopHook(cmd.Context(), hookInput{
+		Harness:   attribution.CursorHarness,
+		Event:     "Stop",
+		CWD:       dir,
+		SessionID: strings.TrimSpace(input.ConversationID),
+		// A stop hook's follow-up is Cursor's way to hold the agent, and
+		// loop_count counts them.
+		StopHookActive: input.LoopCount > 0,
+	}, serviceURL, version)
+}
+
+// cursorHookAnswer is a stop hook's answer as Cursor reads it: a block is a
+// followup_message, which Cursor sends as the user's next message.
+// systemMessage is not Cursor's, which shows nothing else a stop hook says,
+// but tells `slopcop init` this slopcop can run the hook.
+type cursorHookAnswer struct {
+	FollowupMessage string `json:"followup_message,omitempty"`
+	SystemMessage   string `json:"systemMessage,omitempty"`
+}
+
+func cursorAnswer(output hookOutput) cursorHookAnswer {
+	if output.Decision == "block" {
+		return cursorHookAnswer{FollowupMessage: output.Reason}
+	}
+	return cursorHookAnswer{SystemMessage: output.SystemMessage}
 }
 
 func boundedHookText(text string) string {

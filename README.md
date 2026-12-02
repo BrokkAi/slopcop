@@ -211,13 +211,13 @@ triages the findings into a fix plan.
 something new, it considers whether a maintained library, open-source project
 or hosted service already does it, and says so once when one clearly fits. The
 binary also carries automatic check and push-gate hooks for Claude Code,
-Codex, Grok and GitHub Copilot CLI.
+Codex, Grok, GitHub Copilot CLI and Cursor.
 Run `slopcop init` once for the machine. It installs the skills into the
 user-level directories below and names what it did:
 
 | Location | Harness |
 | --- | --- |
-| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/`, `~/.agents/skills/slopcop-build-or-adopt/` | Codex, Grok, Copilot CLI and other agents |
+| `~/.agents/skills/slopcop/`, `~/.agents/skills/slopcop-audit/`, `~/.agents/skills/slopcop-build-or-adopt/` | Codex, Grok, Copilot CLI, Cursor and other agents |
 | `~/.claude/skills/slopcop/`, `~/.claude/skills/slopcop-audit/`, `~/.claude/skills/slopcop-build-or-adopt/` | Claude Code and other agents |
 
 It leaves tracked files alone. A command run inside a checkout also removes
@@ -255,8 +255,8 @@ notice says where. A check's `json` and `sarif` reports carry the same update
 (see below). `slopcop init --no-skill` skips the install and any update of
 it.
 
-Init also adds a static-only `Stop` hook and a `PreToolUse` push gate for
-Claude Code, Codex, Grok and Copilot CLI, and leaves everything else in each
+Init also adds a static-only `Stop` hook and a push gate for Claude Code,
+Codex, Grok, Copilot CLI and Cursor, and leaves everything else in each
 file as it was:
 
 | File | Harness |
@@ -265,6 +265,7 @@ file as it was:
 | `hooks.json` under `CODEX_HOME`, or `~/.codex` | Codex |
 | `hooks/slopcop.json` under `GROK_HOME`, or `~/.grok` | Grok |
 | `settings.json` under `COPILOT_HOME`, or `~/.copilot` | GitHub Copilot CLI |
+| `~/.cursor/hooks.json` | Cursor, with an `afterFileEdit` hook that records which model made each edit |
 
 The push gate blocks `git push`, `gh pr create`, and the GitHub MCP tools that
 push files or open a pull request until HEAD's tree has a passing check or

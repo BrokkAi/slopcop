@@ -751,6 +751,24 @@ type gateInput struct {
 	ToolInput struct {
 		Command string `json:"command"`
 	} `json:"tool_input"`
+	// Command and WorkspaceRoots are Cursor's beforeShellExecution
+	// payload, which names the command line and the directory it runs in
+	// but no tool.
+	Command        string   `json:"command"`
+	WorkspaceRoots []string `json:"workspace_roots"`
+}
+
+// fromCursor reads a Cursor beforeShellExecution payload as a shell tool
+// call. Cursor runs that hook before every command its agent runs in the
+// shell, and only then; without a cwd the command runs in the first
+// workspace root.
+func (input gateInput) fromCursor() gateInput {
+	input.ToolName = "Bash"
+	input.ToolInput.Command = input.Command
+	if input.CWD == "" && len(input.WorkspaceRoots) > 0 {
+		input.CWD = input.WorkspaceRoots[0]
+	}
+	return input
 }
 
 // armedRoot is the checkout that holds dir, and whether SlopCop's review
@@ -862,7 +880,7 @@ rather than allowing an unchecked push.`,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if hook != "" {
-				if hook != "claude" && hook != "codex" && hook != "grok" && hook != "copilot" {
+				if hook != "claude" && hook != "codex" && hook != "grok" && hook != "copilot" && hook != "cursor" {
 					return fmt.Errorf("unknown gate hook %q", hook)
 				}
 				// Grok also runs the Claude Code compatibility settings. Its
@@ -873,7 +891,14 @@ rather than allowing an unchecked push.`,
 				var input gateInput
 				decoder := json.NewDecoder(io.LimitReader(cmd.InOrStdin(), (4<<20)+1))
 				if err := decoder.Decode(&input); err != nil {
-					return gateBlock(cmd, fmt.Errorf("slopcop: invalid %s hook input: %w", hook, err))
+					err = fmt.Errorf("slopcop: invalid %s hook input: %w", hook, err)
+					if hook == "cursor" {
+						return gateCursorAnswer(cmd, err)
+					}
+					return gateBlock(cmd, err)
+				}
+				if hook == "cursor" {
+					input = input.fromCursor()
 				}
 				if input.CWD != "" {
 					_ = cleanupInstalledLegacyRepository(legacyRepoRoot(input.CWD))
@@ -884,97 +909,10 @@ rather than allowing an unchecked push.`,
 				if hook == "claude" && underCopilotHook() && copilotHookInstalled(true) {
 					return nil
 				}
-				shape, why := noOverride, ""
-				switch {
-				case shellTools[input.ToolName]:
-					if forgedApproval(input.ToolInput.Command) {
-						return gateBlock(cmd, errors.New(forgedApprovalText))
-					}
-					if acceptsProposal(input.ToolInput.Command) {
-						return gateBlock(cmd, errors.New(acceptByAgentText))
-					}
-					if !pushCommand(input.ToolInput.Command) {
-						return nil
-					}
-					shape, why = overrideBeforePush(input.ToolInput.Command)
-					if shape == overrideOnly {
-						return nil
-					}
-				case githubPushTool.MatchString(input.ToolName):
-				default:
-					return nil
+				if hook == "cursor" {
+					return gateCursorAnswer(cmd, gateDecision(hook, input))
 				}
-				if input.CWD == "" {
-					return gateBlock(cmd, fmt.Errorf("slopcop: %s hook input is missing cwd", hook))
-				}
-				// A shell push runs where its cd, git -C and --git-dir put
-				// it; an MCP push from the session's directory.
-				roots := []string{input.CWD}
-				var plan *targetEval
-				if shellTools[input.ToolName] {
-					plan = evalTargets(input.CWD, input.ToolInput.Command)
-					targets, unsure := plan.targets, plan.unsure
-					// Where SlopCop guards none of the repositories in
-					// sight, a push it cannot read is none of its business.
-					// In sight are the session's, the pushes' and any the
-					// line names, such as the source of a cp -r.
-					// A line too long or deep to follow is blocked wherever
-					// it runs, as is one naming more directories than it
-					// looks at.
-					if unsure == unsureLimit {
-						return gateBlock(cmd, errors.New(unsureTargetText[unsure]))
-					}
-					if unsure != "" {
-						named, limited := namedDirs(input.CWD, input.ToolInput.Command)
-						if limited || len(named) >= maxNamedDirs {
-							return gateBlock(cmd, errors.New(unsureTargetText[unsureLimit]))
-						}
-						if gateArmed(input.CWD) || slices.ContainsFunc(targets, gateArmed) || slices.ContainsFunc(named, gateArmed) {
-							return gateBlock(cmd, errors.New(unsureTargetText[unsure]))
-						}
-					}
-					if len(targets) > 0 {
-						roots = targets
-					}
-				}
-				for _, target := range roots {
-					// A shell push is judged on what it sends, where its
-					// words say; anything else on HEAD's tree.
-					var err error
-					if plan != nil && len(plan.targets) > 0 && onlyPushes(input.ToolInput.Command) {
-						err = gateSends(target, plan.head[target], plan.sends[target], plan.tags)
-					} else {
-						err = gateTree(target)
-					}
-					if err == nil {
-						continue
-					}
-					// A push that sends only commits the remote already
-					// has, such as a main commit sent to a deploy branch,
-					// publishes nothing HEAD's tree would add.
-					if shellTools[input.ToolName] && len(roots) == 1 && pushesOnlyPublished(target, input.ToolInput.Command) {
-						continue
-					}
-					if errUnreviewedSource(err) {
-						// An override on the line approves HEAD's tree,
-						// not this commit.
-						return gateBlock(cmd, err)
-					}
-					switch shape {
-					case overrideThenPush:
-						// The override before the push approves the tree
-						// it sends, if it succeeds; && stops it if not.
-						notHead := overrideApprovesHead(input.CWD, target)
-						if notHead == nil {
-							continue
-						}
-						err = fmt.Errorf("%w. The `slopcop override` on this line would not approve it: %v", err, notHead)
-					case overrideUncredited:
-						err = fmt.Errorf("%w. The `slopcop override` on this line does not count: %s. %s", err, why, overrideOwnCommand)
-					}
-					return gateBlock(cmd, err)
-				}
-				return nil
+				return gateBlock(cmd, gateDecision(hook, input))
 			}
 			_ = cleanupInstalledLegacyRepository(legacyRepoRoot(root))
 			return gateBlock(cmd, gateTree(root))
@@ -984,6 +922,115 @@ rather than allowing an unchecked push.`,
 	command.Flags().StringVar(&hook, "hook", "", "read a harness PreToolUse payload")
 	_ = command.Flags().MarkHidden("hook")
 	return command
+}
+
+// gateDecision judges one hook's PreToolUse call: nil lets it run, and an
+// error blocks it with that reason.
+func gateDecision(hook string, input gateInput) error {
+	shape, why := noOverride, ""
+	switch {
+	case shellTools[input.ToolName]:
+		if forgedApproval(input.ToolInput.Command) {
+			return errors.New(forgedApprovalText)
+		}
+		if acceptsProposal(input.ToolInput.Command) {
+			return errors.New(acceptByAgentText)
+		}
+		if !pushCommand(input.ToolInput.Command) {
+			return nil
+		}
+		shape, why = overrideBeforePush(input.ToolInput.Command)
+		if shape == overrideOnly {
+			return nil
+		}
+	case githubPushTool.MatchString(input.ToolName):
+	default:
+		return nil
+	}
+	if input.CWD == "" {
+		return fmt.Errorf("slopcop: %s hook input is missing cwd", hook)
+	}
+	// A shell push runs where its cd, git -C and --git-dir put
+	// it; an MCP push from the session's directory.
+	roots := []string{input.CWD}
+	var plan *targetEval
+	if shellTools[input.ToolName] {
+		plan = evalTargets(input.CWD, input.ToolInput.Command)
+		targets, unsure := plan.targets, plan.unsure
+		// Where SlopCop guards none of the repositories in
+		// sight, a push it cannot read is none of its business.
+		// In sight are the session's, the pushes' and any the
+		// line names, such as the source of a cp -r.
+		// A line too long or deep to follow is blocked wherever
+		// it runs, as is one naming more directories than it
+		// looks at.
+		if unsure == unsureLimit {
+			return errors.New(unsureTargetText[unsure])
+		}
+		if unsure != "" {
+			named, limited := namedDirs(input.CWD, input.ToolInput.Command)
+			if limited || len(named) >= maxNamedDirs {
+				return errors.New(unsureTargetText[unsureLimit])
+			}
+			if gateArmed(input.CWD) || slices.ContainsFunc(targets, gateArmed) || slices.ContainsFunc(named, gateArmed) {
+				return errors.New(unsureTargetText[unsure])
+			}
+		}
+		if len(targets) > 0 {
+			roots = targets
+		}
+	}
+	for _, target := range roots {
+		// A shell push is judged on what it sends, where its
+		// words say; anything else on HEAD's tree.
+		var err error
+		if plan != nil && len(plan.targets) > 0 && onlyPushes(input.ToolInput.Command) {
+			err = gateSends(target, plan.head[target], plan.sends[target], plan.tags)
+		} else {
+			err = gateTree(target)
+		}
+		if err == nil {
+			continue
+		}
+		// A push that sends only commits the remote already
+		// has, such as a main commit sent to a deploy branch,
+		// publishes nothing HEAD's tree would add.
+		if shellTools[input.ToolName] && len(roots) == 1 && pushesOnlyPublished(target, input.ToolInput.Command) {
+			continue
+		}
+		if errUnreviewedSource(err) {
+			// An override on the line approves HEAD's tree,
+			// not this commit.
+			return err
+		}
+		switch shape {
+		case overrideThenPush:
+			// The override before the push approves the tree
+			// it sends, if it succeeds; && stops it if not.
+			notHead := overrideApprovesHead(input.CWD, target)
+			if notHead == nil {
+				continue
+			}
+			err = fmt.Errorf("%w. The `slopcop override` on this line would not approve it: %v", err, notHead)
+		case overrideUncredited:
+			err = fmt.Errorf("%w. The `slopcop override` on this line does not count: %s. %s", err, why, overrideOwnCommand)
+		}
+		return err
+	}
+	return nil
+}
+
+// gateCursorAnswer answers Cursor's beforeShellExecution hook on stdout, as
+// Cursor reads a permission hook's answer: a command is denied with the
+// reason told to the agent and the user, and allowed otherwise. Cursor blocks
+// a command whose permission hook answers nothing it can read, so even an
+// allow is written out.
+func gateCursorAnswer(cmd *cobra.Command, err error) error {
+	answer := map[string]string{"permission": "allow"}
+	if err != nil {
+		answer = map[string]string{"permission": "deny", "agent_message": err.Error(), "user_message": err.Error()}
+	}
+	return json.NewEncoder(cmd.OutOrStdout()).Encode(answer)
 }
 
 // gateBlock prints a reason and returns exit 2, which Claude Code, Codex and

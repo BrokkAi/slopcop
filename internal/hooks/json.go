@@ -12,6 +12,9 @@ import (
 // a settings file. Everything else in the file keeps its keys, their order
 // and their values; only the indentation may change.
 func reconcileJSON(data []byte, install bool, h harness) ([]byte, bool, error) {
+	if h.flat {
+		return reconcileFlat(data, install, h)
+	}
 	root, err := decodeSettings(data)
 	if err != nil {
 		return nil, false, err
@@ -20,10 +23,7 @@ func reconcileJSON(data []byte, install bool, h harness) ([]byte, bool, error) {
 	if err != nil || hooks == nil {
 		return data, false, err
 	}
-	event := h.event
-	if event == "" {
-		event = "Stop"
-	}
+	event := h.eventName()
 	stopValue, _ := hooks.get(event)
 	if stopValue == nil && !install {
 		return data, false, nil
@@ -109,6 +109,84 @@ func reconcileJSON(data []byte, install bool, h harness) ([]byte, bool, error) {
 		}
 	} else {
 		hooks.set(event, newStop)
+	}
+	var out bytes.Buffer
+	if err := encodeValue(&out, root, ""); err != nil {
+		return nil, false, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), true, nil
+}
+
+// reconcileFlat adds or removes SlopCop's handler for h in a hooks file of
+// Cursor's shape, {"version":1,"hooks":{"<event>":[handler, ...]}}, where an
+// event holds its handlers with no groups. Cursor runs every handler of every
+// hooks file, so the user's own stay as they are. A file SlopCop starts gets
+// version 1.
+func reconcileFlat(data []byte, install bool, h harness) ([]byte, bool, error) {
+	root, err := decodeSettings(data)
+	if err != nil {
+		return nil, false, err
+	}
+	hooks, err := childObject(root, "hooks", install)
+	if err != nil || hooks == nil {
+		return data, false, err
+	}
+	event := h.eventName()
+	value, _ := hooks.get(event)
+	if value == nil && !install {
+		return data, false, nil
+	}
+	var handlers []any
+	if value != nil {
+		var ok bool
+		if handlers, ok = value.([]any); !ok {
+			return nil, false, fmt.Errorf("hooks.%s must be an array", event)
+		}
+	}
+	canonical := h.handler()
+	found, changed := false, false
+	kept := make([]any, 0, len(handlers)+1)
+	for _, handlerValue := range handlers {
+		handler, ok := handlerValue.(*object)
+		if !ok {
+			return nil, false, fmt.Errorf("every hooks.%s handler must be an object", event)
+		}
+		if command, _ := handler.get("command"); !h.ours(command) {
+			kept = append(kept, handler)
+			continue
+		}
+		// The first of SlopCop's handlers is brought up to date on
+		// install; every other one is a duplicate, and removal drops them
+		// all.
+		if install && !found {
+			found = true
+			if !handler.equal(canonical) {
+				handler, changed = canonical, true
+			}
+			kept = append(kept, handler)
+			continue
+		}
+		changed = true
+	}
+	if install && !found {
+		kept = append(kept, canonical)
+		changed = true
+	}
+	if !changed {
+		return data, false, nil
+	}
+	if len(kept) == 0 {
+		hooks.remove(event)
+		if len(hooks.keys) == 0 {
+			root.remove("hooks")
+		}
+	} else {
+		hooks.set(event, kept)
+	}
+	if _, ok := root.get("version"); install && !ok {
+		root.set("version", json.Number("1"))
+		root.keys = append([]string{"version"}, root.keys[:len(root.keys)-1]...)
 	}
 	var out bytes.Buffer
 	if err := encodeValue(&out, root, ""); err != nil {

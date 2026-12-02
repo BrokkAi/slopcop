@@ -66,6 +66,22 @@ type harness struct {
 	gate bool
 	// matcher is the tool-name matcher of the push gate's group.
 	matcher string
+	// flat says the file has Cursor's shape: an event holds its handlers,
+	// not groups of them, and the handler has no type or statusMessage.
+	flat bool
+	// recorder marks a hook that runs beside the Stop hook to record what
+	// the session edits; the Stop hook counts as installed only with it.
+	recorder bool
+	// timeout, when set, replaces hookTimeoutSeconds.
+	timeout string
+}
+
+// eventName is the event the hook is registered under.
+func (h harness) eventName() string {
+	if h.event == "" {
+		return "Stop"
+	}
+	return h.event
 }
 
 // Push gate matchers. Claude Code reads a matcher with characters other than
@@ -115,6 +131,10 @@ func harnesses() []harness {
 		// them without asking (checked live with 1.0.114). It honours the
 		// handler's timeout and a Stop hook's block decision.
 		{name: "copilot", dir: dir("COPILOT_HOME", ".copilot"), file: "settings.json"},
+		// Cursor reads user hooks from ~/.cursor/hooks.json, in a shape of
+		// its own, and runs those of every source, so SlopCop's sit beside
+		// the user's. Its Stop event is stop.
+		{name: "cursor", dir: dir("", ".cursor"), file: "hooks.json", flat: true, event: "stop"},
 	}
 	var known []harness
 	for _, h := range all {
@@ -133,6 +153,19 @@ func userHarnesses() []harness {
 	var all []harness
 	for _, h := range harnesses() {
 		all = append(all, h)
+		if h.name == "cursor" {
+			// Cursor's session records do not name the model, but every
+			// hook payload does: afterFileEdit records each edit with
+			// it. The gate runs before every shell command; Cursor
+			// matches a matcher against the command line there, so the
+			// gate has none and reads the command itself.
+			recorder := h
+			recorder.event, recorder.recorder, recorder.timeout = "afterFileEdit", true, "30"
+			gate := h
+			gate.event, gate.gate = "beforeShellExecution", true
+			all = append(all, recorder, gate)
+			continue
+		}
 		gate := h
 		gate.event = "PreToolUse"
 		gate.gate = true
@@ -173,6 +206,17 @@ func (h harness) ours(command any) bool {
 // one release to the next, since Codex trusts a hook by its hash.
 func (h harness) handler() *object {
 	handler := newObject()
+	if h.flat {
+		handler.set("command", h.command())
+		if !h.gate {
+			timeout := h.timeout
+			if timeout == "" {
+				timeout = hookTimeoutSeconds
+			}
+			handler.set("timeout", json.Number(timeout))
+		}
+		return handler
+	}
 	handler.set("type", "command")
 	handler.set("command", h.command())
 	if h.gate {
@@ -239,7 +283,7 @@ func Repository(root string, install bool, skip func(string) bool) (Result, erro
 	return result, errors.Join(errs...)
 }
 
-// GateInstalled reports whether user-level Claude Code, Codex, Grok or Copilot CLI settings
+// GateInstalled reports whether user-level Claude Code, Codex, Grok, Copilot CLI or Cursor settings
 // hold SlopCop's push gate. A check says whether its tree may be pushed only
 // where the gate will ask; elsewhere, such as in CI, the line would be noise.
 // The root is accepted for compatibility; installation is machine-wide now.
@@ -484,17 +528,21 @@ type Presence struct {
 // user-level hooks its settings hold. It only reads files.
 func Find() map[string]Presence {
 	found := map[string]Presence{}
+	// missing names the harnesses that lack a part of the Stop hook, such
+	// as Cursor's edit recorder.
+	missing := map[string]bool{}
 	for _, h := range userHarnesses() {
 		p := found[h.name]
 		p.Configured, _ = harnessDirExists(h.dir)
 		p.NeedsTrust = p.NeedsTrust || h.needsTrust
-		if fileHolds(filepath.Join(h.dir, h.file), h, true) {
-			if h.gate {
-				p.Gate = true
-			} else {
-				p.Stop = true
-			}
+		holds := fileHolds(filepath.Join(h.dir, h.file), h, true)
+		switch {
+		case h.gate:
+			p.Gate = p.Gate || holds
+		case !holds:
+			missing[h.name] = true
 		}
+		p.Stop = !missing[h.name]
 		found[h.name] = p
 	}
 	return found
@@ -537,9 +585,21 @@ func fileHolds(path string, h harness, matcher bool) bool {
 	if err != nil || hooks == nil {
 		return false
 	}
-	event := h.event
-	if event == "" {
-		event = "Stop"
+	event := h.eventName()
+	if h.flat {
+		value, _ := hooks.get(event)
+		handlers, _ := value.([]any)
+		for _, handlerValue := range handlers {
+			handler, ok := handlerValue.(*object)
+			if !ok {
+				continue
+			}
+			kind, hasKind := handler.get("type")
+			if command, _ := handler.get("command"); (!hasKind || kind == "command") && h.ours(command) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, key := range hooks.keys {
 		if key != event {
