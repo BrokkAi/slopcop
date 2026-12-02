@@ -138,3 +138,21 @@ func TestTheOpenCodeGateReadsOpenCodesTools(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenCodeReadsAPOSIXDrivePathAsWindowsDoes(t *testing.T) {
+	for in, want := range map[string]string{
+		"/c/repo":          "C:/repo",
+		"/C:/repo":         "C:/repo",
+		`/d:\repo`:         `D:/repo`,
+		"/cygdrive/e/repo": "E:/repo",
+		"/mnt/f/repo":      "F:/repo",
+		"/c":               "C:/",
+		"/tmp/repo":        "/tmp/repo",
+		"/cd/repo":         "/cd/repo",
+		"repo":             "repo",
+	} {
+		if got := openCodeWindowsPath(in); got != want {
+			t.Errorf("openCodeWindowsPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

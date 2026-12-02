@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -771,10 +772,7 @@ func (in gateInput) fromOpenCode() gateInput {
 	case in.ToolName == "bash":
 		in.ToolName = "Bash"
 		if workdir := in.ToolInput.Workdir; workdir != "" && in.CWD != "" {
-			if !filepath.IsAbs(workdir) {
-				workdir = filepath.Join(in.CWD, workdir)
-			}
-			in.CWD = filepath.Clean(workdir)
+			in.CWD = openCodeWorkdir(in.CWD, workdir)
 		}
 	case openCodeGitHubPushTool.MatchString(in.ToolName):
 		match := openCodeGitHubPushTool.FindStringSubmatch(in.ToolName)
@@ -785,6 +783,38 @@ func (in gateInput) fromOpenCode() gateInput {
 		in.ToolName = ""
 	}
 	return in
+}
+
+// openCodeDrivePath matches the forms of a Windows drive's root that
+// OpenCode reads in a path from a POSIX shell: /c:/, /c/, /cygdrive/c/ and
+// /mnt/c/ (FSUtil.windowsPath, packages/core/src/fs-util.ts at v1.18.26).
+var openCodeDrivePath = regexp.MustCompile(`^/(?:([a-zA-Z]):(?:[\\/]|$)|([a-zA-Z])(?:/|$)|cygdrive/([a-zA-Z])(?:/|$)|mnt/([a-zA-Z])(?:/|$))`)
+
+// openCodeWindowsPath is a path as OpenCode reads it on Windows: a POSIX
+// drive path such as /c/repo is C:/repo.
+func openCodeWindowsPath(path string) string {
+	match := openCodeDrivePath.FindStringSubmatch(path)
+	if match == nil {
+		return path
+	}
+	return strings.ToUpper(match[1]+match[2]+match[3]+match[4]) + ":/" + path[len(match[0]):]
+}
+
+// openCodeWorkdir is the directory OpenCode's bash tool runs a command in
+// for its workdir argument, resolved against the session's directory as
+// OpenCode resolves it. On Windows a rooted path with no drive is on the
+// session's drive.
+func openCodeWorkdir(cwd, workdir string) string {
+	if runtime.GOOS == "windows" {
+		workdir = openCodeWindowsPath(workdir)
+		if !filepath.IsAbs(workdir) && (strings.HasPrefix(workdir, "/") || strings.HasPrefix(workdir, `\`)) {
+			workdir = filepath.VolumeName(cwd) + workdir
+		}
+	}
+	if !filepath.IsAbs(workdir) {
+		workdir = filepath.Join(cwd, workdir)
+	}
+	return filepath.Clean(workdir)
 }
 
 // armedRoot is the checkout that holds dir, and whether SlopCop's review
