@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -516,24 +517,43 @@ func runCursorHook(cmd *cobra.Command, serviceURL, version string) (output hookO
 		roots = []string{os.Getenv("CURSOR_PROJECT_DIR")}
 	}
 	// A workspace can hold several repositories, and the conversation may
-	// have edited any of them, so each is checked as a stop of its own.
-	var combined hookOutput
+	// have edited any of them, so each is checked as a stop of its own. They
+	// run at once: each may wait up to agenthooks.CheckTimeout, and Cursor
+	// waits for the whole hook only as long as one.
+	var repos []string
 	seen := map[string]bool{}
 	for _, dir := range roots {
-		repoRoot, err := gitx.Toplevel(dir)
-		if err != nil || seen[repoRoot] {
-			continue
+		if repoRoot, err := gitx.Toplevel(dir); err == nil && !seen[repoRoot] {
+			seen[repoRoot] = true
+			repos = append(repos, repoRoot)
 		}
-		seen[repoRoot] = true
-		combined = combineHookOutputs(combined, stopHook(cmd.Context(), hookInput{
-			Harness:   attribution.CursorHarness,
-			Event:     "Stop",
-			CWD:       repoRoot,
-			SessionID: strings.TrimSpace(input.ConversationID),
-			// A stop hook's follow-up is Cursor's way to hold the agent,
-			// and loop_count counts them.
-			StopHookActive: input.LoopCount > 0,
-		}, serviceURL, version))
+	}
+	outputs := make([]hookOutput, len(repos))
+	var wait sync.WaitGroup
+	for i, repoRoot := range repos {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					outputs[i] = hookOutput{SystemMessage: fmt.Sprintf("slopcop: the automatic check failed: %v", recovered)}
+				}
+			}()
+			outputs[i] = stopHook(cmd.Context(), hookInput{
+				Harness:   attribution.CursorHarness,
+				Event:     "Stop",
+				CWD:       repoRoot,
+				SessionID: strings.TrimSpace(input.ConversationID),
+				// A stop hook's follow-up is Cursor's way to hold the
+				// agent, and loop_count counts them.
+				StopHookActive: input.LoopCount > 0,
+			}, serviceURL, version)
+		}()
+	}
+	wait.Wait()
+	var combined hookOutput
+	for _, output := range outputs {
+		combined = combineHookOutputs(combined, output)
 	}
 	return combined
 }
