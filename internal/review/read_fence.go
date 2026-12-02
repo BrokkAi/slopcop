@@ -127,9 +127,7 @@ const linkWalkLimit = 100_000
 // the fence, a note when p is too large to check, or "". A link that stays
 // inside is followed into its target, which may hold a link out in turn.
 func (f *readFence) linkOut(p string) string {
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(f.cwd, p)
-	}
+	p = f.absolute(p)
 	start, err := filepath.EvalSymlinks(p)
 	if err != nil {
 		return ""
@@ -175,11 +173,7 @@ func (f *readFence) allows(p string) bool {
 		// cannot be sure of.
 		return false
 	}
-	if !filepath.IsAbs(p) {
-		// Not filepath.Join, which would clean away a "..": the adapter
-		// applies it after following the link before it.
-		p = f.cwd + string(filepath.Separator) + p
-	}
+	p = f.absolute(p)
 	resolved, err := filepath.EvalSymlinks(p)
 	if errors.Is(err, fs.ErrNotExist) {
 		resolved, err = resolveExisting(filepath.Clean(p))
@@ -188,6 +182,28 @@ func (f *readFence) allows(p string) bool {
 		return false
 	}
 	return f.inside(filepath.Clean(p)) && f.inside(resolved)
+}
+
+// absolute reads p from the working directory. It does not use
+// filepath.Join, which would clean away a "..": the adapter applies it after
+// following the link before it. On Windows a path such as \etc\passwd, rooted
+// but with no drive, is on the working directory's drive, and one such as
+// C:foo, with a drive but not rooted, is left as written, so it is never
+// inside.
+func (f *readFence) absolute(p string) string {
+	if filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
+		return p
+	}
+	if rooted(p) {
+		return filepath.VolumeName(f.cwd) + p
+	}
+	return f.cwd + string(filepath.Separator) + p
+}
+
+// rooted reports whether p names its own starting point: absolute, on a
+// drive, or from the root of the current one.
+func rooted(p string) bool {
+	return filepath.IsAbs(p) || filepath.VolumeName(p) != "" || strings.HasPrefix(p, "/") || strings.HasPrefix(p, string(filepath.Separator))
 }
 
 func (f *readFence) inside(p string) bool {
@@ -232,11 +248,10 @@ func (f *readFence) patternDir(dir, pattern string) string {
 	if strings.HasPrefix(base, "~") {
 		return base
 	}
-	if !filepath.IsAbs(base) {
-		if !filepath.IsAbs(dir) {
-			dir = f.cwd + string(filepath.Separator) + dir
-		}
-		base = dir + string(filepath.Separator) + base
+	if rooted(base) {
+		base = f.absolute(base)
+	} else {
+		base = f.absolute(dir) + string(filepath.Separator) + base
 	}
 	if _, err := os.Lstat(base); err != nil {
 		return ""
