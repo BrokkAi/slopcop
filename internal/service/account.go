@@ -189,6 +189,24 @@ func (c *Client) SetPullRequestChecks(ctx context.Context, repositoryID string, 
 	return decoded, err
 }
 
+// TokenRoute is where a login revokes its own token.
+const TokenRoute = "/v1/token"
+
+// RevokeToken asks the service to revoke the client's own token, as
+// `slopcop logout` does. The service answers 204 for any token, live or not,
+// so success says only that the service no longer accepts it. Any other
+// answer, such as 404 from a service without the route, is an *Error.
+func (c *Client) RevokeToken(ctx context.Context) error {
+	status, header, payload, err := c.send(ctx, http.MethodDelete, TokenRoute, nil)
+	if err != nil {
+		return err
+	}
+	if status == http.StatusNoContent {
+		return nil
+	}
+	return decodeError(status, header, payload)
+}
+
 func (c *Client) read(ctx context.Context, path string, into any) error {
 	status, header, payload, err := c.getJSON(ctx, path)
 	if err != nil {

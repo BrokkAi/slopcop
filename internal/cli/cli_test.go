@@ -233,6 +233,10 @@ func isolateUserConfig(t *testing.T) {
 	t.Setenv("SLOPCOP_TOKEN", "")
 	t.Setenv("SLOPCOP_SERVICE", "")
 	t.Setenv("SLOPCOP_WORKSPACE", "")
+	// A logout in a test must not send its token to a real service.
+	previousRevoke := revokeLogin
+	revokeLogin = func(context.Context, string, string, string) error { return nil }
+	t.Cleanup(func() { revokeLogin = previousRevoke })
 	t.Setenv("CODEX_HOME", "")
 	// A test run inside an agent must not attribute its checks to that
 	// agent's session.
