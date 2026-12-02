@@ -1,0 +1,47 @@
+# Dependabot: security updates for Go modules and the docs site, low-noise
+# version updates for GitHub Actions.
+#
+# gomod and npm are security-only: `open-pull-requests-limit: 0` turns off
+# version updates, while security updates (raised from the repository's
+# vulnerability alerts when Dependabot security updates are on) still follow
+# these entries and land as one grouped pull request per ecosystem.
+#
+# npm/ has no dependencies and packaging/pypi has no requirements file, so
+# neither has an entry.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
+    groups:
+      go-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 0
+    groups:
+      docs-security:
+        applies-to: security-updates
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        applies-to: version-updates
+        patterns: ["*"]
+      actions-security:
+        applies-to: security-updates
+        patterns: ["*"]
