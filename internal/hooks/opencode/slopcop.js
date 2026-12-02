@@ -109,13 +109,20 @@ export const SlopCop = async ({ client, directory }) => {
       // The check can take minutes. A session the user cancelled or moved
       // on in meanwhile is not resumed; the findings go to the user.
       const after = await readTurn(client, id)
+      // A prompt OpenCode refuses, which its client answers with an error
+      // rather than a rejection, hands the findings to the user instead:
+      // slopcop has recorded them as handed and will not hold for them again.
+      let sent = false
       if (!after.aborted && after.last === before.last) {
         held.add(id)
         const body = { ...before.turn, parts: [{ type: "text", text: answer.reason }] }
-        await client.session.promptAsync({ path: { id }, body }).catch(() => held.delete(id))
-      } else {
-        await toast(client, answer.reason)
+        sent = await client.session.promptAsync({ path: { id }, body }).then(
+          (result) => !result?.error,
+          () => false,
+        )
+        if (!sent) held.delete(id)
       }
+      if (!sent) await toast(client, answer.reason)
     }
   }
   return {

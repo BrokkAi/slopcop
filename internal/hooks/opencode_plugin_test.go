@@ -21,7 +21,7 @@ log="$FAKE_LOG"
 n=$(ls "$log" | wc -l | tr -d ' ')
 cat > "$log/$n-$1.json"
 case "$1" in
-hook) if [ "$n" = 0 ]; then echo '{"decision":"block","reason":"Fix a.go"}'; else echo '{"systemMessage":"slopcop: 1 new finding(s) remain"}'; fi ;;
+hook) if [ "$n" = 0 ] || grep -q ses_3 "$log/$n-$1.json"; then echo '{"decision":"block","reason":"Fix a.go"}'; else echo '{"systemMessage":"slopcop: 1 new finding(s) remain"}'; fi ;;
 gate) if grep -q "git push" "$log/$n-$1.json"; then echo "slopcop: push blocked: no check" >&2; exit 2; fi ;;
 esac
 `
@@ -43,6 +43,7 @@ const client = {
       { info: { id: "msg_2", role: "assistant", agent: "plan", modelID: "gpt-6-luna", ...(aborted ? { error: { name: "MessageAbortedError", data: { message: "" } } } : {}) } },
     ] }),
     promptAsync: async (o) => {
+      if (o.path.id === "ses_3") return { error: { name: "BadRequest" } }
       const { parts, ...turn } = o.body
       calls.push(["prompt", o.path.id, parts[0].text, JSON.stringify(turn)])
     },
@@ -77,6 +78,8 @@ const gate = {
 // A stop while the session's check still runs is checked after it.
 const other = { event: { type: "session.idle", properties: { sessionID: "ses_2" } } }
 await Promise.all([hooks.event(other), hooks.event(other)])
+// A hold OpenCode refuses to send goes to the user.
+await hooks.event({ event: { type: "session.idle", properties: { sessionID: "ses_3" } } })
 console.log(JSON.stringify({ calls, env: shell.env, gate }))
 `
 
@@ -122,7 +125,7 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 	// turn.
 	turn := `{"agent":"plan","model":{"providerID":"openai","modelID":"gpt-6-luna"},"variant":"high"}`
 	remain := []string{"toast", "slopcop: 1 new finding(s) remain"}
-	wantCalls := [][]string{{"prompt", "ses_1", "Fix a.go", turn}, remain, remain, remain}
+	wantCalls := [][]string{{"prompt", "ses_1", "Fix a.go", turn}, remain, remain, remain, {"toast", "Fix a.go"}}
 	if !reflect.DeepEqual(got.Calls, wantCalls) {
 		t.Errorf("calls = %q, want %q", got.Calls, wantCalls)
 	}
@@ -145,7 +148,7 @@ func TestTheOpenCodePluginHandsEventsToSlopcop(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	sort.Strings(names)
-	wantNames := []string{"0-hook.json", "1-hook.json", "2-gate.json", "3-gate.json", "4-gate.json", "5-hook.json", "6-hook.json"}
+	wantNames := []string{"0-hook.json", "1-hook.json", "2-gate.json", "3-gate.json", "4-gate.json", "5-hook.json", "6-hook.json", "7-hook.json"}
 	if !reflect.DeepEqual(names, wantNames) {
 		t.Fatalf("slopcop ran as %v, want %v", names, wantNames)
 	}
