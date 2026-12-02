@@ -689,6 +689,11 @@ lines, goes to `review.overridden` with `overrideId` set to the id you
 overrode. Write the reason for the reviewers: say why the finding does not
 hold. Overriding the same id again replaces the reason.
 
+If the check reviews again instead (`review.reused` is `false`: the code,
+the reviewers or the slopcop release changed), the reviewers are shown the
+override and usually leave the point out, so `review.overridden` is empty;
+that is expected, and the finding is gone from `review.findings` all the same.
+
 After each check, read `review.overridden`: it should hold only the point you
 overrode. An entry with `match: words` was matched by similar wording at the
 same place; read it to be sure. If a real, different problem landed there, undo the override with
