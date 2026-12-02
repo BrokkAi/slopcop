@@ -193,6 +193,17 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 	dropped := 0
 	// limited is the last rate_limited answer to a check not yet accepted.
 	var limited *Error
+	// maybeSent says a send of the change got no answer, so the service may
+	// have started the check: a later refusal does not show it never ran.
+	maybeSent := false
+	// unstarted is the outcome of a wait that ran out before the service
+	// accepted the check.
+	unstarted := func() *Pending {
+		if maybeSent {
+			return pending
+		}
+		return notStarted(limited)
+	}
 	for {
 		var (
 			response   Response
@@ -207,7 +218,7 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 				case accepted:
 					return Response{}, pending
 				default:
-					return Response{}, notStarted(limited)
+					return Response{}, unstarted()
 				}
 			}
 		}
@@ -235,6 +246,9 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			// nor lost it: ask again, by id once it gave one, as for
 			// check_running. A change sent again attaches to its check.
 			dropped++
+			if checkID == "" {
+				maybeSent = true
+			}
 			wait := defaultRetryAfter
 			if errors.As(err, &serviceError) && serviceError.RetryAfter > 0 {
 				wait = min(serviceError.RetryAfter, maxRetryAfter)
@@ -263,6 +277,9 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			if wait <= 0 {
 				wait = defaultRetryAfter
 			}
+			// The service answered, so the asks it did not answer before
+			// were not in a row.
+			dropped = 0
 			c.Pacer.Limited(wait)
 			if !accepted {
 				limited = serviceError
@@ -273,7 +290,7 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 				if accepted {
 					return Response{}, pending
 				}
-				return Response{}, notStarted(limited)
+				return Response{}, unstarted()
 			}
 			continue
 		case accepted && errors.As(err, &serviceError) && serviceError.Body.Code == rateLimited:
