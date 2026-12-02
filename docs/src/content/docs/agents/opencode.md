@@ -49,9 +49,12 @@ A `slopcop` that is missing or fails lets the agent stop and the tool run.
 `slopcop doctor` reports whether the plugin is installed.
 
 :::note
-The plugin was built from OpenCode 1.18.26's plugin API and source and tested
-against a stand-in for OpenCode, but not yet run inside a live OpenCode
-session.
+Checked live with OpenCode 1.18.26: a held stop came back to the agent as a
+message in its session, with its agent, model and variant, the next stop let
+it go, a subagent's stop was left to its parent, and a blocked push failed
+with the gate's reason, which the agent read. The toast was not seen: the
+check ran against `opencode serve`, which has no TUI. OpenCode 2 (`Plugin.define`)
+runs no OpenCode 1 plugins, so it is not covered yet.
 :::
 
 ## What the CLI reads from the session
@@ -77,9 +80,10 @@ it wrote. This is analytics only and never decides a check. `slopcop --verbose`
 prints it.
 
 :::note
-This was built from OpenCode's source, and read back from OpenCode 2.1.2 and
-1.18.26 databases, but not yet checked from inside a live session. If a check from
-OpenCode sends no models, `slopcop --verbose` shows what it found.
+The OpenCode 1 layout was checked against a live 1.18.26 session, its
+subagent's included. The OpenCode 2 layout was built from its source and read
+back from a 2.1.2 database, but not checked from inside a live session. If a
+check from OpenCode sends no models, `slopcop --verbose` shows what it found.
 :::
 
 ## Kilo Code CLI

@@ -141,7 +141,14 @@ const testOpenCodeV1Session = "ses_1a2b3c4d5e6fV1RootSessionAA"
 // synthesized fixture, with {{repo}} replaced by repo.
 func installOpenCodeV1Database(t *testing.T, path, repo string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", "opencode-v1-session.sql"))
+	installOpenCodeFixture(t, "opencode-v1-session.sql", path, repo)
+}
+
+// installOpenCodeFixture builds a database at path from a fixture in
+// testdata, with {{repo}} replaced by repo.
+func installOpenCodeFixture(t *testing.T, fixture, path, repo string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,11 +203,11 @@ func TestOpenCodeSubagentReadsTheParentSession(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", data)
 	t.Setenv("OPENCODE_DB", "")
 	for id, want := range map[string]bool{
-		testOpenCodeV1Session:            false,
+		testOpenCodeV1Session:             false,
 		"ses_1a2b3c4d5e6fV1ChildSessionA": true,
-		testOpenCodeSession:              false,
-		"ses_unknown":                    false,
-		"not a session id":               false,
+		testOpenCodeSession:               false,
+		"ses_unknown":                     false,
+		"not a session id":                false,
 	} {
 		if got := OpenCodeSubagent(id); got != want {
 			t.Errorf("OpenCodeSubagent(%q) = %v, want %v", id, got, want)
@@ -218,5 +225,38 @@ func TestOpenCodeSubagentReadsTheParentSession(t *testing.T) {
 	}
 	if !OpenCodeSubagent(child) {
 		t.Errorf("OpenCodeSubagent(%q) = false for an OpenCode 2 subagent", child)
+	}
+}
+
+// The sessions captured live from OpenCode 1.18.26: one that wrote two files
+// with apply_patch, and one whose general subagent wrote two more.
+const (
+	capturedOpenCodeSession  = "ses_dc9d56417ffedZvXwnJ04zqr7m"
+	capturedOpenCodeParent   = "ses_dc9d3b855ffedy3Jy54X88QVj1"
+	capturedOpenCodeSubagent = "ses_dc9d3ac4effee2HGDV30logufi"
+)
+
+func TestOpenCodeReadsACapturedOpenCode1Session(t *testing.T) {
+	data, repo := t.TempDir(), t.TempDir()
+	installOpenCodeFixture(t, "opencode-1.18.26-session.sql", filepath.Join(data, "opencode", "opencode.db"), repo)
+	env := func(session string) func(string) string {
+		return environment(map[string]string{"OPENCODE_SESSION_ID": session, "XDG_DATA_HOME": data})
+	}
+	model := func(files ...string) []service.AttributedModel {
+		return []service.AttributedModel{{Model: "gpt-5.6-terra-fast", Effort: "high", Source: SourceTranscript, Files: files}}
+	}
+	for session, want := range map[string]*service.Attribution{
+		capturedOpenCodeSession: {Harness: "opencode", HarnessVersion: "1.18.26", SessionID: capturedOpenCodeSession, Models: model("hello.go", "notes.txt")},
+		// The parent's attribution holds its subagent's edits.
+		capturedOpenCodeParent: {Harness: "opencode", HarnessVersion: "1.18.26", SessionID: capturedOpenCodeParent, Models: model("hello.go", "sub.txt")},
+	} {
+		if got := detect(env(session), repo); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: attribution =\n%+v\nwant\n%+v", session, got, want)
+		}
+	}
+	t.Setenv("XDG_DATA_HOME", data)
+	t.Setenv("OPENCODE_DB", "")
+	if OpenCodeSubagent(capturedOpenCodeParent) || !OpenCodeSubagent(capturedOpenCodeSubagent) {
+		t.Error("OpenCodeSubagent does not tell the captured subagent from its parent")
 	}
 }

@@ -23,7 +23,15 @@ const (
 // session and its subagent wrote a.go and pkg/c.go, among others, in repo.
 func writeOpenCodeSession(t *testing.T, repo string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "attribution", "testdata", "opencode-v1-session.sql"))
+	writeOpenCodeFixture(t, "opencode-v1-session.sql", repo)
+}
+
+// writeOpenCodeFixture builds an OpenCode database under a new XDG_DATA_HOME
+// from a fixture in the attribution package's testdata, with {{repo}}
+// replaced by repo.
+func writeOpenCodeFixture(t *testing.T, fixture, repo string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "attribution", "testdata", fixture))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,5 +162,86 @@ func TestOpenCodeReadsAPOSIXDrivePathAsWindowsDoes(t *testing.T) {
 		if got := openCodeWindowsPath(in); got != want {
 			t.Errorf("openCodeWindowsPath(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// capturedPluginCall is one call SlopCop's OpenCode plugin made to slopcop in
+// a live OpenCode 1.18.26 session, from testdata.
+type capturedPluginCall struct {
+	Command string          `json:"command"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+// capturedPluginCalls reads the calls captured live, with {{repo}} replaced
+// by repo.
+func capturedPluginCalls(t *testing.T, repo string) []capturedPluginCall {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "opencode-1.18.26-plugin-payloads.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted, _ := json.Marshal(repo)
+	data = bytes.ReplaceAll(data, []byte(`"{{repo}}"`), quoted)
+	var captured struct {
+		Calls []capturedPluginCall `json:"calls"`
+	}
+	if err := json.Unmarshal(data, &captured); err != nil {
+		t.Fatal(err)
+	}
+	return captured.Calls
+}
+
+// The Stops captured live: the session's first stop is held for a finding in
+// a file it wrote, the stop after the hold lets it go, and the subagent's is
+// left to its parent.
+func TestOpenCodeHookOnCapturedStops(t *testing.T) {
+	isolateHook(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "notes.txt", "first\nsecond\n")
+	writeOpenCodeFixture(t, "opencode-1.18.26-session.sql", repo)
+	fake := &fakeService{active: []string{"BrokkAi/slopcop"}, findings: []string{"notes.txt"}}
+	server := fake.start(t, repo)
+
+	var stops []string
+	for _, call := range capturedPluginCalls(t, repo) {
+		if call.Command == "hook opencode" {
+			stops = append(stops, string(call.Payload))
+		}
+	}
+	if len(stops) != 4 {
+		t.Fatalf("captured %d stops, want 4", len(stops))
+	}
+	if output := runHookAs(t, attribution.OpenCodeHarness, server.URL, stops[0]); output.Decision != "block" || !strings.Contains(output.Reason, "notes.txt") {
+		t.Fatalf("first stop: output = %+v", output)
+	}
+	if output := runHookAs(t, attribution.OpenCodeHarness, server.URL, stops[1]); output.Decision != "" || !strings.Contains(output.SystemMessage, "remain") {
+		t.Fatalf("stop after the hold: output = %+v", output)
+	}
+	checks := fake.checks
+	if output := runHookAs(t, attribution.OpenCodeHarness, server.URL, stops[2]); output != (hookOutput{}) || fake.checks != checks {
+		t.Fatalf("subagent's stop: output = %+v, checks = %d, want %d", output, fake.checks, checks)
+	}
+}
+
+// The gate calls captured live: OpenCode's bash tool names its workdir, and
+// only the push is blocked.
+func TestOpenCodeGateOnCapturedCalls(t *testing.T) {
+	t.Setenv("GROK_HOOK_EVENT", "")
+	t.Setenv("COPILOT_HOOK_DEPTH", "")
+	unchecked := armedRepo(t, false)
+	var blocked []bool
+	for _, call := range capturedPluginCalls(t, unchecked) {
+		if call.Command != "gate --hook opencode" {
+			continue
+		}
+		cmd := newGateCommand()
+		cmd.SetIn(bytes.NewReader(call.Payload))
+		cmd.SetArgs([]string{"--hook", "opencode"})
+		var errOut bytes.Buffer
+		cmd.SetErr(&errOut)
+		blocked = append(blocked, cmd.Execute() != nil && strings.Contains(errOut.String(), "push blocked"))
+	}
+	if want := []bool{false, false, true}; fmt.Sprint(blocked) != fmt.Sprint(want) {
+		t.Fatalf("blocked = %v, want %v", blocked, want)
 	}
 }
