@@ -52,24 +52,32 @@ checks is what the audit costs. See [Credits](/account/credits/).
 
 ## Leave out what no rule should check
 
-A repository that is new to SlopCop often tracks files that are not code
-worth checking: notes and scratch files, fixtures and recorded data,
-generated output, vendored third-party code, a folder of Markdown. Decide
-that before the audit, since each megabyte of them is another check.
+An audit should see production code and the tests for that code, and
+nothing else. A repository that is new to SlopCop usually tracks a lot
+more: examples and demos, benchmarks and experiments, documentation and its
+snippets, fixtures and recorded data, generated output, vendored code,
+scratch notes. Example and demo code is the noisiest of these. It is written
+to make one point, so it skips error handling and hardcodes keys and URLs on
+purpose, and every finding in it is noise. Decide what to leave out before
+the audit, since each megabyte of it is another check.
 
 - **For good.** List the paths under `[check]` in `.slopcop/config.toml`.
   No rule checks them again, in an audit or in any later check. Each row of
   the plan's directory table gives the line that would exclude it. See
   [Exclude paths from checks](/checks/false-positives/#exclude-paths-from-checks).
+  This is the place for everything above: it is noise in every later check
+  too.
 - **For this audit only.** Pass `--exclude <pattern>`, in the same gitignore
-  syntax. Use it for paths that should still be checked when they change,
-  such as documentation.
+  syntax. Use it for production code you mean to audit in a later stage.
 
 ```toml
 [check]
+# Only production code and its tests are checked.
 exclude = [
-  "scratch/**",
-  "fixtures/data/**",
+  "examples/**",
+  "benchmarks/**",
+  "docs/**",
+  "tests/fixtures/**",
   "third_party/**",
 ]
 ```
@@ -77,8 +85,8 @@ exclude = [
 The audit reads `.slopcop/config.toml` from the working tree, so an edit you
 have not committed yet already counts: run `--plan` again and the excluded
 files and the number of checks change. An excluded path is checked by no
-rule, including the ones that find secret-like strings, so exclude prose and
-data on purpose and not to save a check.
+rule, including the ones that find secret-like strings. Never exclude
+production source or its tests to save a check; audit it in stages instead.
 
 An audit also leaves out, on its own, what `.bifrostignore` excludes, binary
 files, files the repository's attributes mark `linguist-generated` or
