@@ -34,12 +34,13 @@ const pushCommand = "git " + "push origin HEAD"
 const drive = `
 const { SlopCop } = await import(process.env.PLUGIN_URL)
 const calls = []
+let aborted = false
 const client = {
   tui: { showToast: async (o) => { calls.push(["toast", o.body.message]) } },
   session: {
     messages: async () => ({ data: [
-      { info: { role: "user", agent: "plan", model: { providerID: "openai", modelID: "gpt-6-luna", variant: "high" } } },
-      { info: { role: "assistant", agent: "plan", modelID: "gpt-6-luna" } },
+      { info: { id: "msg_1", role: "user", agent: "plan", model: { providerID: "openai", modelID: "gpt-6-luna", variant: "high" } } },
+      { info: { id: "msg_2", role: "assistant", agent: "plan", modelID: "gpt-6-luna", ...(aborted ? { error: { name: "MessageAbortedError", data: { message: "" } } } : {}) } },
     ] }),
     promptAsync: async (o) => {
       const { parts, ...turn } = o.body
@@ -55,6 +56,10 @@ const idle = { event: { type: "session.idle", properties: { sessionID: "ses_1" }
 await hooks.event(idle)
 await hooks.event(idle)
 await hooks.event({ event: { type: "session.status", properties: { sessionID: "ses_1" } } })
+// A turn the user cancelled also goes idle; it runs no hook.
+aborted = true
+await hooks.event(idle)
+aborted = false
 const before = async (tool, args) => {
   try {
     await hooks["tool.execute.before"]({ tool, sessionID: "ses_1", callID: "call_1" }, { args })

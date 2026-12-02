@@ -45,25 +45,40 @@ function parseAnswer(stdout) {
   }
 }
 
-// lastTurn is the agent, model and variant of the session's last user
-// message. A prompt without them would take OpenCode's defaults, so the fix
-// turn would run as another agent or model than the one being held.
-async function lastTurn(client, id) {
+// readTurn reads how the session's last turn ended. turn is the agent, model
+// and variant of its last user message: a prompt without them would take
+// OpenCode's defaults, so the fix turn would run as another agent or model
+// than the one being held. aborted says the user cancelled the turn, which
+// OpenCode also reports as the session going idle. last is the newest
+// message's id, which tells whether the session moved on.
+async function readTurn(client, id) {
   try {
     const { data } = await client.session.messages({ path: { id } })
-    const user = (data ?? []).map((message) => message.info).filter((info) => info?.role === "user").pop()
-    if (!user) return {}
-    const turn = { agent: user.agent }
-    if (user.model?.providerID && user.model?.modelID) {
+    const infos = (data ?? []).map((message) => message.info).filter(Boolean)
+    const assistant = infos.filter((info) => info.role === "assistant").pop()
+    const user = infos.filter((info) => info.role === "user").pop()
+    const turn = {}
+    if (user?.agent) turn.agent = user.agent
+    if (user?.model?.providerID && user?.model?.modelID) {
       turn.model = { providerID: user.model.providerID, modelID: user.model.modelID }
     }
-    const variant = user.model?.variant ?? user.variant
+    const variant = user?.model?.variant ?? user?.variant
     if (variant) turn.variant = variant
-    return turn
+    const aborted = assistant?.error?.name === "MessageAbortedError"
+    return { turn, aborted, last: infos.at(-1)?.id ?? "" }
   } catch (error) {
-    // Without the last turn, OpenCode's defaults are the best there is.
-    return {}
+    // Without the session's messages, OpenCode's defaults are the best
+    // there is.
+    return { turn: {}, aborted: false, last: "" }
   }
+}
+
+// toast shows the user a message from slopcop. A client without a TUI to
+// show it in drops it.
+function toast(client, message) {
+  return client.tui
+    .showToast({ body: { title: "SlopCop", message, variant: "warning", duration: 15000 } })
+    .catch(() => undefined)
 }
 
 // Tools the push gate judges: OpenCode's shell, and GitHub MCP tools, under
@@ -87,18 +102,28 @@ export const SlopCop = async ({ client, directory }) => {
       if (!id || running.has(id)) return
       running.add(id)
       try {
+        const before = await readTurn(client, id)
+        // A cancelled turn is the user stopping the agent: no check holds it,
+        // as no Stop hook runs when Claude Code is interrupted.
+        if (before.aborted) {
+          held.delete(id)
+          return
+        }
         const payload = { hook_event_name: "Stop", session_id: id, cwd: directory, stop_hook_active: held.delete(id) }
         const { stdout } = await run(["hook", "opencode"], payload, directory)
         const answer = parseAnswer(stdout)
-        if (answer.systemMessage) {
-          await client.tui
-            .showToast({ body: { title: "SlopCop", message: answer.systemMessage, variant: "warning", duration: 15000 } })
-            .catch(() => {})
-        }
+        if (answer.systemMessage) await toast(client, answer.systemMessage)
         if (answer.decision === "block" && answer.reason) {
-          held.add(id)
-          const body = { ...(await lastTurn(client, id)), parts: [{ type: "text", text: answer.reason }] }
-          await client.session.promptAsync({ path: { id }, body }).catch(() => held.delete(id))
+          // The check can take minutes. A session the user cancelled or moved
+          // on in meanwhile is not resumed; the findings go to the user.
+          const after = await readTurn(client, id)
+          if (!after.aborted && after.last === before.last) {
+            held.add(id)
+            const body = { ...before.turn, parts: [{ type: "text", text: answer.reason }] }
+            await client.session.promptAsync({ path: { id }, body }).catch(() => held.delete(id))
+          } else {
+            await toast(client, answer.reason)
+          }
         }
       } finally {
         running.delete(id)
