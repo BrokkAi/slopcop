@@ -968,3 +968,99 @@ func TestCheckDroppedAfterAcceptanceAtTheDeadlineIsPending(t *testing.T) {
 		t.Fatalf("err = %v, want *Pending: the service has the check", err)
 	}
 }
+
+// freePacer lets every request go at once.
+type freePacer struct{ limited []time.Duration }
+
+func (*freePacer) Wait(context.Context) error   { return nil }
+func (p *freePacer) Limited(wait time.Duration) { p.limited = append(p.limited, wait) }
+
+// A send of the change that got no answer may have started the check, so a
+// rate limit that then outlasts the wait leaves it pending, not "not started".
+func TestPacedCheckAfterADroppedSendIsNotCalledUnstarted(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		if asked == 1 {
+			dropConnection(t, w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "300")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"Too many requests.","remedy":"Wait.","retryable":true}`))
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "secret", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.wait = func(context.Context, time.Duration) error { return nil }
+	pacer := &freePacer{}
+	client.Pacer = pacer
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err = client.Check(ctx, Request{Change: "ZGlmZg=="})
+	var pending *Pending
+	if !errors.As(err, &pending) || pending.NotStarted {
+		t.Fatalf("Check error = %#v, want pending that may have started", err)
+	}
+	if asked != 2 || len(pacer.limited) != 1 || pacer.limited[0] != 300*time.Second {
+		t.Errorf("asked %d times, pacer told %v", asked, pacer.limited)
+	}
+}
+
+// Without a dropped send, a rate limit that outlasts the wait means the
+// check never started.
+func TestPacedCheckStillRateLimitedAtTheDeadlineNeverStarted(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "300")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":"rate_limited","message":"Too many requests.","remedy":"Wait.","retryable":true}`))
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "secret", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Pacer = &freePacer{}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err = client.Check(ctx, Request{Change: "ZGlmZg=="})
+	var pending *Pending
+	if !errors.As(err, &pending) || !pending.NotStarted || pending.RetryAfter != 300 {
+		t.Fatalf("Check error = %#v, want a check that never started", err)
+	}
+}
+
+// Dropped asks separated by rate_limited answers are not in a row, so they
+// never use up maxDroppedAsks.
+func TestPacedCheckCountsOnlyDroppedAsksInARow(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked++
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case asked > 2*(maxDroppedAsks+1):
+			_, _ = w.Write([]byte(`{"status":"clean","applied":true,"summary":{"newFindings":0},"findings":[],"incomplete":[]}`))
+		case asked%2 == 1:
+			dropConnection(t, w)
+		default:
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"code":"rate_limited","message":"Too many requests.","remedy":"Wait.","retryable":true}`))
+		}
+	}))
+	defer server.Close()
+	client, err := New(server.URL, "secret", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.wait = func(context.Context, time.Duration) error { return nil }
+	client.Pacer = &freePacer{}
+	response, err := client.Check(context.Background(), Request{Change: "ZGlmZg=="})
+	if err != nil || response.Status != "clean" {
+		t.Fatalf("Check = %+v, %v after %d asks", response, err, asked)
+	}
+}
