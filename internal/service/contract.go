@@ -572,6 +572,9 @@ type Pending struct {
 	// Message and Remedy are the service's check_running text.
 	Message string
 	Remedy  string
+	// NotStarted says the service rate-limited the check until the wait ran
+	// out, so it never started and no result will come of it.
+	NotStarted bool
 }
 
 const (

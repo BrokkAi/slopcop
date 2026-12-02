@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,14 @@ const (
 	auditDefaultChecks   = 8
 	auditDefaultParallel = 2
 	auditMaxParallel     = 4
+)
+
+// An audit sends at most auditRequestLimit requests, checks and asks for
+// their results together, in any auditRequestWindow. A free workspace's login
+// may send 60 in 5 minutes; the rest is left for the login's other checks.
+const (
+	auditRequestLimit  = 50
+	auditRequestWindow = 5 * time.Minute
 )
 
 const auditLong = `Audit code that is already in the repository, not only a change.
@@ -115,6 +124,9 @@ type auditSummary struct {
 	Incomplete int `json:"incomplete"`
 	Failed     int `json:"failed"`
 	Pending    int `json:"pending"`
+	// NotStarted counts the pending slices the service rate-limited until
+	// the wait ran out: they never started, so send them again with --slice.
+	NotStarted int `json:"notStarted"`
 }
 
 // auditScope says what the audit covers and what it leaves out, so a clean
@@ -248,6 +260,10 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			Remedy:  "Run `slopcop enable` at a terminal to add it, then run the audit again.",
 		}}, format, "", reportOptions)
 	}
+	// Every slice's requests share one pacer, so the audit stays under the
+	// login's rate limit and, when the service limits it anyway, every slice
+	// waits the limit out instead of each asking into it.
+	prepared.client.Pacer = newAuditPacer(auditRequestLimit, auditRequestWindow)
 	reportOptions.Workspace = prepared.client.Workspace
 	reportOptions.Service = reportedService(prepared.client.BaseURL)
 	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in %s, %d at a time. Each is one billed check.\n",
@@ -325,6 +341,9 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			}
 		case outcome.pending != nil:
 			result.Summary.Pending++
+			if outcome.pending.NotStarted {
+				result.Summary.NotStarted++
+			}
 		default:
 			result.Summary.Failed++
 		}
@@ -335,6 +354,16 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	result.Status = auditStatus(result.Summary)
 	if err := writeAuditReport(cmd.OutOrStdout(), result, human, format); err != nil {
 		return err
+	}
+	var notStarted []string
+	for i, slice := range selected {
+		if outcomes[i].pending != nil && outcomes[i].pending.NotStarted {
+			notStarted = append(notStarted, slice.Name)
+		}
+	}
+	if len(notStarted) > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: the service rate-limited %s until --timeout ran out, so %s not start: %s. Run `slopcop audit --slice <name>` for each once the limit clears.\n",
+			plural(len(notStarted), "slice"), map[bool]string{true: "it did", false: "they did"}[len(notStarted) == 1], strings.Join(notStarted, ", "))
 	}
 	if len(remaining) > 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit not sent yet (--max-checks %d): %s. Run `slopcop audit --slice <name>` for each, or raise --max-checks.\n",
@@ -474,7 +503,8 @@ func writeAuditReport(w io.Writer, result auditReport, human []string, format st
 	for _, part := range []struct {
 		count int
 		label string
-	}{{summary.Incomplete, "incomplete"}, {summary.Failed, "failed"}, {summary.Pending, "still running"}} {
+	}{{summary.Incomplete, "incomplete"}, {summary.Failed, "failed"}, {summary.Pending - summary.NotStarted, "still running"},
+		{summary.NotStarted, "not started (rate-limited)"}} {
 		if part.count > 0 {
 			fmt.Fprintf(w, ", %d %s", part.count, part.label)
 		}
@@ -585,4 +615,76 @@ func (a *auditStderr) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// auditPacer lets at most limit requests go in any window, and holds every
+// request while the service has asked to wait. It is shared by the slices
+// of one audit.
+type auditPacer struct {
+	lock   sync.Mutex
+	limit  int
+	window time.Duration
+	// sent holds when each request in the current window went, oldest first.
+	sent []time.Time
+	// holdUntil is when the service's last rate_limited wait is over.
+	holdUntil time.Time
+	now       func() time.Time
+	sleep     func(context.Context, time.Duration) error
+}
+
+func newAuditPacer(limit int, window time.Duration) *auditPacer {
+	return &auditPacer{limit: limit, window: window, now: time.Now, sleep: sleepContext}
+}
+
+func (p *auditPacer) Wait(ctx context.Context) error {
+	for {
+		p.lock.Lock()
+		now := p.now()
+		kept := 0
+		for kept < len(p.sent) && !p.sent[kept].After(now.Add(-p.window)) {
+			kept++
+		}
+		p.sent = p.sent[kept:]
+		until := time.Time{}
+		if now.Before(p.holdUntil) {
+			until = p.holdUntil
+		}
+		if len(p.sent) >= p.limit {
+			if free := p.sent[0].Add(p.window); free.After(until) {
+				until = free
+			}
+		}
+		if until.IsZero() {
+			p.sent = append(p.sent, now)
+			p.lock.Unlock()
+			return nil
+		}
+		p.lock.Unlock()
+		if deadline, ok := ctx.Deadline(); ok && deadline.Before(until) {
+			return context.DeadlineExceeded
+		}
+		if err := p.sleep(ctx, until.Sub(now)); err != nil {
+			return err
+		}
+	}
+}
+
+func (p *auditPacer) Limited(wait time.Duration) {
+	p.lock.Lock()
+	defer p.lock.Unlock()
+	if until := p.now().Add(wait); until.After(p.holdUntil) {
+		p.holdUntil = until
+	}
+}
+
+// sleepContext waits delay or until ctx ends.
+func sleepContext(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

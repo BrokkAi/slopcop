@@ -65,8 +65,24 @@ type Client struct {
 	// LatestVersion, when set, is called with the newest release the service
 	// reports on any response.
 	LatestVersion func(string)
+	// Pacer, when set, spaces the requests Check sends to stay under the
+	// login's rate limit, and Check waits out a rate_limited answer instead
+	// of returning it: the request is sent again after the wait the service
+	// named, until ctx ends. Callers that send many checks at once, such as
+	// an audit, share one Pacer across them.
+	Pacer Pacer
 	// wait sleeps between device-flow polls; nil uses a real timer.
 	wait func(context.Context, time.Duration) error
+}
+
+// Pacer spaces the requests of several checks.
+type Pacer interface {
+	// Wait blocks until one more request may be sent, and returns ctx's
+	// error, or context.DeadlineExceeded as soon as it knows the wait would
+	// outlast ctx's deadline.
+	Wait(ctx context.Context) error
+	// Limited says the service rate-limited a request and asked to wait.
+	Limited(wait time.Duration)
 }
 
 // New validates the service URL and builds a client. The token may be empty;
@@ -175,12 +191,26 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 	accepted := false
 	// dropped counts asks in a row that got no answer from the service.
 	dropped := 0
+	// limited is the last rate_limited answer to a check not yet accepted.
+	var limited *Error
 	for {
 		var (
 			response   Response
 			retryAfter time.Duration
 			err        error
 		)
+		if c.Pacer != nil {
+			if err := c.Pacer.Wait(ctx); err != nil {
+				switch {
+				case !errors.Is(err, context.DeadlineExceeded):
+					return Response{}, err
+				case accepted:
+					return Response{}, pending
+				default:
+					return Response{}, notStarted(limited)
+				}
+			}
+		}
 		if checkID != "" {
 			response, retryAfter, err = c.pollOnce(ctx, checkID, request.FailOn, request.Certainty)
 		} else {
@@ -226,6 +256,26 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 				}
 			}
 			continue
+		case c.Pacer != nil && errors.As(err, &serviceError) && serviceError.Body.Code == rateLimited:
+			// Wait out the limit and ask again; the pacer holds every
+			// check sharing it until the wait is over.
+			wait := serviceError.RetryAfter
+			if wait <= 0 {
+				wait = defaultRetryAfter
+			}
+			c.Pacer.Limited(wait)
+			if !accepted {
+				limited = serviceError
+			} else if seconds := serviceError.RetryAfterSeconds(); seconds > 0 {
+				pending.RetryAfter = seconds
+			}
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= wait {
+				if accepted {
+					return Response{}, pending
+				}
+				return Response{}, notStarted(limited)
+			}
+			continue
 		case accepted && errors.As(err, &serviceError) && serviceError.Body.Code == rateLimited:
 			// The service may finish the check, with findings, while
 			// it limits the asking, so the check is pending, not unrun.
@@ -237,6 +287,7 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			return Response{}, err
 		}
 		accepted = true
+		limited = nil
 		dropped = 0
 		if byID {
 			checkID = serviceError.Body.CheckID
@@ -257,6 +308,24 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			return Response{}, err
 		}
 	}
+}
+
+// notStarted is the outcome of a check the service rate-limited until the
+// wait ran out, so it never started: pending, since sending it again later
+// checks it, not a failure of the change.
+func notStarted(limited *Error) *Pending {
+	pending := &Pending{
+		RetryAfter: int(defaultRetryAfter / time.Second),
+		Message:    "The service is rate-limiting this login's checks, and this check did not start before the wait ran out.",
+		Remedy:     "Run it again once the limit clears.",
+		NotStarted: true,
+	}
+	if limited != nil {
+		if seconds := limited.RetryAfterSeconds(); seconds > 0 {
+			pending.RetryAfter = seconds
+		}
+	}
+	return pending
 }
 
 // droppedAsk reports whether an ask got no answer from the service itself: the

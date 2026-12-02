@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BrokkAi/slopcop/internal/service"
 )
@@ -497,5 +499,184 @@ func TestAuditExitRanksLikeACheck(t *testing.T) {
 		if got := auditExit(tc.a, tc.b); got != tc.want {
 			t.Errorf("auditExit(%d, %d) = %d, want %d", tc.a, tc.b, got, tc.want)
 		}
+	}
+}
+
+// busyAuditServer answers POST /v1/check with answer, and a poll by id with
+// poll, recording what it was asked.
+func busyAuditServer(t *testing.T, answer func(w http.ResponseWriter, request service.Request, post int), poll func(w http.ResponseWriter, get int)) (*httptest.Server, func() (posts, gets int)) {
+	t.Helper()
+	var lock sync.Mutex
+	posts, gets := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		lock.Lock()
+		defer lock.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/check":
+			var request service.Request
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+			}
+			posts++
+			answer(w, request, posts)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/check/"):
+			gets++
+			poll(w, gets)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, func() (int, int) {
+		lock.Lock()
+		defer lock.Unlock()
+		return posts, gets
+	}
+}
+
+func rateLimited(w http.ResponseWriter, seconds string) {
+	w.Header().Set("Retry-After", seconds)
+	w.WriteHeader(http.StatusTooManyRequests)
+	_, _ = w.Write([]byte(`{"code":"rate_limited","message":"Too many requests.","remedy":"Wait and retry.","retryable":true}`))
+}
+
+func auditReportOf(t *testing.T, out string) auditReport {
+	t.Helper()
+	var result auditReport
+	if err := json.Unmarshal([]byte(out), &result); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return result
+}
+
+// A slice the service refuses as rate_limited is sent again after the wait
+// the service named, and its answer is the slice's result.
+func TestAuditSendsARateLimitedSliceAgainAfterTheWait(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, asked := busyAuditServer(t, func(w http.ResponseWriter, request service.Request, post int) {
+		if post == 1 {
+			rateLimited(w, "1")
+			return
+		}
+		_, _ = w.Write([]byte(cleanAudit(request)))
+	}, func(w http.ResponseWriter, _ int) { http.NotFound(w, nil) })
+	code, out, stderr := runCLI(t, "audit", "server/auth", "--root", repo, "--service", server.URL, "--format", "json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	result := auditReportOf(t, out)
+	if posts, _ := asked(); posts != 2 || result.Status != "clean" || result.Summary.Failed != 0 {
+		t.Errorf("result = %+v after %d posts", result, posts)
+	}
+}
+
+// A slice still rate-limited when --timeout runs out never started: it is
+// pending, named for --slice, not a failure.
+func TestAuditCountsASliceStillRateLimitedAsNotStarted(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, asked := busyAuditServer(t, func(w http.ResponseWriter, _ service.Request, _ int) {
+		rateLimited(w, "300")
+	}, func(w http.ResponseWriter, _ int) { http.NotFound(w, nil) })
+	code, out, stderr := runCLI(t, "audit", "server/auth", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "30s")
+	if code != service.ExitPending {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	result := auditReportOf(t, out)
+	if result.Status != "pending" || result.Summary.Failed != 0 || result.Summary.Pending != 1 || result.Summary.NotStarted != 1 {
+		t.Errorf("result = %+v", result)
+	}
+	var slice struct {
+		Status     string `json:"status"`
+		RetryAfter int    `json:"retryAfter"`
+	}
+	if err := json.Unmarshal(result.Slices[0].Report, &slice); err != nil {
+		t.Fatal(err)
+	}
+	if slice.Status != "pending" || slice.RetryAfter != 300 {
+		t.Errorf("slice report = %s", result.Slices[0].Report)
+	}
+	if !strings.Contains(stderr, "--slice") || !strings.Contains(stderr, result.Slices[0].Name) {
+		t.Errorf("stderr does not say which slice to send again: %s", stderr)
+	}
+	if posts, _ := asked(); posts != 1 {
+		t.Errorf("sent %d times though the wait outlasts --timeout", posts)
+	}
+	code, out, _ = runCLI(t, "audit", "server/auth", "--root", repo, "--service", server.URL, "--timeout", "30s")
+	if code != service.ExitPending || !strings.Contains(out, "1 not started (rate-limited)") || strings.Contains(out, "still running") {
+		t.Errorf("human report (exit %d):\n%s", code, out)
+	}
+}
+
+// A slice the service admitted keeps being asked for until it answers, past
+// a rate_limited poll, instead of being left pending after one wait.
+func TestAuditWaitsForAnAdmittedSlicePastARateLimitedPoll(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	var admitted service.Request
+	server, asked := busyAuditServer(t, func(w http.ResponseWriter, request service.Request, _ int) {
+		admitted = request
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":"check_running","message":"Still running.","remedy":"Wait.","retryable":true,"checkId":"c1"}`))
+	}, func(w http.ResponseWriter, get int) {
+		switch get {
+		case 1:
+			rateLimited(w, "1")
+		case 2:
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"code":"check_running","message":"Still running.","remedy":"Wait.","retryable":true,"checkId":"c1"}`))
+		default:
+			_, _ = w.Write([]byte(cleanAudit(admitted)))
+		}
+	})
+	code, out, stderr := runCLI(t, "audit", "server/auth", "--root", repo, "--service", server.URL, "--format", "json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	result := auditReportOf(t, out)
+	posts, gets := asked()
+	if result.Status != "clean" || result.Summary.Pending != 0 || posts != 1 || gets != 3 {
+		t.Errorf("result = %+v after %d posts and %d polls", result, posts, gets)
+	}
+}
+
+// The pacer lets limit requests go in a window, holds the next until the
+// oldest leaves it, holds every request through a rate_limited wait, and
+// gives up at once on a wait that outlasts the deadline.
+func TestAuditPacerKeepsUnderTheLimit(t *testing.T) {
+	now := time.Now()
+	var slept []time.Duration
+	pacer := newAuditPacer(2, time.Minute)
+	pacer.now = func() time.Time { return now }
+	pacer.sleep = func(_ context.Context, d time.Duration) error {
+		slept = append(slept, d)
+		now = now.Add(d)
+		return nil
+	}
+	ctx := context.Background()
+	for range 2 {
+		if err := pacer.Wait(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now = now.Add(10 * time.Second)
+	if err := pacer.Wait(ctx); err != nil || len(slept) != 1 || slept[0] != 50*time.Second {
+		t.Fatalf("third request slept %v (%v), want 50s", slept, err)
+	}
+	pacer.Limited(30 * time.Second)
+	slept = nil
+	if err := pacer.Wait(ctx); err != nil || len(slept) == 0 || slept[0] != 30*time.Second {
+		t.Fatalf("request after rate_limited slept %v (%v), want 30s first", slept, err)
+	}
+	pacer.Limited(time.Hour)
+	short, cancel := context.WithDeadline(ctx, time.Now().Add(time.Minute))
+	defer cancel()
+	slept = nil
+	if err := pacer.Wait(short); !errors.Is(err, context.DeadlineExceeded) || len(slept) != 0 {
+		t.Errorf("a wait past the deadline = %v after sleeping %v", err, slept)
 	}
 }

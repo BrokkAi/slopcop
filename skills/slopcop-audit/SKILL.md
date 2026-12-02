@@ -201,7 +201,10 @@ local review, and it never approves a tree for push.
   `modules` and `report`, which is the report `slopcop check --format json`
   prints. `summary` counts the slices that ended `incomplete`, `failed` or
   `pending`; a slice with findings and an unanswered rule counts as
-  incomplete too. `remaining` names the slices not sent yet, and `scope`
+  incomplete too. `notStarted` counts the pending slices the service
+  rate-limited until `--timeout` ran out: they never ran, so send them again
+  with `--slice` later. The audit already waits out rate limits and keeps
+  asking for running slices, so do not rerun it at once. `remaining` names the slices not sent yet, and `scope`
   says what the plan left out: `excludedFiles`, `skippedFiles` and the
   largest `skipped` files.
 

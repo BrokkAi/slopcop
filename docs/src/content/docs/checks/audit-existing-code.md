@@ -155,6 +155,7 @@ line for the whole audit. `--format json` prints:
 | `summary.checks`, `summary.planned` | Checks sent by this run, and checks the whole audit takes |
 | `summary.newFindings` | Findings across the slices sent |
 | `summary.incomplete`, `summary.failed`, `summary.pending` | Slices that did not answer in full. A slice with findings and an unanswered rule counts as incomplete too |
+| `summary.notStarted` | Pending slices the service rate-limited until `--timeout` ran out, so they never started. Send each again with `--slice` |
 | `slices[]` | One entry per check: `name`, `modules`, `files`, `bytes`, `exit`, `status`, and `report`, the same document `slopcop check --format json` prints |
 | `remaining` | The names of the slices not sent yet |
 

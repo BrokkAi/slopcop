@@ -94,6 +94,11 @@ slopcop audit --slice 09-internal
 | `-w`, `--workspace NAME\|ID` | workspace to run in, and bill |
 | `--verbose` | list every file of each slice, and print each request to stderr |
 
+An audit keeps its requests under the login's rate limit. When the service
+rate-limits it anyway, it waits the time the service names and sends again,
+and keeps asking for a slice that is still running, until `--timeout`. A slice
+still rate-limited then never started and counts as pending.
+
 Every slice is one billed check. An audit runs no local review, never approves
 a tree for push, and refuses a repository the workspace has not added: run
 `slopcop enable` first. Exit codes: `0` every slice sent answered in full, `1`
