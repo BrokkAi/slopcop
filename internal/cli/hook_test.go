@@ -50,6 +50,8 @@ type fakeService struct {
 	workspaces []string
 	// credits, when set, is the standing every check answer carries.
 	credits *service.Credits
+	// lastAttribution is the attribution the last check sent.
+	lastAttribution *service.Attribution
 }
 
 func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
@@ -88,6 +90,7 @@ func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
 			if body.AddRepository {
 				f.adds++
 			}
+			f.lastAttribution = body.Attribution
 			response := service.Response{Status: service.StatusClean, BaseCommit: base, Applied: true, Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, Credits: f.credits}
 			line := 1
 			for i, path := range f.findings {

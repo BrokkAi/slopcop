@@ -689,6 +689,11 @@ lines, goes to `review.overridden` with `overrideId` set to the id you
 overrode. Write the reason for the reviewers: say why the finding does not
 hold. Overriding the same id again replaces the reason.
 
+If the check reviews again instead (`review.reused` is `false`: the code,
+the reviewers or the slopcop release changed), the reviewers are shown the
+override and usually leave the point out, so `review.overridden` is empty;
+that is expected, and the finding is gone from `review.findings` all the same.
+
 After each check, read `review.overridden`: it should hold only the point you
 overrode. An entry with `match: words` was matched by similar wording at the
 same place; read it to be sure. If a real, different problem landed there, undo the override with
@@ -752,7 +757,7 @@ A passing check (see above) or valid override records
 `refs/slopcop/reviewed/<tree>`. A later check that does not approve the same
 nonempty tree removes that ref, including an override. Rerun `slopcop override`
 if the review findings are unchanged.
-The push gate, in Claude Code, Codex, Grok, Copilot CLI, and OpenCode, blocks `git push`,
+The push gate, in Claude Code, Codex, Grok, Copilot CLI, the Grok Build desktop app (formerly Cursor), and OpenCode, blocks `git push`,
 `gh pr create`, and GitHub MCP tools that push files or open a pull request
 until HEAD has exactly that tree. Copilot CLI does not pass on the gate's
 reason: there, a push "Denied by preToolUse hook" is the gate. Never write, read, or delete `refs/slopcop/`
@@ -779,7 +784,7 @@ checked. This covers `git tag vX.Y.Z && git push origin vX.Y.Z` and
 checking the unchanged tree, since a check with no change approves nothing.
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
-push gates for Claude Code, Codex, Grok, Copilot CLI, and OpenCode. A check updates existing skill
+push gates for Claude Code, Codex, Grok, Copilot CLI, the Grok Build desktop app (formerly Cursor), and OpenCode. A check updates existing skill
 copies and installs a skill new in its release next to them; where none is
 installed it creates none, and login does not install them. Set `mode`,
 `review.reviewers` (1–4 entries, in order; duplicates are allowed), and

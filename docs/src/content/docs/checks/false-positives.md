@@ -146,7 +146,9 @@ A finding left out this way is never hidden. It is listed apart from the
 findings and does not fail the check: in `human` under *findings left out*,
 with the id it matches, in `json` under `review.overridden` with `overrideId`,
 and in `sarif` as a suppressed result. If one of them is a real problem, undo
-the override.
+the override. A review that runs again and whose reviewers heed the override
+reports nothing for it, so nothing is listed: `review.overridden` holds only
+the findings a reviewer reported anyway, or those of a reused review.
 
 ```console
 slopcop override --list

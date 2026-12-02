@@ -610,3 +610,116 @@ func TestInstallAddsTheCopilotHookToItsSettings(t *testing.T) {
 		t.Fatalf("settings.json after removal:\n%s", removed)
 	}
 }
+
+func TestInstallAddsTheCursorHooksBesideTheUsersOwn(t *testing.T) {
+	home := isolateHome(t)
+	path := filepath.Join(home, ".cursor", "hooks.json")
+	writeConfig(t, path, `{"version": 1, "hooks": {"stop": [{"command": "./hooks/mine.sh", "loop_limit": 2}], "afterFileEdit": [{"command": "./hooks/format.sh"}]}}`)
+
+	result, err := Install()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.NeedsTrust || !slices.Contains(result.Installed, "cursor") || !slices.Contains(result.Gates, "cursor") {
+		t.Fatalf("result = %+v", result)
+	}
+	want := `{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "./hooks/mine.sh",
+        "loop_limit": 2
+      },
+      {
+        "command": "slopcop hook cursor || true",
+        "timeout": 720
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "./hooks/format.sh"
+      },
+      {
+        "command": "slopcop hook cursor || true",
+        "timeout": 30
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "slopcop gate --hook cursor"
+      }
+    ]
+  }
+}
+`
+	if got := string(readConfig(t, path)); got != want {
+		t.Fatalf("hooks.json =\n%s\nwant\n%s", got, want)
+	}
+	if again, err := Install(); err != nil || len(again.ChangedPaths) != 0 {
+		t.Fatalf("second install = %+v, %v", again, err)
+	}
+	if p := Find()["cursor"]; !p.Configured || !p.Stop || !p.Gate || p.NeedsTrust {
+		t.Fatalf("Find = %+v", p)
+	}
+	if !GateInstalled("") {
+		t.Fatal("GateInstalled = false")
+	}
+
+	if _, err := Remove(); err != nil {
+		t.Fatal(err)
+	}
+	removed := `{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "./hooks/mine.sh",
+        "loop_limit": 2
+      }
+    ],
+    "afterFileEdit": [
+      {
+        "command": "./hooks/format.sh"
+      }
+    ]
+  }
+}
+`
+	if got := string(readConfig(t, path)); got != removed {
+		t.Fatalf("hooks.json after removal =\n%s\nwant\n%s", got, removed)
+	}
+}
+
+func TestCursorHooksFileStartsAtVersionOne(t *testing.T) {
+	home := isolateHome(t)
+	if err := os.MkdirAll(filepath.Join(home, ".cursor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Install(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".cursor", "hooks.json")
+	var file struct {
+		Version int                          `json:"version"`
+		Hooks   map[string][]json.RawMessage `json:"hooks"`
+	}
+	if err := json.Unmarshal(readConfig(t, path), &file); err != nil {
+		t.Fatal(err)
+	}
+	if file.Version != 1 || len(file.Hooks["stop"]) != 1 || len(file.Hooks["afterFileEdit"]) != 1 || len(file.Hooks["beforeShellExecution"]) != 1 {
+		t.Fatalf("hooks.json = %+v", file)
+	}
+	if !bytes.HasPrefix(readConfig(t, path), []byte("{\n  \"version\": 1,")) {
+		t.Fatalf("version is not first:\n%s", readConfig(t, path))
+	}
+}
+
+func TestTheCursorStopHookNeedsItsEditRecorder(t *testing.T) {
+	home := isolateHome(t)
+	writeConfig(t, filepath.Join(home, ".cursor", "hooks.json"),
+		`{"version":1,"hooks":{"stop":[{"command":"slopcop hook cursor || true","timeout":720}],"beforeShellExecution":[{"command":"slopcop gate --hook cursor"}]}}`)
+	if p := Find()["cursor"]; !p.Configured || p.Stop || !p.Gate {
+		t.Fatalf("Find = %+v, want the Stop hook missing without afterFileEdit", p)
+	}
+}

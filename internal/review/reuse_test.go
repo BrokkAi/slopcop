@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +95,35 @@ func TestNewFindingOverrideReusesTheReviewUnderANewIntent(t *testing.T) {
 	r.opts.Intent = "something else"
 	if v = r.run(); v.Reused || r.prompts(t) != 4 {
 		t.Fatalf("a new intent without a new override: %+v", v)
+	}
+}
+
+// TestOverrideTheReviewersHeedIsNotListedAsOverridden checks what a check
+// that reviews again after `slopcop override <rv-id>` reports: the reviewers
+// are shown the override, and when they heed it and leave the finding out,
+// nothing was reported for review.overridden to list. Only a reused review, or
+// a reviewer that reports the point anyway, lists it there.
+func TestOverrideTheReviewersHeedIsNotListedAsOverridden(t *testing.T) {
+	r := reviewWithTwoFindings(t)
+	r.override(t, r.ids[0])
+	r.override(t, r.ids[1])
+	// Reviewers that leave the overridden findings out, as told: a changed
+	// reviewer command also keeps the saved review from being reused.
+	r.opts.Settings.Adapters = map[string][]string{
+		"codex": fakeAdapter("clean", "gpt-6.10-terra", r.trace),
+		"dsh":   fakeAdapter("clean", "deepseek-flash", r.trace),
+	}
+	v := r.run()
+	if v.Reused || v.Status != StatusClean || len(v.Findings()) != 0 {
+		t.Fatalf("review again: %+v", v)
+	}
+	if len(v.Overridden) != 0 {
+		t.Fatalf("nothing was reported to leave out, yet overridden lists %+v", v.Overridden)
+	}
+	for _, id := range r.ids {
+		if !slices.Contains(v.PromptOverrides, id) {
+			t.Fatalf("reviewers were not shown override %s: %v", id, v.PromptOverrides)
+		}
 	}
 }
 

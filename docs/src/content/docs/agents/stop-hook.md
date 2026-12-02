@@ -1,13 +1,13 @@
 ---
 title: The Stop hook
-description: "The automatic check hook slopcop init installs for Claude Code, Codex, Grok, GitHub Copilot CLI and OpenCode. When it runs, what it hands back to the agent, how it stays quiet, and how to remove it."
+description: "The automatic check hook slopcop init installs for Claude Code, Codex, Grok, GitHub Copilot CLI, the Grok Build desktop app (formerly Cursor) and OpenCode. When it runs, what it hands back to the agent, how it stays quiet, and how to remove it."
 sidebar:
   order: 8
 ---
 
 `slopcop init` adds a static-only `Stop` hook at user level for Claude Code,
-Codex, Grok, Copilot CLI and OpenCode, and leaves everything else in each file
-as it was:
+Codex, Grok, Copilot CLI, the Grok Build desktop app (formerly Cursor) and OpenCode, and
+leaves everything else in each file as it was:
 
 | File | Harness |
 | --- | --- |
@@ -15,6 +15,7 @@ as it was:
 | `hooks.json` under `CODEX_HOME`, or `~/.codex` | Codex |
 | `hooks/slopcop.json` under `GROK_HOME`, or `~/.grok` | Grok |
 | `settings.json` under `COPILOT_HOME`, or `~/.copilot` | GitHub Copilot CLI |
+| `~/.cursor/hooks.json` | Grok Build desktop app, formerly Cursor (see [Grok Build desktop](/agents/cursor/)) |
 | `plugins/slopcop.js` under `$XDG_CONFIG_HOME/opencode`, or `~/.config/opencode` | OpenCode |
 
 One install covers every checkout. Kimi Code keeps its hooks in `config.toml`,
@@ -33,7 +34,7 @@ OpenCode runs hooks only as JavaScript plugins, so its hook is a small plugin
 file of SlopCop's own, which hands each event to `slopcop` and does what it
 answers; see [OpenCode](/agents/opencode/#the-stop-hook-and-push-gate).
 
-The Claude Code, Codex, Grok and Copilot CLI settings also get a PreToolUse push gate, and
+The Claude Code, Codex, Grok, Copilot CLI and Grok Build desktop settings also get a push gate (the desktop app's on `beforeShellExecution`, the others' on PreToolUse), and
 OpenCode's plugin runs the same gate before a tool runs. It
 blocks `git push`, `gh pr create`, and the GitHub MCP tools that push files or
 open a pull request until HEAD's tree has a passing check or valid override.
