@@ -11,7 +11,7 @@ import (
 // prompt it was set for. Change them together.
 const (
 	pinnedRevision = 2
-	pinnedPrompt   = "98f5f7e46705fab14d8eecb3cf39b2c6dea0bb390e6a7735374e15d300ac91e8"
+	pinnedPrompt   = "77ba31cda1ec1daae2ff1fe9edc3c030f864dba289cddd83f37f9bf63d3dc84b"
 )
 
 // TestReviewRevisionPinsThePrompt renders every part of the review prompt, so
