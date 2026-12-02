@@ -27,12 +27,12 @@ type Snapshot struct {
 	// HEAD was detached. The checkout may be on another one by the time a
 	// check that began with this snapshot ends.
 	Branch string
-	// Withheld are the untracked files left out of both trees because
-	// their names say they hold credentials; see UntrackedSecretFiles.
+	// Withheld are the files not yet committed left out of both trees
+	// because their names say they hold credentials; see NewSecretFiles.
 	Withheld []string
 }
 
-// SecretKeeper says which of the untracked files that look like they hold
+// SecretKeeper says which of the new files that look like they hold
 // credentials to capture all the same, such as those --include names.
 type SecretKeeper func(paths []string) (map[string]bool, error)
 
@@ -42,8 +42,8 @@ type SecretKeeper func(paths []string) (map[string]bool, error)
 // deletions, and untracked files an ignore rule does not exclude; an approval
 // names it, so committing the checked state unchanged gives HEAD the same
 // tree. PatchTree adds the selected policy files even when ignored, since the
-// service must receive them; it equals Tree when none is ignored. Untracked
-// files whose names say they hold credentials stay out of both, unless keep,
+// service must receive them; it equals Tree when none is ignored. Files
+// not yet committed whose names say they hold credentials stay out of both, unless keep,
 // when set, keeps them, or, for PatchTree, they are policy files; Withheld
 // lists the ones left out of PatchTree.
 func CaptureWorkingTree(root string, policyFiles []string, keep SecretKeeper) (Snapshot, error) {
@@ -141,11 +141,11 @@ func captureWorkingTree(root string, policyFiles []string, keep SecretKeeper, ba
 	return snapshot, err
 }
 
-// withholdSecrets takes the untracked files that look like they hold
+// withholdSecrets takes the files not yet committed that look like they hold
 // credentials out of the temporary index, apart from those keep keeps, and
 // returns the ones it took out.
 func withholdSecrets(root string, env []string, keep SecretKeeper) ([]string, error) {
-	secrets, err := UntrackedSecretFiles(root, env)
+	secrets, err := NewSecretFiles(root, env)
 	if err != nil || len(secrets) == 0 {
 		return nil, err
 	}

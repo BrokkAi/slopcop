@@ -3,8 +3,6 @@ package gitx
 import (
 	"bytes"
 	"errors"
-	"io"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -12,11 +10,11 @@ import (
 	"strings"
 )
 
-// A check never sends an untracked file whose name says it holds credentials,
-// such as a .env file or a private key, unless --include names it: no
-// .gitignore line has kept it out yet, and once sent it cannot be taken back.
-// A tracked file is sent as it is, since it is already in the repository's
-// history.
+// A check never sends a file not yet committed, untracked or newly staged,
+// whose name says it holds credentials, such as a .env file or a private key,
+// unless --include names it: no .gitignore line has kept it out yet, and once
+// sent it cannot be taken back. A committed file is sent as it is, since it is
+// already in the repository's history.
 
 // secretNames are base names, lowercased, that hold credentials.
 var secretNames = map[string]bool{
@@ -114,13 +112,12 @@ func IsSecretFile(name string, read func() ([]byte, error)) bool {
 	return false
 }
 
-// UntrackedSecretFiles lists the untracked files an ignore rule does not
-// exclude whose names, or for some configs whose content, say they hold
-// credentials. Paths are repository-relative with forward slashes. Content is
-// read from the index env names, when it names one, so that it is the content
-// captured there; otherwise from disk.
-func UntrackedSecretFiles(root string, env []string) ([]string, error) {
-	out, err := RunBytes(root, nil, "-c", "core.quotePath=false", "ls-files", "-z", "--others", "--exclude-standard", "--full-name", "--", ":/")
+// NewSecretFiles lists the files the index env names holds that HEAD does
+// not, untracked and newly staged alike, whose names, or for some configs
+// whose content in that index, say they hold credentials. Paths are
+// repository-relative with forward slashes.
+func NewSecretFiles(root string, env []string) ([]string, error) {
+	out, err := RunBytes(root, env, "-c", "core.quotePath=false", "diff-index", "--cached", "--name-only", "--no-renames", "--diff-filter=A", "-z", "HEAD", "--")
 	if err != nil {
 		return nil, err
 	}
@@ -130,12 +127,7 @@ func UntrackedSecretFiles(root string, env []string) ([]string, error) {
 		if name == "" {
 			continue
 		}
-		read := func() ([]byte, error) {
-			return readCapped(filepath.Join(root, filepath.FromSlash(name)), secretScanLimit)
-		}
-		if env != nil {
-			read = func() ([]byte, error) { return readIndexed(root, env, name, secretScanLimit) }
-		}
+		read := func() ([]byte, error) { return readIndexed(root, env, name, secretScanLimit) }
 		if IsSecretFile(name, read) {
 			secrets = append(secrets, name)
 		}
@@ -162,23 +154,6 @@ func readIndexed(root string, env []string, name string, limit int64) ([]byte, e
 // errTooLong marks a config too long to scan whole, which is then taken to
 // hold a token.
 var errTooLong = errors.New("too long to scan")
-
-// readCapped reads a file of at most limit bytes.
-func readCapped(name string, limit int64) ([]byte, error) {
-	f, err := os.Open(name)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	var b bytes.Buffer
-	if _, err = b.ReadFrom(io.LimitReader(f, limit+1)); err != nil {
-		return nil, err
-	}
-	if int64(b.Len()) > limit {
-		return nil, errTooLong
-	}
-	return b.Bytes(), nil
-}
 
 // KeepIn keeps the secret-looking files that tree holds, so that recomputing
 // the working tree a check captured with --include gives the same tree. It is

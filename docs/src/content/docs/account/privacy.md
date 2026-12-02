@@ -13,8 +13,9 @@ sidebar:
   can hold unpublished source and binary files, so review what your working
   tree holds before an agent checks it. Git-ignored files stay out, except
   selected `.slopcop/policies` rules.
-- **Untracked files that look like credentials stay out**: an untracked file
-  whose name says it holds a secret, such as a `.env*` file (`.env`, `.env.local`, `.envrc`), a `*.pem`,
+- **Uncommitted files that look like credentials stay out**: a file not yet
+  committed, untracked or newly staged, whose name says it holds a secret,
+  such as a `.env*` file (`.env`, `.env.local`, `.envrc`), a `*.pem`,
   `*.key`, `*.p12` or `*.tfvars` file, an SSH private key (`id_rsa`,
   `id_ed25519`), `credentials.json`, `client_secret*.json`, `.netrc` or
   `.git-credentials`, or an `.npmrc`, `.yarnrc.yml` or `.pypirc` that carries a

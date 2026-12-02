@@ -13,7 +13,7 @@ func TestWithheldSecretsNotice(t *testing.T) {
 		t.Fatalf("notice passes control characters through: %q", got)
 	}
 	got := withheldSecretsNotice([]string{".env", "a.pem", "b.pem", "c.pem", "d.pem", "id_rsa", "x.key"})
-	for _, want := range []string{"left 7 untracked file(s)", ".env, a.pem, b.pem, c.pem, d.pem and 2 more", "--include", "can still open them"} {
+	for _, want := range []string{"left 7 uncommitted file(s)", ".env, a.pem, b.pem, c.pem, d.pem and 2 more", "--include", "can still open them"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("notice %q lacks %q", got, want)
 		}

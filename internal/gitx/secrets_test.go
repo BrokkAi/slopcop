@@ -2,8 +2,6 @@ package gitx
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -66,13 +64,6 @@ func TestIsSecretFile(t *testing.T) {
 			t.Errorf("IsSecretFile(%q, %q) = %v, want %v", tc.name, tc.content, got, tc.want)
 		}
 	}
-	long := filepath.Join(t.TempDir(), ".npmrc")
-	if err := os.WriteFile(long, []byte("# "+strings.Repeat("x", 1<<20)+"\n_authToken=abc\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !IsSecretFile(".npmrc", func() ([]byte, error) { return readCapped(long, 1<<20) }) {
-		t.Error("an .npmrc too long to scan whole should be taken to hold a token")
-	}
 	unreadable := func() ([]byte, error) { return nil, errors.New("denied") }
 	if !IsSecretFile(".npmrc", unreadable) {
 		t.Error("an .npmrc that cannot be read should be taken to hold a token")
@@ -95,6 +86,12 @@ func TestCaptureWorkingTreeWithholdsUntrackedSecrets(t *testing.T) {
 	writeFile(t, root, ".npmrc", "//registry.npmjs.org/:_authToken=npm_abc\n")
 	writeFile(t, root, "kept.env", "KEEP=1\n")
 	writeFile(t, root, "main.go", "package main\n")
+	// Staged but not committed is still new: an accidental `git add .`
+	// must not send it.
+	writeFile(t, root, "staged.key", "STAGEDKEY\n")
+	git(t, root, "add", "staged.key")
+	// A config too long to scan whole counts as holding a token.
+	writeFile(t, root, "pkg/.npmrc", "# "+strings.Repeat("x", 1<<20)+"\n_authToken=npm_late\n")
 	writeFile(t, root, ".gitignore", "ignored.pem\n")
 	writeFile(t, root, "ignored.pem", "ignored\n")
 
@@ -105,12 +102,12 @@ func TestCaptureWorkingTreeWithholdsUntrackedSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{".env", ".npmrc", "deploy/id_rsa"}; !slices.Equal(snapshot.Withheld, want) {
+	if want := []string{".env", ".npmrc", "deploy/id_rsa", "pkg/.npmrc", "staged.key"}; !slices.Equal(snapshot.Withheld, want) {
 		t.Fatalf("Withheld = %q, want %q", snapshot.Withheld, want)
 	}
 	for _, tree := range []string{snapshot.Tree, snapshot.PatchTree} {
 		files := gitNUL(t, root, "ls-tree", "-r", "-z", "--name-only", tree)
-		for _, name := range []string{".env", ".npmrc", "deploy/id_rsa", "ignored.pem"} {
+		for _, name := range []string{".env", ".npmrc", "deploy/id_rsa", "pkg/.npmrc", "staged.key", "ignored.pem"} {
 			if slices.Contains(files, name) {
 				t.Errorf("tree %s holds %s: %q", tree, name, files)
 			}
@@ -130,7 +127,7 @@ func TestCaptureWorkingTreeWithholdsUntrackedSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(change.Patch), "secret") || strings.Contains(string(change.Patch), "PRIVATE") || strings.Contains(string(change.Patch), "npm_abc") {
+	if strings.Contains(string(change.Patch), "secret") || strings.Contains(string(change.Patch), "PRIVATE") || strings.Contains(string(change.Patch), "npm_abc") || strings.Contains(string(change.Patch), "STAGEDKEY") {
 		t.Fatalf("patch carries a withheld file:\n%s", change.Patch)
 	}
 	// A selected policy file is sent even when its name looks like a secret.

@@ -1513,7 +1513,7 @@ func validateInclude(patterns []string) error {
 	return nil
 }
 
-// includedSecrets keeps the untracked files that look like they hold
+// includedSecrets keeps the uncommitted files that look like they hold
 // credentials which --include names, read as gitignore lines as it is
 // everywhere else.
 func includedSecrets(include []string) gitx.SecretKeeper {
@@ -1525,7 +1525,7 @@ func includedSecrets(include []string) gitx.SecretKeeper {
 	}
 }
 
-// withheldSecretsNotice says which untracked files the check left out
+// withheldSecretsNotice says which uncommitted files the check left out
 // because they look like they hold credentials, and how to send one anyway.
 func withheldSecretsNotice(withheld []string) string {
 	if len(withheld) == 0 {
@@ -1541,7 +1541,7 @@ func withheldSecretsNotice(withheld []string) string {
 	for i, name := range names {
 		printable[i] = report.Printable(name)
 	}
-	return fmt.Sprintf("slopcop: left %d untracked file(s) that look like they hold credentials out of the upload and the reviewed diff: %s%s. Reviewers that work in your checkout can still open them. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), strings.Join(printable, ", "), more)
+	return fmt.Sprintf("slopcop: left %d uncommitted file(s) that look like they hold credentials out of the upload and the reviewed diff: %s%s. Reviewers that work in your checkout can still open them. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), strings.Join(printable, ", "), more)
 }
 
 // includeOverExclude wraps exclude so that it keeps no changed path that
