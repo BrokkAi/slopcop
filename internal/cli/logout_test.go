@@ -144,3 +144,23 @@ func TestLogoutDoesNotFollowARedirect(t *testing.T) {
 		t.Fatalf("the redirect target saw %q", got)
 	}
 }
+
+// A service served under a path gets the revocation there, also from --all,
+// which otherwise knows only each login's origin.
+func TestLogoutAllRevokesAtTheDefaultServicesPath(t *testing.T) {
+	isolateUserConfig(t)
+	useRealRevoke(t)
+	server, seen := revokingService(t, http.StatusNoContent)
+	service := server.URL + "/slopcop"
+	login(t, service, "secret")
+	if cfg, err := config.Load(); err != nil || cfg.DefaultService() != service {
+		t.Fatalf("default = %q, err = %v", cfg.DefaultService(), err)
+	}
+
+	if code, _, stderr := runCLI(t, "logout", "--all"); code != 0 || stderr != "" {
+		t.Fatalf("logout --all: exit = %d, stderr = %q", code, stderr)
+	}
+	if got := seen(); len(got) != 1 || got[0] != "DELETE /slopcop/v1/token Bearer secret" {
+		t.Fatalf("service saw %q", got)
+	}
+}

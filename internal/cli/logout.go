@@ -57,7 +57,7 @@ working until it expires or you revoke it from the website.`,
 			if all {
 				forgotten = cfg.SignedIn()
 				for _, origin := range forgotten {
-					revocations[origin] = origin
+					revocations[origin] = serviceAt(cfg, *serviceURL, origin)
 				}
 			} else {
 				target := resolveServiceURL(cfg, *serviceURL)
@@ -94,6 +94,19 @@ working until it expires or you revoke it from the website.`,
 	}
 	command.Flags().BoolVar(&all, "all", false, "revoke and forget the credential for every service")
 	return command
+}
+
+// serviceAt is the service URL to revoke origin's login at: a configured URL
+// on that origin (--service, $SLOPCOP_SERVICE or the default), which keeps a
+// service served under a path, else the origin itself. Only the origin's
+// own URLs are candidates, so the token never leaves it.
+func serviceAt(cfg config.Config, serviceFlag, origin string) string {
+	for _, candidate := range []string{resolveServiceURL(cfg, serviceFlag), cfg.DefaultService()} {
+		if config.Origin(candidate) == origin {
+			return candidate
+		}
+	}
+	return origin
 }
 
 // unrevoked says a credential was forgotten here but may still work.
