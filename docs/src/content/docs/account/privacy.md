@@ -115,9 +115,8 @@ which is untrusted, and what a reviewer reads goes to its model provider.
 
   A Codex reviewer can still read other files your user account can outside
   those directories, such as system files, other temporary files and mounted
-  volumes, and the check
-  says so when one runs. Choose other reviewers, or `--mode static`, where
-  that matters.
+  volumes, and the check says so when one runs. Choose other reviewers, or
+  `--mode static`, where that matters.
 - **Gemini, Kimi, Grok and Ollama reviewers** read a temporary copy of the
   reviewed tree, which is deleted when they finish, and are refused or stopped
   on a read outside it.
