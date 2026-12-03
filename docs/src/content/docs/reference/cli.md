@@ -80,6 +80,7 @@ slopcop audit --slice 09-internal
 | `--plan` | print the slices the audit would send, and send nothing |
 | `--slice NAME` | run only this slice of the plan (repeatable) |
 | `--max-checks N` | send at most this many checks, then name the slices left (default `8`) |
+| `--rest` | send the slices no earlier run sent, in plan order, up to `--max-checks` |
 | `--parallel N` | how many checks to run at once, at most `4` (default `2`) |
 | `--max-bytes N`, `--max-files N` | the most source bytes and files in one slice (default `524288` and `300`; the service's limits are 4 MiB and 2,000) |
 | `--modules PATH` | module map to slice along (default `.slopcop/audit-modules.json` when the repository has one) |

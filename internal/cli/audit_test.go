@@ -877,3 +877,41 @@ func TestAuditSliceNamesSayWhatTheyHold(t *testing.T) {
 		t.Errorf("name = %q", slice.Name)
 	}
 }
+
+// --rest sends the slices no earlier run sent, and once every slice has
+// been sent it sends nothing and names none as left.
+func TestAuditRestSendsOnlyWhatIsLeft(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, requests := auditServer(t, cleanAudit)
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--max-files", "3"}
+	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	first := auditReportOf(t, out)
+	code, out, stderr = runCLI(t, append(base, "--rest")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	second := auditReportOf(t, out)
+	if len(second.Slices) != len(first.Remaining) || len(second.Remaining) != 0 || strings.Join(second.SentEarlier, " ") != first.Slices[0].Name {
+		t.Errorf("--rest run = %+v", second)
+	}
+	if strings.Contains(stderr, "not sent yet") || !strings.Contains(stderr, "every slice of the plan has been sent") {
+		t.Errorf("stderr = %s", stderr)
+	}
+	sent := len(requests())
+	// A --slice rerun of a sent slice leaves nothing named as unsent.
+	code, out, stderr = runCLI(t, append(base, "--slice", first.Slices[0].Name)...)
+	if code != 0 || len(auditReportOf(t, out).Remaining) != 0 || strings.Contains(stderr, "not sent yet") {
+		t.Errorf("--slice rerun: exit %d, %s\n%s", code, out, stderr)
+	}
+	code, out, stderr = runCLI(t, append(base, "--rest")...)
+	if code != 0 || len(requests()) != sent+1 || len(auditReportOf(t, out).Slices) != 0 || !strings.Contains(stderr, "nothing was sent") {
+		t.Errorf("--rest with nothing left: exit %d after %d requests: %s\n%s", code, len(requests()), out, stderr)
+	}
+	if code, _, stderr := runCLI(t, append(base, "--rest", "--slice", "x")...); code == 0 || !strings.Contains(stderr, "cannot be combined") {
+		t.Errorf("--rest with --slice exited %d: %s", code, stderr)
+	}
+}

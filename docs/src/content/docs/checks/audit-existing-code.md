@@ -153,9 +153,12 @@ A single check adds a repository on its own; an audit does not, because it
 sends several billed checks.
 
 A run sends at most 8 checks (`--max-checks`), two at a time (`--parallel`),
-then names the slices that are left. Run the rest by name:
+then names the slices that are left. Send the next ones with `--rest`, which
+sends the slices no earlier run sent, in plan order, up to `--max-checks`, or
+rerun one by name with `--slice`:
 
 ```console
+slopcop audit --rest
 slopcop audit --slice 09-internal
 ```
 
@@ -167,6 +170,11 @@ The CLI remembers, on this computer, which slices earlier runs sent and the
 service answered. A run names those under `sentEarlier` and leaves them out of
 `remaining`, and the plan marks each with when it was sent. A slice whose
 files changed since counts as never sent.
+
+A finding's `id` is new in every check, so a rerun of a slice gives its
+findings new ids; ignores carry over. Its `commentKey` stays the same across
+checks: use it to match findings between reports, and the latest `id` to
+ignore one.
 
 An audit reads the files as the working tree has them, against a base commit
 the service can fetch, like a check. Audit a pushed, clean checkout. An

@@ -55,6 +55,7 @@ type auditOptions struct {
 	check     checkOptions
 	planOnly  bool
 	slices    []string
+	rest      bool
 	maxBytes  int64
 	maxFiles  int
 	maxChecks int
@@ -77,6 +78,7 @@ func newAuditCommand(serviceURL *string, version string) *cobra.Command {
 	flags.StringVar(&opts.check.root, "root", ".", "repository path to audit")
 	flags.BoolVar(&opts.planOnly, "plan", false, "print the slices the audit would send, and send nothing")
 	flags.StringArrayVar(&opts.slices, "slice", nil, "run only this slice of the plan, by name (repeatable)")
+	flags.BoolVar(&opts.rest, "rest", false, "send the slices no earlier run sent, in plan order, up to --max-checks")
 	flags.IntVar(&opts.maxChecks, "max-checks", auditDefaultChecks, "send at most this many checks, then name the slices left")
 	flags.IntVar(&opts.parallel, "parallel", auditDefaultParallel, "how many checks to run at once (at most 4)")
 	flags.Int64Var(&opts.maxBytes, "max-bytes", auditDefaultMaxBytes, "most source bytes in one slice (the service's limit is 4 MiB)")
@@ -234,6 +236,9 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	default:
 		return fmt.Errorf("unknown certainty %q (expected definite or all)", opts.check.certainty)
 	}
+	if opts.rest && len(opts.slices) > 0 {
+		return fmt.Errorf("--rest sends the slices no run has sent; it cannot be combined with --slice")
+	}
 	if opts.maxChecks < 1 {
 		return fmt.Errorf("--max-checks must be at least 1")
 	}
@@ -289,11 +294,11 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		return writeAuditPlan(cmd.OutOrStdout(), plan, format)
 	}
 	warnEmbeddedExcluded(cmd.ErrOrStderr(), plan.EmbeddedExcluded)
-	selected, remaining, err := selectAuditSlices(plan.Slices, opts.slices, opts.maxChecks)
+	selected, _, err := selectAuditSlices(plan.Slices, opts.slices, opts.maxChecks)
 	if err != nil {
 		return err
 	}
-	if len(selected) == 0 {
+	if len(plan.Slices) == 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: no file is in scope, so nothing was audited.")
 		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: "clean", Base: plan.Base, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: []string{}, SentEarlier: []string{}}, nil, format)
 	}
@@ -330,25 +335,40 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	reportOptions.Workspace = prepared.client.Workspace
 	reportOptions.Service = reportedService(prepared.client.BaseURL)
 	workspace := resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
-	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check billed to that workspace.\n",
-		plural(len(selected), "slice"), auditWorkspaceText(workspace), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)))
 	// A staged audit sends its slices over several runs. The ledger says
-	// which ones earlier runs sent, so what is left is named right.
+	// which ones earlier runs sent, so what is left is named right, and
+	// --rest sends only those.
 	ledger := loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL)
 	now := time.Now()
-	byName := map[string]auditSlice{}
-	for _, slice := range plan.Slices {
-		byName[slice.Name] = slice
-	}
-	notSent, sentEarlier := []string{}, []string{}
-	for _, name := range remaining {
-		if ledger.sent(byName[name], now) != nil {
-			sentEarlier = append(sentEarlier, name)
-		} else {
-			notSent = append(notSent, name)
+	if opts.rest {
+		selected = nil
+		for _, slice := range plan.Slices {
+			if ledger.sent(slice, now) == nil && len(selected) < opts.maxChecks {
+				selected = append(selected, slice)
+			}
 		}
 	}
-	remaining = notSent
+	chosen := map[string]bool{}
+	for _, slice := range selected {
+		chosen[slice.Name] = true
+	}
+	remaining, sentEarlier := []string{}, []string{}
+	for _, slice := range plan.Slices {
+		switch {
+		case chosen[slice.Name]:
+		case ledger.sent(slice, now) != nil:
+			sentEarlier = append(sentEarlier, slice.Name)
+		default:
+			remaining = append(remaining, slice.Name)
+		}
+	}
+	if len(selected) == 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: earlier runs sent all %s of the plan, so nothing was sent. `slopcop audit --plan` says when each went.\n", plural(len(plan.Slices), "slice"))
+		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: "clean", Base: plan.Base, Workspace: workspace, Scope: auditScopeOf(plan), Slices: []auditSliceResult{},
+			Remaining: remaining, SentEarlier: sentEarlier, Summary: auditSummary{Planned: plan.Checks}}, nil, format)
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check billed to that workspace.\n",
+		plural(len(selected), "slice"), auditWorkspaceText(workspace), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)))
 
 	outcomes := make([]staticOutcome, len(selected))
 	work := make(chan int)
@@ -455,7 +475,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			plural(len(sentEarlier), "slice"), map[bool]string{true: "was", false: "were"}[len(sentEarlier) == 1], strings.Join(sentEarlier, ", "))
 	}
 	if len(remaining) > 0 {
-		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit not sent yet: %s. Run `slopcop audit --slice <name>` for each, or raise --max-checks (%d now).\n",
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit not sent yet: %s. Run `slopcop audit --rest` to send them, up to --max-checks (%d now) at a time.\n",
 			plural(len(remaining), "slice"), strings.Join(remaining, ", "), opts.maxChecks)
 	} else if len(sentEarlier) > 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: with this run, every slice of the plan has been sent.")

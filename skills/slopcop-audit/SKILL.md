@@ -261,7 +261,9 @@ not the one they expect. A run sends at most 8 checks and lists the rest in
 `remaining`; go on in stages, the riskiest modules first, and ask before each
 stage of a large audit. The CLI remembers which slices earlier runs sent: the
 plan marks each with `sent`, and a run's `remaining` leaves them out and
-names them in `sentEarlier`.
+names them in `sentEarlier`. Send the next stage with `slopcop audit --rest
+[the same arguments]`: it sends the slices no run has sent yet, in plan order,
+up to `--max-checks`. Use `--slice <name>` only to rerun one slice.
 
 ```bash
 slopcop audit --format json [the same arguments] > <run>/audit.json
@@ -328,14 +330,17 @@ this brief, filled in:
 >   here, such as a missing docstring on a test class. Say why.
 > - `unsure`: say what would settle it.
 >
-> Write `<run>/<name>.json`: `{"slice": ..., "findings": [{"id", "policy",
+> Write `<run>/<name>.json`: `{"slice": ..., "findings": [{"id", "commentKey", "policy",
 > "file", "line", "certainty", "severity", "message", "verdict", "scenario" |
 > "reason", "fix"}]}`. Then reply with only its path and counts per verdict.
 
 Once every slice has returned, merge the triage files:
 
 1. **Deduplicate.** Treat the same policy at the same file and line as one
-   finding. Keep each finding's id.
+   finding. A finding's `id` is new in every check, so a rerun of a slice
+   gives every finding a new one; `commentKey` stays the same across checks.
+   Match findings across reports by `commentKey`, and keep the `id` from the
+   latest report, which is the one `slopcop ignore` takes.
 2. **Confirm ignores.** Ignores are permanent for the repository and the
    workspace, so the orchestrator applies them, never a subagent. For each
    `false_positive`, read the cited range yourself. Run `slopcop ignore <id>
