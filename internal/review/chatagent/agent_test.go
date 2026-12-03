@@ -85,6 +85,8 @@ type client struct {
 	// report its turn ended with.
 	cost  *acp.Cost
 	usage *acp.Usage
+	// spent is the usage the agent sent beside the cost.
+	spent *UsageMeta
 }
 
 func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
@@ -97,6 +99,7 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 		c.kinds = append(c.kinds, string(n.Update.ToolCall.Kind))
 	}
 	if n.Update.UsageUpdate != nil {
+		c.spent = ReadUsageMeta(n.Update.UsageUpdate.Meta)
 		c.cost = n.Update.UsageUpdate.Cost
 	}
 	return nil
@@ -971,4 +974,38 @@ func TestAFailedReviewStillReportsItsCost(t *testing.T) {
 	if err == nil || c.cost == nil || c.cost.Amount != 0.5 {
 		t.Fatalf("%+v %v", c.cost, err)
 	}
+	// The failed prompt returns no usage, so the tokens come with the cost.
+	if c.usage != nil || c.spent == nil || c.spent.Usage == nil || c.spent.Usage.InputTokens != 10 || c.spent.Partial {
+		t.Fatalf("%+v %+v", c.usage, c.spent)
+	}
 }
+
+// TestARequestWithoutACostMakesTheSumPartial covers a review whose requests
+// did not all come back with a cost or a usage report: the sum of the rest is
+// not what the review cost, and says so.
+func TestARequestWithoutACostMakesTheSumPartial(t *testing.T) {
+	root, tree, _, _ := repoTree(t)
+	tokens := map[string]any{"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105}
+	costed := map[string]any{"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105, "cost": 0.25}
+	for name, tc := range map[string]struct {
+		replies []string
+		cost    *float64
+		input   int
+		partial bool
+	}{
+		"every request costed":      {[]string{withUsage(call("list_files", nil), costed), withUsage(stop("No findings."), costed)}, ptr(0.5), 200, false},
+		"one request without cost":  {[]string{withUsage(call("list_files", nil), costed), withUsage(stop("No findings."), tokens)}, ptr(0.25), 200, true},
+		"no request costed":         {[]string{withUsage(call("list_files", nil), tokens), withUsage(stop("No findings."), tokens)}, nil, 200, false},
+		"one request without usage": {[]string{call("list_files", nil), withUsage(stop("No findings."), costed)}, ptr(0.25), 100, true},
+	} {
+		c, _, err := review(t, root, tree, &model{replies: tc.replies}, nil)
+		if err != nil || c.spent == nil || c.spent.Usage == nil {
+			t.Fatalf("%s: %+v %v", name, c.spent, err)
+		}
+		if c.spent.Partial != tc.partial || c.spent.Usage.InputTokens != tc.input || (c.cost == nil) != (tc.cost == nil) || c.cost != nil && c.cost.Amount != *tc.cost {
+			t.Fatalf("%s: %+v %+v %+v", name, c.spent, c.spent.Usage, c.cost)
+		}
+	}
+}
+
+func ptr(v float64) *float64 { return &v }

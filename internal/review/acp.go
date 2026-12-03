@@ -47,6 +47,9 @@ type reviewClient struct {
 	fence *readFence
 	// cost is the session's cost so far, from an adapter that reports it.
 	cost *acp.Cost
+	// spent is what SlopCop's own chat agent says its requests used so far.
+	// It sends that as it goes because a prompt that fails returns no usage.
+	spent *chatagent.UsageMeta
 }
 
 // ReadTextFile serves a read from readRoot for an adapter that reads through
@@ -96,8 +99,13 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 	if u.ToolCall != nil {
 		c.callSinceText = true
 	}
-	if u.UsageUpdate != nil && u.UsageUpdate.Cost != nil {
-		c.cost = u.UsageUpdate.Cost
+	if u.UsageUpdate != nil {
+		if u.UsageUpdate.Cost != nil {
+			c.cost = u.UsageUpdate.Cost
+		}
+		if m := chatagent.ReadUsageMeta(u.UsageUpdate.Meta); m != nil {
+			c.spent = m
+		}
 	}
 	if u.AgentMessageChunk != nil && u.AgentMessageChunk.Content.Text != nil {
 		id := ""
@@ -819,9 +827,16 @@ func (s *runner) prompt(prompt string) (Reviewer, error) {
 		err = s.ollama.finish(err, r.Usage)
 	}
 	s.client.mu.Lock()
-	s.result.Usage = turnUsage(r.Usage, s.client.cost, s.multiplier)
+	reported, partial := r.Usage, false
+	if m := s.client.spent; m != nil {
+		if reported == nil {
+			reported = m.Usage
+		}
+		partial = m.Partial
+	}
+	s.result.Usage = turnUsage(reported, s.client.cost, s.multiplier)
 	// OpenCode reports the turn's last model call, not the turn.
-	s.result.Usage.Partial = s.ollama != nil && r.Usage != nil
+	s.result.Usage.Partial = partial || s.ollama != nil && r.Usage != nil
 	s.result.Text = s.client.reply()
 	// Some adapters end the turn normally with their own connection error
 	// as the reply. That is a failed reviewer, not a finding.

@@ -482,7 +482,9 @@ An adapter that ends a turn without a token report, as on a timeout, leaves
 that prompt out of the counts; the reviewer's `usage.unreported` says how many
 did, and its cost is marked `partial`. So is the cost of a reviewer that ran
 twice when the adapter gave a cost for one attempt alone. The OpenRouter
-reviewer reports the cost OpenRouter charged for each request. The Ollama
+reviewer reports the tokens and the cost OpenRouter charged for each request,
+also for a review that failed; a request that came back without them makes the
+sum `partial`. The Ollama
 reviewer reports less than it used, since OpenCode gives only a turn's last
 model call: its `usage` and any cost are marked `partial`, and a local model
 costs nothing either way. When no reviewer has a figure, the review shows no

@@ -526,3 +526,31 @@ func TestOnlyTheChatAgentGetsItsKey(t *testing.T) {
 		t.Errorf("the OpenRouter agent lost its key: %v", got)
 	}
 }
+
+// TestAFailedOpenRouterReviewKeepsWhatItUsed covers a review whose requests
+// were paid for and whose reply was no verdict, on both attempts: the prompt
+// fails without a usage report, so the tokens come with the cost the agent
+// sends as it goes, and a price the user set still applies to them.
+func TestAFailedOpenRouterReviewKeepsWhatItUsed(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "sk-test")
+	root, c, store := reviewRepo(t)
+	server := &chatServer{reply: `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":10,"total_tokens":1010,"cost":0.25}}`}
+	settings := chatSettings(realChatAdapter(t, server))
+	v := Run(context.Background(), store, c, Options{Root: root, Settings: settings})
+	r := v.Reviewers[0]
+	if v.Status != StatusFailed || r.FirstError == "" || len(server.got()) != 2 {
+		t.Fatalf("%+v, %d requests", r, len(server.got()))
+	}
+	u := r.Usage
+	if u == nil || u.Prompts != 2 || u.Unreported != 0 || u.InputTokens != 2000 || u.OutputTokens != 20 || u.ReportedUSD == nil || !near(*u.ReportedUSD, 0.5) || u.Partial {
+		t.Fatalf("%+v", u)
+	}
+	if r.Cost == nil || r.Cost.Source != CostReported || !near(r.Cost.USD, 0.5) || r.Cost.Partial || r.Billing != BillingMetered {
+		t.Fatalf("%+v %q", r.Cost, r.Billing)
+	}
+	// A price set for the model applies to the failed attempts' tokens.
+	settings.Prices = PriceTable{chatTestModel: {Input: 100, Output: 1000}}
+	if got := r.price(settings.Prices); got == nil || got.Source != CostConfigured || !near(got.USD, 0.22) {
+		t.Fatalf("%+v", got)
+	}
+}

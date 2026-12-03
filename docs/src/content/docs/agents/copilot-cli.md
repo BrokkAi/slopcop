@@ -85,6 +85,12 @@ account may use, which sends no prompt, and then once per reviewer, with:
 A reply that is Copilot's own error, such as `Error: Execution failed: ...`,
 fails the reviewer rather than counting as a review.
 
+A check reports the tokens each Copilot reviewer used and what they come to at
+the model's API price, which is how Copilot's AI credits are billed. On a plan
+that bills by the request, or to use your own rates, set a price for the
+`copilot` adapter or a model; see
+[What a review costs](/reference/configuration/#what-a-review-costs).
+
 The review path is checked against Copilot CLI 1.0.114 on Copilot Free; the
 paid models have not yet been run from a live account.
 
