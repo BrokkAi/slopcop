@@ -290,7 +290,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		// prints; it only cannot say which slices were sent.
 		ledger := &auditLedger{}
 		if prepared.client != nil {
-			ledger = loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL)
+			ledger = loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL, auditSelection(opts.check))
 		}
 		now := time.Now()
 		for i := range plan.Slices {
@@ -343,8 +343,13 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	// A staged audit sends its slices over several runs. The ledger says
 	// which ones earlier runs sent, so what is left is named right, and
 	// --rest sends only those.
-	ledger := loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL)
+	ledger := loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL, auditSelection(checkOpts))
 	now := time.Now()
+	if opts.rest && workspace.ID == "" {
+		// Without the workspace's id there is no ledger to read, and --rest
+		// would send again what earlier runs sent.
+		return fmt.Errorf("--rest needs to know which slices earlier runs sent, and the service did not say which workspace this login uses; run it again, or name the workspace with --workspace")
+	}
 	if opts.rest {
 		selected = nil
 		for _, slice := range plan.Slices {
@@ -404,8 +409,13 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	// Record what the service answered before anything else, an interrupt
 	// included: those checks were billed, and a later run must know.
 	for i, slice := range selected {
-		if response := outcomes[i].response; response != nil && response.Summary.AuditedFiles == len(slice.paths) {
-			ledger.record(slice, outcomes[i].status, time.Now())
+		switch outcome := outcomes[i]; {
+		case outcome.response != nil && outcome.response.Summary.AuditedFiles == len(slice.paths):
+			ledger.record(slice, outcome.status, time.Now())
+		case outcome.pending != nil && !outcome.pending.NotStarted:
+			// Started and billed, still running: --rest must not send it
+			// again. `--slice` picks its result up.
+			ledger.record(slice, "pending", time.Now())
 		}
 	}
 	ledger.save()
@@ -462,8 +472,8 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			result.Summary.Failed++
 		}
 		exit = auditExit(exit, outcome.exit)
-		if outcome.response == nil || unaudited {
-			// It failed, never answered or checked other files, so it is
+		if (outcome.response == nil && (outcome.pending == nil || outcome.pending.NotStarted)) || unaudited {
+			// It failed, never started or checked other files, so it is
 			// still to send.
 			result.Remaining = append(result.Remaining, slice.Name)
 		}

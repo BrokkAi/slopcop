@@ -730,7 +730,7 @@ func TestAuditRemembersTheSlicesEarlierRunsSent(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, requests := auditServer(t, cleanAudit)
-	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--max-files", "3"}
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308", "--max-files", "3"}
 	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
@@ -756,7 +756,7 @@ func TestAuditRemembersTheSlicesEarlierRunsSent(t *testing.T) {
 	if strings.Contains(stderr, "not sent yet: "+sentFirst) || !strings.Contains(stderr, "sent by an earlier run: "+sentFirst) {
 		t.Errorf("stderr misnames what was sent: %s", stderr)
 	}
-	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--max-files", "3")
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308", "--max-files", "3")
 	sent := 0
 	for _, slice := range plan.Slices {
 		if slice.Sent != nil {
@@ -884,7 +884,7 @@ func TestAuditRestSendsOnlyWhatIsLeft(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, requests := auditServer(t, cleanAudit)
-	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--max-files", "3"}
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308", "--max-files", "3"}
 	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
@@ -922,18 +922,18 @@ func TestAuditLedgerForgetsASliceWhoseFilesChanged(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, _ := auditServer(t, cleanAudit)
-	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json"}
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"}
 	if code, out, stderr := runCLI(t, base...); code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
 	}
-	plan := auditPlanOf(t, "--root", repo, "--service", server.URL)
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308")
 	if plan.Slices[0].Sent == nil {
 		t.Fatalf("the sent slice is not marked: %+v", plan.Slices[0])
 	}
 	// Same size, same path, new contents.
 	writeFile(t, repo, "server/auth/login.go", "package auth\n\nfunc Logon() {}\n")
 	runGit(t, repo, "commit", "-qam", "edit")
-	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL); plan.Slices[0].Sent != nil {
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"); plan.Slices[0].Sent != nil {
 		t.Errorf("a slice whose file changed is still marked sent: %+v", plan.Slices[0].Sent)
 	}
 }
@@ -945,5 +945,17 @@ func TestAuditPlanWithoutAnOrigin(t *testing.T) {
 	runGit(t, repo, "remote", "remove", "origin")
 	if code, out, stderr := runCLI(t, "audit", "--plan", "--root", repo, "--base-exact", "HEAD"); code != 0 || !strings.Contains(out, "Audit plan at") {
 		t.Errorf("exit %d: %s\n%s", code, out, stderr)
+	}
+}
+
+// Without a known workspace, --rest has no ledger to read and refuses
+// rather than send again what earlier runs sent.
+func TestAuditRestNeedsTheWorkspace(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, requests := auditServer(t, cleanAudit)
+	code, _, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--rest")
+	if code == 0 || len(requests()) != 0 || !strings.Contains(stderr, "--workspace") {
+		t.Errorf("exit %d after %d requests: %s", code, len(requests()), stderr)
 	}
 }

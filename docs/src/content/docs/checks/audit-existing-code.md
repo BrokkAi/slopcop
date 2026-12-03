@@ -169,7 +169,9 @@ when it was planned.
 The CLI remembers, on this computer, which slices earlier runs sent and the
 service answered. A run names those under `sentEarlier` and leaves them out of
 `remaining`, and the plan marks each with when it was sent. A slice whose
-files changed since counts as never sent.
+files changed since, or a run with another policy selection, counts as never
+sent. A slice still running when the run ends counts as sent; collect its
+result with `--slice`.
 
 A finding's `id` is new in every check, so a rerun of a slice gives its
 findings new ids; ignores carry over. Its `commentKey` stays the same across

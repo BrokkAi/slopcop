@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -40,15 +41,16 @@ type auditLedgerEntry struct {
 const auditLedgerRetention = 90 * 24 * time.Hour
 
 // loadAuditLedger reads the ledger for the repository in the workspace on
-// the service. Without a cache directory it records nothing and knows
-// nothing, which reads every slice as never sent.
-func loadAuditLedger(serviceURL, workspaceID, repoURL string) *auditLedger {
+// the service, under one selection of policies: a slice checked by other
+// rules is not covered. Without a cache directory or a known workspace it
+// records nothing and knows nothing, which reads every slice as never sent.
+func loadAuditLedger(serviceURL, workspaceID, repoURL, selection string) *auditLedger {
 	ledger := &auditLedger{Slices: map[string]auditLedgerEntry{}, recorded: map[string]auditLedgerEntry{}}
 	dir, err := os.UserCacheDir()
-	if err != nil || repoURL == "" {
+	if err != nil || repoURL == "" || workspaceID == "" {
 		return ledger
 	}
-	digest := sha256.Sum256([]byte(reportedService(serviceURL) + "\x00" + strings.ToLower(workspaceID) + "\x00" + repoURL))
+	digest := sha256.Sum256([]byte(reportedService(serviceURL) + "\x00" + strings.ToLower(workspaceID) + "\x00" + repoURL + "\x00" + selection))
 	ledger.path = filepath.Join(dir, "slopcop", "audits", hex.EncodeToString(digest[:])+".json")
 	ledger.Slices = readAuditLedger(ledger.path)
 	return ledger
@@ -162,4 +164,18 @@ func lockAuditLedger(name string) (func(), bool) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// auditSelection names the policies an audit runs, for the ledger.
+func auditSelection(opts checkOptions) string {
+	parts := []string{"certainty=" + opts.certainty, fmt.Sprintf("discovery=%v", !opts.noDiscovery)}
+	for _, list := range []struct {
+		name   string
+		values []string
+	}{{"id", opts.policyIDs}, {"pack", opts.policyPacks}, {"category", opts.policyCategories}, {"policy", opts.policies}} {
+		values := append([]string(nil), list.values...)
+		sort.Strings(values)
+		parts = append(parts, list.name+"="+strings.Join(values, ","))
+	}
+	return strings.Join(parts, "\x00")
 }
