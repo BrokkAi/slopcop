@@ -27,7 +27,11 @@ func TestHeadMoverBeforePush(t *testing.T) {
 		{`git ci -m x && git push`, "git ci"},
 		{`git -c alias.ci=commit ci -m x && git push`, "git -c alias.ci=commit ci -m x"},
 		{`git stash branch topic stash@{0} && git push -u origin topic`, "git stash"},
+		{`env git commit -am fix && git push`, "git commit"},
+		{`env -i GIT_AUTHOR_NAME=x git commit -am fix && git push`, "git commit"},
+		{`git fetch --update-head-ok upstream main:main && git push origin main`, "git fetch --update-head-ok"},
 		// Commands that leave HEAD's commit alone.
+		{`env FOO=1 git status && git push`, ""},
 		{`git stash && git push`, ""},
 		{`git stash pop && git push`, ""},
 		{`git add -A && git status && git push`, ""},

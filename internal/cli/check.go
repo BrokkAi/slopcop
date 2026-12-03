@@ -507,13 +507,13 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			// can run, as after logging in again or the first push.
 			mark = review.MarkReviewedWithoutStatic
 		}
-		if err := mark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
-			return err
-		}
 		if mode == modeStatic {
 			if err := review.NoteStaticApproval(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
 				return err
 			}
+		}
+		if err := mark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+			return err
 		}
 		// A finding override the review relied on may have been undone after
 		// the review recorded the tree on it and before this approval, too

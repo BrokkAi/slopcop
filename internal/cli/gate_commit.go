@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -49,21 +50,47 @@ func headMoverBeforePush(command string) string {
 			}
 			continue
 		}
+		args := cmd.args()
+		if name == "env" {
+			// env [-i] [NAME=value ...] git ...: judge the git it runs.
+			name, args = envCommand(args)
+		}
 		if name != "git" || mover != "" {
 			continue
 		}
-		args := cmd.args()
 		i, ok := gitSubcommand(args)
 		switch {
 		case !ok:
 			mover = "git " + strings.Join(args.vals, " ")
 		case i == len(args.vals):
+		case args.vals[i] == "fetch" && slices.Contains(args.vals[i+1:], "--update-head-ok"):
+			// It may fetch into the branch HEAD is on.
+			mover = "git fetch --update-head-ok"
 		case gitKeepsHead[args.vals[i]] || newBranchHere(args.vals[i], args.vals[i+1:]) || stashKeepsHead(args.vals[i], args.vals[i+1:]):
 		default:
 			mover = "git " + args.vals[i]
 		}
 	}
 	return ""
+}
+
+// envCommand is the command env runs and its arguments, past env's options
+// and NAME=value words. An option that takes a value (-u NAME, -C DIR, -S
+// STRING) or anything it cannot read gives "", which counts as no git.
+func envCommand(args argv) (string, argv) {
+	for i, a := range args.vals {
+		switch {
+		case args.dyn[i]:
+			return "", argv{}
+		case a == "-i" || a == "--ignore-environment" || a == "-0" || a == "--null" || a == "-":
+		case strings.HasPrefix(a, "-"):
+			return "", argv{}
+		case strings.Contains(a, "="):
+		default:
+			return bare(a), argv{vals: args.vals[i+1:], dyn: args.dyn[i+1:]}
+		}
+	}
+	return "", argv{}
 }
 
 // stashKeepsHead reports whether a git stash command leaves HEAD's commit as
