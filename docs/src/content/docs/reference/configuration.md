@@ -441,17 +441,32 @@ The cost of a reviewer is, in this order:
    up what OpenRouter charged;
 3. its tokens at the built-in list price of the model it ran on.
 
-The built-in prices are the providers' published API prices for the models of
-the default families (`terra`, `sol`, `flash`, `haiku`, `sonnet`, `opus`),
-read on the date `slopcop config get review.prices` prints with them; `ollama`
-is free. Each generation of a family has its own price, such as `haiku 5.5`
+The built-in prices are the vendors' published API prices for the models of
+the default families (`terra`, `sol`, `flash`, `haiku`, `sonnet`, `opus`) and
+for Kimi's one model (`kimi`); `ollama` is free. Each is the standard rate at
+the vendor's own API, not a batch rate or an off-peak discount such as
+DeepSeek's. Each generation of a family has its own price, such as `haiku 5.5`
 and `haiku 4.5`, because generations differ: a reviewer is priced as the
 version its model id names, which matters when Copilot offers an older model
 than the family's own adapter runs. A model with no listed price has no
-figure, rather than another generation's. The opt-in hosted families have
-none, and neither does a Copilot reviewer on Auto, since Copilot picks its
-model. A reviewer with tokens and no price is listed as unpriced, never
-counted as free.
+figure, rather than another generation's.
+
+The prices are checked against the vendors' every day, read from
+[OpenRouter's public models API](https://openrouter.ai/api/v1/models) at each
+vendor's own endpoint, and a change goes into the next release of the CLI
+after someone has read it. The CLI itself never fetches a price: the table is
+part of the binary and arrives with an
+[update](/get-started/install/#automatic-updates). `slopcop config get
+review.prices` prints the prices with the date they last changed. A new model
+gets its price once its vendor lists it, so a reviewer can run a model a day
+or a release before its price is built in, and is unpriced until then. A
+generation its vendor has stopped selling keeps its last list price while the
+remaining hosts agree on it, and is dropped after that.
+
+`gemini` and `grok` have no built-in price, because their reviewers choose
+among models at different prices, and neither does a Copilot reviewer on Auto,
+since Copilot picks its model. A reviewer with tokens and no price is listed
+as unpriced, never counted as free.
 
 Set your own price when the list price is not what you pay, such as a
 negotiated rate, or when a model has none yet, such as one newer than this

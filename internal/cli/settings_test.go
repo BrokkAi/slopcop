@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -222,10 +223,14 @@ func TestConfigPricesAndBilling(t *testing.T) {
 			t.Fatalf("accepted %s=%s", key, value)
 		}
 	}
-	if got, err := configValue(cfg, "review.prices.sonnet"); err != nil || got != "input=2,cachedRead=0.1,cachedWrite=2.5,output=10 (not set; the list price of sonnet 5.5 on "+review.ListPricesDate+")" {
+	// The built-in prices are the daily sync's to change, so they are read
+	// from the table. A family's first entry is its newest model's.
+	list := review.ListPrices()
+	sonnet := list[slices.IndexFunc(list, func(l review.ListedPrice) bool { return l.Family == review.Sonnet })]
+	if got, err := configValue(cfg, "review.prices.sonnet"); err != nil || got != sonnet.Price.String()+" (not set; the list price of "+sonnet.Name()+" on "+review.ListPricesDate+")" {
 		t.Fatalf("%q %v", got, err)
 	}
-	if got, err := configValue(cfg, "review.prices.kimi"); err != nil || got != "(not set)" {
+	if got, err := configValue(cfg, "review.prices.grok"); err != nil || got != "(not set)" {
 		t.Fatalf("%q %v", got, err)
 	}
 	// A model id holds dots and slashes.
@@ -239,8 +244,16 @@ func TestConfigPricesAndBilling(t *testing.T) {
 		}
 	}
 	table, err := configValue(cfg, "review.prices")
-	if err != nil || !strings.Contains(table, "sonnet input=3,output=15 (set)\n") || !strings.Contains(table, "copilot request=0.04 (set)\n") || !strings.Contains(table, "terra 6.1 input=1,cachedRead=0.05,cachedWrite=1.25,output=5 (list price on "+review.ListPricesDate+")") || !strings.Contains(table, "haiku 4.5 input=1,") || strings.Contains(table, "sonnet 5") || strings.Contains(table, "sonnet 4") {
+	if err != nil || !strings.Contains(table, "sonnet input=3,output=15 (set)\n") || !strings.Contains(table, "copilot request=0.04 (set)\n") {
 		t.Fatalf("%q %v", table, err)
+	}
+	// Every generation's list price is there, but for the family with a
+	// price set, which covers each of its models.
+	for _, l := range list {
+		line := l.Name() + " " + l.Price.String() + " (list price on " + review.ListPricesDate + ")"
+		if got := strings.Contains(table+"\n", line+"\n"); got == (l.Family == review.Sonnet) {
+			t.Fatalf("%q in the table: %v\n%s", line, got, table)
+		}
 	}
 	settings, err := reviewSettings(cfg, 0)
 	if err != nil || settings.Prices["sonnet"].Output != 15 || *settings.Prices["vendor/model-1.5"].CachedRead != 0.05 || settings.Prices["copilot"].Request != 0.04 || settings.Billing["claude"] != review.BillingSubscription {

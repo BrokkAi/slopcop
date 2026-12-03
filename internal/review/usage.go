@@ -250,9 +250,6 @@ func (p Price) usd(u Usage) float64 {
 // PriceTable names prices by model id, by family, or by adapter.
 type PriceTable map[string]Price
 
-// ListPricesDate is the day the list prices below were read.
-const ListPricesDate = "2026-12-03"
-
 // ListedPrice is the built-in price of one generation of a family's model.
 type ListedPrice struct {
 	Family Family
@@ -270,36 +267,9 @@ func (l ListedPrice) Name() string {
 	return string(l.Family) + " " + l.Version
 }
 
-// listPrices are the providers' published API prices, per million tokens, as
-// OpenRouter listed them on ListPricesDate, of each generation of a family a
-// reviewer may run on: the newest first, which is the one the family's own
-// adapter reviews on, then the older ones another adapter, such as Copilot,
-// may still offer. Generations differ in price, so one's price is never used
-// for another. A model on the user's own machine costs nothing. The opt-in
-// hosted families are left out: which model they run, and so its price, is the
-// user's choice or the CLI's of the day.
-var listPrices = []ListedPrice{
-	{Terra, "6.1", Price{Input: 1, CachedRead: dollars(0.05), CachedWrite: dollars(1.25), Output: 5}},
-	{Terra, "5.6", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 12}},
-	{Sol, "6.2", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
-	{Sol, "6.1", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
-	{Sol, "6", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
-	{Sol, "5.6", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 30}},
-	{Flash, "4.1", Price{Input: 0.02, CachedRead: dollars(0.001), Output: 0.20}},
-	{Haiku, "5.5", Price{Input: 0.10, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.50}},
-	{Haiku, "4.5", Price{Input: 1, CachedRead: dollars(0.10), CachedWrite: dollars(1.25), Output: 5}},
-	{Sonnet, "5.5", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
-	{Sonnet, "5", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
-	{Sonnet, "4.6", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
-	{Sonnet, "4.5", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
-	{Opus, "5.5", Price{Input: 4, CachedRead: dollars(0.20), CachedWrite: dollars(5), Output: 20}},
-	{Opus, "5", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
-	{Opus, "4.8", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
-	{Opus, "4.7", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
-	{Opus, "4.6", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
-	{Opus, "4.5", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
-	{Ollama, "", Price{}},
-}
+// The built-in prices, listPrices, and the day they last changed,
+// ListPricesDate, are in list_prices.go. A daily job writes that file from the
+// vendors' published prices: see internal/listprices.
 
 func dollars(n float64) *float64 { return &n }
 

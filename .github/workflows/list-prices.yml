@@ -1,0 +1,167 @@
+name: List prices
+
+# Keeps the built-in reviewer list prices current. Once a day it runs
+# internal/listprices, which reads each vendor's published price for every
+# generation of the models the reviewer families run and rewrites
+# internal/review/list_prices.go when one changed. A change is proposed as a pull request from the
+# automation/list-prices branch, one at a time: a later change updates the
+# open one. Nothing here pushes to master or merges, so a person reads every
+# price before it ships, and a release carries the prices of its day.
+#
+# The run fails, and proposes nothing, when a family's newest model or its
+# vendor's endpoint is missing at the source, a price is not a positive
+# number, or a price moved by more than 10x. A failure opens an issue, or
+# comments on the open one, and the next good run closes it. To let a checked
+# 10x move or a withdrawn model through, dispatch the workflow by hand with
+# the family in `accept`.
+#
+# GitHub starts no workflows for a pull request that a workflow opened, so
+# its checks run once someone closes and reopens it. The pull request says so.
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+    inputs:
+      accept:
+        description: 'Families whose prices may move by more than 10x, or whose newest model may be withdrawn, in this run, comma separated (such as "flash,kimi"). Check at the vendor first.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: list-prices
+  cancel-in-progress: false
+
+env:
+  BRANCH: automation/list-prices
+  TABLE: internal/review/list_prices.go
+
+jobs:
+  sync:
+    name: sync
+    # The table proposed is the one master would get, so a dispatch from
+    # another branch does nothing.
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # The token is not left in the checkout: only the last step, which
+      # pushes the branch, is given it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.x'
+          cache: true
+      - name: Read the prices
+        id: read
+        env:
+          ACCEPT: ${{ inputs.accept }}
+        run: |
+          set -euo pipefail
+          go run ./internal/listprices -accept "$ACCEPT" -summary "$RUNNER_TEMP/changes.md"
+          if git diff --quiet -- "$TABLE"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "The list prices are current." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            { echo "### List price changes"; echo; cat "$RUNNER_TEMP/changes.md"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # The pull request's own checks do not start by themselves, so the
+      # tests that read the table run here before it is proposed.
+      - name: Test the new table
+        if: ${{ steps.read.outputs.changed == 'true' }}
+        run: |
+          set -euo pipefail
+          go vet ./internal/review ./internal/listprices ./internal/cli
+          go test ./internal/listprices
+          go test -run 'TestListPrice' ./internal/review
+          go test -run 'TestConfigPricesAndBilling' ./internal/cli
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANGED: ${{ steps.read.outputs.changed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base master --state open --json number --jq '.[0].number // ""')"
+          if [ "$CHANGED" != true ]; then
+            # The prices went back to master's while a proposal was open.
+            if [ -n "$open" ]; then
+              gh pr close "$open" --repo "$GITHUB_REPOSITORY" \
+                --comment "The list prices on master are current again, so there is nothing left to change: $RUN_URL"
+            fi
+            exit 0
+          fi
+          # The date is the day of the run, so a proposal that is already open
+          # with these prices would differ by its date alone. Leave it as it is.
+          undated() { grep -v '^const ListPricesDate = ' "$@"; }
+          if [ -n "$open" ] && git fetch --quiet origin "refs/heads/$BRANCH" \
+            && diff <(git show "FETCH_HEAD:$TABLE" | undated) <(undated "$TABLE") > /dev/null; then
+            echo "Pull request #$open already proposes these prices." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "The daily list price sync read new prices for the reviewers' built-in price table, in US dollars per million tokens:"
+            echo
+            cat "$RUNNER_TEMP/changes.md"
+            echo
+            echo "Check each against the vendor's pricing page before merging. The sync reads the vendor's own endpoint at OpenRouter's models API, and refuses a price that is missing, not positive, or more than 10x from the last one."
+            echo
+            echo "GitHub starts no checks for a pull request a workflow opened: close and reopen this one to run them."
+            echo
+            echo "Run: $RUN_URL"
+          } > "$RUNNER_TEMP/body.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --quiet -B "$BRANCH"
+          git add -- "$TABLE"
+          git commit --quiet -m "Update the built-in reviewer list prices"
+          # Only ever this branch: master takes changes through pull requests.
+          git push --quiet --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+          if [ -n "$open" ]; then
+            gh pr edit "$open" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --repo "$GITHUB_REPOSITORY" --base master --head "$BRANCH" \
+              --title "Update the built-in reviewer list prices" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+  report:
+    name: report
+    needs: sync
+    if: ${{ always() && github.ref == 'refs/heads/master' && (needs.sync.result == 'success' || needs.sync.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.sync.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="The list price sync is failing"
+          open="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" \
+            --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // \"\"")"
+          if [ "$RESULT" = success ]; then
+            if [ -n "$open" ]; then
+              gh issue close "$open" --repo "$GITHUB_REPOSITORY" --comment "The list price sync passes again: $RUN_URL"
+            fi
+            exit 0
+          fi
+          body="$(printf 'The daily list price sync failed, so the built-in reviewer prices were not checked today: %s\n\nThe log of the failed step names the family and the reason. A price that really moved by more than 10x, or a newest model its vendor withdrew, goes through when the workflow is dispatched by hand with the family in its accept input; a model under a new kind of name needs a change to internal/listprices.\n' "$RUN_URL")"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

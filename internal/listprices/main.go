@@ -1,0 +1,562 @@
+// Command listprices refreshes the built-in reviewer list prices in
+// internal/review/list_prices.go from the vendors' published API prices.
+//
+//	go run ./internal/listprices
+//
+// The source is OpenRouter's public models API, which needs no key. Its
+// model list says which models exist, and a model's endpoint list gives the
+// price at each host. The price taken is the one at the vendor's own
+// endpoint: the list's headline price is the cheapest host's, which for an
+// open-weight model is not what the vendor's API charges.
+//
+// Every generation of a family that the vendor still sells gets a price, the
+// newest first, since a reviewer is priced as the version its model id names.
+//
+// The file is written only when a price or a generation changed, so its date
+// is the day of the last change. Nothing is written, and the command fails,
+// when a family's newest model or its vendor's endpoint is missing, a price
+// is not a positive number, or a price moved by more than maxFactor since the
+// last run. A person who has checked such a change lets it through with
+// -accept.
+//
+// .github/workflows/list-prices.yml runs it every day and opens a pull
+// request when the file changed.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"go/format"
+	"io"
+	"math"
+	"math/big"
+	"net/http"
+	"os"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/BrokkAi/slopcop/internal/review"
+)
+
+const (
+	defaultSource = "https://openrouter.ai/api/v1"
+	defaultOut    = "internal/review/list_prices.go"
+	// maxFactor is how far a price may move between two runs, either way,
+	// before a person has to look at it.
+	maxFactor = 10
+	// maxBody bounds a response: the model list is under a megabyte.
+	maxBody = 16 << 20
+)
+
+// family says where a reviewer family's models are found at the source.
+type family struct {
+	name review.Family
+	// vendor is the namespace of the vendor's models at the source, and the
+	// tag of the vendor's own endpoint.
+	vendor string
+	// plain matches the ids the vendor gives the family's models, without
+	// the namespace. A variant of a model, such as a "-pro" or an
+	// experimental one, is priced on its own and is not what a reviewer
+	// runs, so it does not match.
+	plain *regexp.Regexp
+}
+
+// families are the families with prices to read, in the order they are
+// written. Gemini and Grok are left out: their reviewers choose among models
+// of one family and one version that cost different amounts (Gemini's Flash
+// and Pro) or that the source does not list (grok-build), so no price is
+// theirs by family and version.
+var families = []family{
+	{review.Terra, "openai", regexp.MustCompile(`^gpt-[0-9]+(\.[0-9]+)?-terra$`)},
+	{review.Sol, "openai", regexp.MustCompile(`^gpt-[0-9]+(\.[0-9]+)?-sol$`)},
+	// DeepSeek also lists a release under its date, such as
+	// deepseek-v4.1-flash-1017; dsh's deepseek-flash is the newest of them.
+	{review.Flash, "deepseek", regexp.MustCompile(`^deepseek-v[0-9]+(\.[0-9]+)?-flash(-[0-9]{4})?$`)},
+	{review.Haiku, "anthropic", regexp.MustCompile(`^claude-haiku-[0-9]+(\.[0-9]+)?$`)},
+	{review.Sonnet, "anthropic", regexp.MustCompile(`^claude-sonnet-[0-9]+(\.[0-9]+)?$`)},
+	{review.Opus, "anthropic", regexp.MustCompile(`^claude-opus-[0-9]+(\.[0-9]+)?$`)},
+	// The Kimi reviewer runs one pinned model, whatever else Moonshot lists.
+	{review.Kimi, "moonshotai", nil},
+}
+
+// model is an entry of the source's model list.
+type model struct {
+	ID      string `json:"id"`
+	Created int64  `json:"created"`
+}
+
+// endpoint is one host of a model.
+type endpoint struct {
+	Tag     string  `json:"tag"`
+	Pricing pricing `json:"pricing"`
+}
+
+// pricing is a host's price of a model, in US dollars per token.
+type pricing struct {
+	Prompt          decimal `json:"prompt"`
+	Completion      decimal `json:"completion"`
+	InputCacheRead  decimal `json:"input_cache_read"`
+	InputCacheWrite decimal `json:"input_cache_write"`
+}
+
+// decimal is a price as the source writes it: a string, though a number is
+// read too. It is empty when the source gives none.
+type decimal string
+
+func (d *decimal) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*d = decimal(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err != nil {
+		return fmt.Errorf("a price is neither a string nor a number: %s", b)
+	}
+	*d = decimal(n)
+	return nil
+}
+
+// perMillion converts a per-token price to dollars per million tokens. The
+// arithmetic is exact, so "0.000002" is 2 and not 2.0000000000000004.
+func (d decimal) perMillion() (float64, error) {
+	r, ok := new(big.Rat).SetString(strings.TrimSpace(string(d)))
+	if !ok {
+		return 0, fmt.Errorf("%q is not a number", string(d))
+	}
+	n, _ := r.Mul(r, big.NewRat(1_000_000, 1)).Float64()
+	if n <= 0 || math.IsInf(n, 0) || math.IsNaN(n) {
+		return 0, fmt.Errorf("%q is not a positive price", string(d))
+	}
+	return n, nil
+}
+
+// generation is the models of one version of a family.
+type generation struct {
+	// version is as review.ModelVersion reads it from a model id, which is
+	// how a reviewer's model finds its price again.
+	version string
+	// ids are the models' names without the namespace, the one the source
+	// listed last first. Only DeepSeek lists more than one, a release under
+	// each of its dates.
+	ids []string
+}
+
+// newer orders versions such as "6.10" and "6.9" by their numbers.
+func newer(a, b string) int {
+	numbers := func(v string) []int {
+		var out []int
+		for _, part := range strings.Split(v, ".") {
+			n, _ := strconv.Atoi(part)
+			out = append(out, n)
+		}
+		return out
+	}
+	return slices.Compare(numbers(a), numbers(b))
+}
+
+// generations finds a family's models among the source's, newest version
+// first: the adapter's pinned model alone, else every plain model of the
+// family.
+func generations(f family, models []model) ([]generation, error) {
+	prefix := f.vendor + "/"
+	if pinned, ok := review.PinnedModel(f.name); ok {
+		if !slices.ContainsFunc(models, func(m model) bool { return m.ID == prefix+pinned }) {
+			return nil, fmt.Errorf("%s: the source does not list %s%s, the model the reviewer runs", f.name, prefix, pinned)
+		}
+		return []generation{{review.ModelVersion(pinned), []string{pinned}}}, nil
+	}
+	var plain []model
+	odd := ""
+	for _, m := range models {
+		id, ok := strings.CutPrefix(m.ID, prefix)
+		// A ":" marks another way to buy a model, such as its batch price,
+		// and a "~" an alias.
+		if !ok || strings.ContainsAny(m.ID, ":~") {
+			continue
+		}
+		// The classifier is the one a reviewer picks its model with, so a
+		// price cannot go to a model the CLI would not count as the family's.
+		if got, ok := review.FamilyOf(id); !ok || got != f.name {
+			continue
+		}
+		if f.plain.MatchString(id) {
+			plain = append(plain, model{id, m.Created})
+		} else if odd == "" || newer(review.ModelVersion(id), review.ModelVersion(odd)) > 0 {
+			odd = id
+		}
+	}
+	if len(plain) == 0 {
+		return nil, fmt.Errorf("%s: the source lists no %s model named like %s", f.name, f.vendor, f.plain)
+	}
+	// Newest version first, and within a version the model listed last.
+	slices.SortStableFunc(plain, func(a, b model) int {
+		if byVersion := newer(review.ModelVersion(b.ID), review.ModelVersion(a.ID)); byVersion != 0 {
+			return byVersion
+		}
+		switch {
+		case b.Created > a.Created:
+			return 1
+		case b.Created < a.Created:
+			return -1
+		}
+		return 0
+	})
+	// A newer model under a name this command does not know is either a
+	// variant listed before its base model or a new naming scheme. Guessing
+	// would price the family's current model wrongly either way.
+	if odd != "" && newer(review.ModelVersion(odd), review.ModelVersion(plain[0].ID)) > 0 {
+		return nil, fmt.Errorf("%s: %s is newer than %s and is not named like %s; add it to the families in internal/listprices if a reviewer runs it", f.name, odd, plain[0].ID, f.plain)
+	}
+	var out []generation
+	for _, m := range plain {
+		version := review.ModelVersion(m.ID)
+		if n := len(out); n > 0 && out[n-1].version == version {
+			out[n-1].ids = append(out[n-1].ids, m.ID)
+			continue
+		}
+		out = append(out, generation{version, []string{m.ID}})
+	}
+	return out, nil
+}
+
+// errNotSold marks a model the vendor no longer sells and other hosts price
+// differently, so it has no list price.
+var errNotSold = errors.New("the vendor has no endpoint for it and the other hosts' prices differ")
+
+// priceOf reads a model's price from its hosts: the vendor's own endpoint.
+// When the vendor has retired the model and every remaining host charges the
+// same, that is the vendor's last list price and is taken; hosts that differ
+// give errNotSold. A cache price the host does not publish stays unset, which
+// costs cached tokens at the input price.
+func priceOf(f family, id string, endpoints []endpoint) (review.Price, error) {
+	var own, rest []pricing
+	for _, e := range endpoints {
+		if e.Tag == f.vendor {
+			own = append(own, e.Pricing)
+		} else if !slices.Contains(rest, e.Pricing) {
+			rest = append(rest, e.Pricing)
+		}
+	}
+	if len(own) > 1 {
+		return review.Price{}, fmt.Errorf("%s: %s has %d endpoints tagged %s, want the vendor's one", f.name, id, len(own), f.vendor)
+	}
+	if len(own) == 0 {
+		if len(rest) != 1 {
+			return review.Price{}, fmt.Errorf("%s: %s: %w", f.name, id, errNotSold)
+		}
+		own = rest
+	}
+	var p review.Price
+	var errs []error
+	read := func(field string, d decimal, required bool) *float64 {
+		if d == "" && !required {
+			return nil
+		}
+		n, err := d.perMillion()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s %s price: %w", f.name, id, field, err))
+			return nil
+		}
+		return &n
+	}
+	if n := read("input", own[0].Prompt, true); n != nil {
+		p.Input = *n
+	}
+	if n := read("output", own[0].Completion, true); n != nil {
+		p.Output = *n
+	}
+	p.CachedRead = read("cachedRead", own[0].InputCacheRead, false)
+	p.CachedWrite = read("cachedWrite", own[0].InputCacheWrite, false)
+	return p, errors.Join(errs...)
+}
+
+// bounded refuses a price that moved by more than maxFactor since the last
+// run: a slip at the source, or a model that is not the one priced before.
+func bounded(l review.ListedPrice, was review.Price) error {
+	parts := func(p review.Price) []*float64 { return []*float64{&p.Input, p.CachedRead, p.CachedWrite, &p.Output} }
+	var errs []error
+	old := parts(was)
+	for i, value := range parts(l.Price) {
+		// A price that was unset, or is now, has nothing to compare with.
+		if value == nil || old[i] == nil || *old[i] <= 0 {
+			continue
+		}
+		if now, was := *value, *old[i]; now > was*maxFactor || now*maxFactor < was {
+			errs = append(errs, fmt.Errorf("%s: the %s price went from %s to %s, more than %dx; check it at the vendor, then run again with -accept %s",
+				l.Name(), []string{"input", "cachedRead", "cachedWrite", "output"}[i], number(was), number(now), maxFactor, l.Family))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// row is one generation's entry in the generated table.
+type row struct {
+	review.ListedPrice
+	// model is the model the price was read from; empty for a free family.
+	model string
+}
+
+// source reads the models API.
+type source struct {
+	base   string
+	client *http.Client
+}
+
+func (s source) get(ctx context.Context, path string, into any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+path, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", path, resp.Status)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return fmt.Errorf("GET %s: %w", path, err)
+	}
+	if len(body) > maxBody {
+		return fmt.Errorf("GET %s: the response is over %d bytes", path, maxBody)
+	}
+	if err := json.Unmarshal(body, into); err != nil {
+		return fmt.Errorf("GET %s: %w", path, err)
+	}
+	return nil
+}
+
+// modelID is the shape of a model's name without its namespace. The name
+// goes into a URL and a pull request, so nothing else is let in.
+var modelID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// price reads the price of one generation: that of the first of its models
+// with one. errNotSold means none has.
+func (s source) price(ctx context.Context, f family, g generation) (row, error) {
+	for _, id := range g.ids {
+		if !modelID.MatchString(id) {
+			return row{}, fmt.Errorf("%s: %q is not a model id", f.name, id)
+		}
+		var detail struct {
+			Data struct {
+				Endpoints []endpoint `json:"endpoints"`
+			} `json:"data"`
+		}
+		if err := s.get(ctx, "/models/"+f.vendor+"/"+id+"/endpoints", &detail); err != nil {
+			return row{}, fmt.Errorf("%s: %w", f.name, err)
+		}
+		price, err := priceOf(f, id, detail.Data.Endpoints)
+		if errors.Is(err, errNotSold) {
+			continue
+		}
+		return row{review.ListedPrice{Family: f.name, Version: g.version, Price: price}, id}, err
+	}
+	return row{}, fmt.Errorf("%s %s (%s): %w", f.name, g.version, strings.Join(g.ids, ", "), errNotSold)
+}
+
+// find is the entry of one generation in a table.
+func find(table []review.ListedPrice, f review.Family, version string) (review.ListedPrice, bool) {
+	i := slices.IndexFunc(table, func(l review.ListedPrice) bool { return l.Family == f && l.Version == version })
+	if i < 0 {
+		return review.ListedPrice{}, false
+	}
+	return table[i], true
+}
+
+// read builds the table from the source. It reports every family that
+// cannot be priced, not only the first.
+func read(ctx context.Context, s source, last []review.ListedPrice, accept []string) ([]row, error) {
+	var list struct {
+		Data []model `json:"data"`
+	}
+	if err := s.get(ctx, "/models", &list); err != nil {
+		return nil, err
+	}
+	var rows []row
+	var errs []error
+	for _, f := range families {
+		accepted := slices.Contains(accept, string(f.name))
+		all, err := generations(f, list.Data)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		// A reviewer whose model id names no version is priced as the first
+		// entry, so the family's current model must not fall back a version
+		// because the source stopped listing the newest.
+		was := slices.IndexFunc(last, func(l review.ListedPrice) bool { return l.Family == f.name })
+		if was >= 0 && !accepted && newer(all[0].version, last[was].Version) < 0 {
+			errs = append(errs, fmt.Errorf("%s: the source's newest is %s, older than %s priced before; if the vendor withdrew it, run again with -accept %s", f.name, all[0].ids[0], last[was].Name(), f.name))
+			continue
+		}
+		for i, g := range all {
+			r, err := s.price(ctx, f, g)
+			// A vendor stops selling an old generation; the newest it must sell.
+			if errors.Is(err, errNotSold) && i > 0 {
+				continue
+			}
+			if err == nil && !accepted {
+				if before, ok := find(last, f.name, g.version); ok {
+					err = bounded(r.ListedPrice, before.Price)
+				}
+			}
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			rows = append(rows, r)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	// A model on the user's own machine is free, whatever its version.
+	return append(rows, row{ListedPrice: review.ListedPrice{Family: review.Ollama}}), nil
+}
+
+func number(n float64) string { return strconv.FormatFloat(n, 'f', -1, 64) }
+
+// render writes the table as the Go file the review package compiles in.
+func render(date string, table []review.ListedPrice) ([]byte, error) {
+	var b strings.Builder
+	b.WriteString("// Code generated by go run ./internal/listprices; DO NOT EDIT.\n\npackage review\n\n")
+	b.WriteString("// ListPricesDate is the day the list prices below last changed. A daily job\n// reads them again, and writes this file only when one differs.\n")
+	fmt.Fprintf(&b, "const ListPricesDate = %q\n\n", date)
+	b.WriteString(`// listPrices are the vendors' published API prices, in US dollars per million
+// tokens, of each generation of a family a reviewer may run on: the newest
+// first, which is the one the family's own adapter reviews on, then the older
+// ones another adapter, such as Copilot, may still offer. Generations differ
+// in price, so one's price is never used for another. A model on the user's
+// own machine costs nothing. Gemini and Grok are left out: their reviewers
+// choose among models that cost different amounts.
+`)
+	b.WriteString("var listPrices = []ListedPrice{\n")
+	for _, l := range table {
+		var parts []string
+		if l.Price.String() != (review.Price{}).String() {
+			parts = append(parts, "Input: "+number(l.Price.Input))
+			if l.Price.CachedRead != nil {
+				parts = append(parts, "CachedRead: dollars("+number(*l.Price.CachedRead)+")")
+			}
+			if l.Price.CachedWrite != nil {
+				parts = append(parts, "CachedWrite: dollars("+number(*l.Price.CachedWrite)+")")
+			}
+			parts = append(parts, "Output: "+number(l.Price.Output))
+		}
+		fmt.Fprintf(&b, "{%q, %q, Price{%s}},\n", string(l.Family), l.Version, strings.Join(parts, ", "))
+	}
+	b.WriteString("}\n")
+	return format.Source([]byte(b.String()))
+}
+
+// changes lists what differs from the last table, as Markdown for a pull
+// request; it is empty when nothing does.
+func changes(rows []row, last []review.ListedPrice) string {
+	var b strings.Builder
+	for _, r := range rows {
+		was, listed := find(last, r.Family, r.Version)
+		switch {
+		case !listed:
+			fmt.Fprintf(&b, "- `%s`: new, `%s` (`%s`)\n", r.Name(), r.Price, r.model)
+		case was.Price.String() != r.Price.String():
+			fmt.Fprintf(&b, "- `%s`: `%s`, was `%s` (`%s`)\n", r.Name(), r.Price, was.Price, r.model)
+		}
+	}
+	for _, l := range last {
+		if !slices.ContainsFunc(rows, func(r row) bool { return r.Family == l.Family && r.Version == l.Version }) {
+			fmt.Fprintf(&b, "- `%s`: dropped, the vendor no longer sells it; was `%s`\n", l.Name(), l.Price)
+		}
+	}
+	return b.String()
+}
+
+// options are what a run was asked to do.
+type options struct {
+	source  string
+	out     string
+	date    string
+	accept  []string
+	summary string
+}
+
+// table is the price table of the last run.
+type table struct {
+	date   string
+	prices []review.ListedPrice
+}
+
+func run(ctx context.Context, args []string, stdout io.Writer) error {
+	flags := flag.NewFlagSet("listprices", flag.ContinueOnError)
+	var o options
+	flags.StringVar(&o.source, "source", defaultSource, "base URL of the models API")
+	flags.StringVar(&o.out, "out", defaultOut, "the Go file to write")
+	flags.StringVar(&o.date, "date", time.Now().UTC().Format(time.DateOnly), "the day to record when a price changed")
+	accepted := flags.String("accept", "", "families whose prices may move by more than the bound, or whose newest model may be withdrawn, in this run, comma separated")
+	flags.StringVar(&o.summary, "summary", "", "also write the list of changes, as Markdown, to this file")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	for _, name := range strings.Split(*accepted, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			o.accept = append(o.accept, name)
+		}
+	}
+	return sync(ctx, o, table{review.ListPricesDate, review.ListPrices()}, stdout)
+}
+
+// sync reads the prices and writes the file when they differ from the last
+// table's.
+func sync(ctx context.Context, o options, last table, stdout io.Writer) error {
+	if _, err := time.Parse(time.DateOnly, o.date); err != nil {
+		return fmt.Errorf("-date %q is not a day such as 2026-12-03", o.date)
+	}
+	for _, name := range o.accept {
+		if !slices.ContainsFunc(families, func(f family) bool { return string(f.name) == name }) {
+			return fmt.Errorf("-accept %q is not a family with list prices to read", name)
+		}
+	}
+	rows, err := read(ctx, source{strings.TrimRight(o.source, "/"), &http.Client{Timeout: time.Minute}}, last.prices, o.accept)
+	if err != nil {
+		return err
+	}
+	changed := changes(rows, last.prices)
+	if o.summary != "" {
+		if err := os.WriteFile(o.summary, []byte(changed), 0o644); err != nil {
+			return err
+		}
+	}
+	if changed == "" {
+		fmt.Fprintf(stdout, "The list prices of %s are current.\n", last.date)
+		return nil
+	}
+	listed := make([]review.ListedPrice, len(rows))
+	for i, r := range rows {
+		listed[i] = r.ListedPrice
+	}
+	file, err := render(o.date, listed)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(o.out, file, 0o644); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Wrote %s:\n%s", o.out, changed)
+	return nil
+}
+
+func main() {
+	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "listprices:", err)
+		os.Exit(1)
+	}
+}
