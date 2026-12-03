@@ -28,7 +28,8 @@ slopcop audit --plan
 ```
 
 `--plan` sends no check. It prints how many files are in scope, the workspace
-the checks would count against and what they would cost it, where the bytes are by extension and by
+the checks would count against and, for the login's own workspace, what
+they would cost it, where the bytes are by extension and by
 top-level directory, and the slices the audit would send:
 
 ```text
@@ -55,9 +56,12 @@ its free checks left; that request costs nothing.
 
 Every slice is one hosted check, counted like any other: it comes out of the
 workspace's free checks for the month first, and only after them costs
-credits. An audit usually fits in the free checks, and then the plan says it
-costs nothing. When it would run past them, the plan says how many checks
-would cost credits and what they come to. See [Credits](/account/credits/).
+credits. For the login's own workspace, the plan says what the audit costs:
+an audit usually fits in the free checks, and then the plan says it costs
+nothing; when it would run past them, it says how many checks would cost
+credits and what they come to. For another workspace, or when the service
+does not say, the plan gives the number of checks only. See
+[Credits](/account/credits/).
 
 ## Leave out what no rule should check
 
