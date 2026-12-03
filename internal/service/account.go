@@ -43,6 +43,10 @@ type Whoami struct {
 	Workspace  Workspace   `json:"workspace"`
 	Plan       string      `json:"plan"`
 	Workspaces []Workspace `json:"workspaces"`
+	// Credits is what funds the bound workspace's next checks: its free
+	// checks left this period, then credits. Nil for a workspace that is
+	// never charged for a check, and from a service from before it.
+	Credits *Credits `json:"credits,omitempty"`
 }
 
 // Repository is one repository of the login's workspace. Enabled is the

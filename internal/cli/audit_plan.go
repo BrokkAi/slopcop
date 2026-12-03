@@ -17,6 +17,7 @@ import (
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/reposize"
+	"github.com/BrokkAi/slopcop/internal/service"
 )
 
 // The service holds one check to this much, shared by the patch and the
@@ -167,6 +168,11 @@ type auditWorkspace struct {
 	ID     string `json:"id,omitempty"`
 	Name   string `json:"name,omitempty"`
 	Source string `json:"source"`
+	// Credits is what funds the workspace's checks, free checks first, so a
+	// plan can say what its slices would cost before any is sent. Nil when
+	// the service did not say: no login, another workspace than the login's
+	// own, or a workspace never charged for a check.
+	Credits *service.Credits `json:"credits,omitempty"`
 }
 
 // auditEmbedded is an excluded file that code the audit keeps embeds.

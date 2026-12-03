@@ -32,7 +32,9 @@ starts using SlopCop. It drives
   large, so slices follow the architecture. You can check it in as
   `.slopcop/audit-modules.json`.
 - **It tells you the cost before it sends anything.** Every slice is one
-  hosted check, billed like any other, and a run sends at most eight.
+  hosted check, from the workspace's free checks first, so an audit usually
+  costs nothing; the agent says how many free checks are left. A run sends
+  at most eight.
 - **It triages each finding** as real, with a failure scenario and a fix
   sketch; a false positive; low value; or unsure.
 - **It is careful with ignores.** It ignores only false positives it has read
