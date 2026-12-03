@@ -647,7 +647,7 @@ Print the version. A release binary prints its tag; a plain `go install` prints
 | `SLOPCOP_TOKEN` | a token for this run; wins over the stored credential |
 | `SLOPCOP_SERVICE` | the service URL; `--service` wins over it |
 | `SLOPCOP_WORKSPACE` | the workspace for `check`, `ignore`, `unignore`, `ignored`, `dictionary`, and `repo`; `-w` wins over it, and it wins over a checkout's mapping |
-| `SLOPCOP_NO_UPDATE_NOTICE` | any non-empty value silences the upgrade notice and turns automatic updates off |
+| `SLOPCOP_NO_UPDATE_NOTICE` | any non-empty value silences the upgrade notice, turns automatic updates off, and keeps a check stopped by an unknown config key from asking GitHub for the latest release |
 | `SLOPCOP_NO_AUTO_UPDATE` | any non-empty value keeps slopcop from replacing its own binary; the notice still prints |
 | `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CONFIG_DIR` | set by Claude Code; name the session the CLI reads model attribution from |
 | `CODEX_THREAD_ID`, `CODEX_HOME` | set by Codex; the same |

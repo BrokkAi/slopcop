@@ -376,6 +376,13 @@ non_code = ["docs/**"]
   that reviews with `[review] has unknown key "non_code"`. Everyone who checks
   the repository, and its CI, needs a release that has it before the key is
   committed. `slopcop update` installs the newest.
+- A newer slopcop does more with a `[review]` key it does not know: it asks
+  GitHub whether a newer release is out. With one out, a slopcop
+  that [updates itself](/get-started/install/#automatic-updates) installs it
+  and asks you to run the check again, and any other names the command that
+  upgrades it (`config_needs_newer_slopcop`). With none out, it says the key
+  is misspelled (`config_unknown_key`). See
+  [Error codes](/reference/error-codes/#repository-config).
 - `--include` still brings a path of any scope into one check, both halves.
   It is the only way back for an ignored path, it lasts one check, and the
   report lists what it brought back. See [Run a check](/checks/run-a-check/).

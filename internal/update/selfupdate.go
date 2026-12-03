@@ -54,6 +54,14 @@ func autoUpdates() bool {
 	return os.Getenv(AutoDisableEnv) == "" && os.Getenv("CI") == ""
 }
 
+// SelfUpdates reports whether the slopcop of version current at executable
+// replaces its own binary when a newer release is out. Only a release build
+// is replaced: a build ahead of a release, such as a developer's own, stays
+// the one they built.
+func SelfUpdates(executable, current string) bool {
+	return executable != "" && isRelease(current) && SelfManaged(executable) && autoUpdates()
+}
+
 // UpgradeCommand names the command that upgrades the binary at executable
 // through the channel it was installed by.
 func UpgradeCommand(executable string) string { return upgradeCommand(executable) }

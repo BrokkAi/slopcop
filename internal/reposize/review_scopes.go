@@ -35,6 +35,24 @@ type Review struct {
 // Empty reports whether the table brings nothing into the review.
 func (r Review) Empty() bool { return len(r.NonCode) == 0 && len(r.Include) == 0 }
 
+// UnknownKeyError is a [review] table with a key this slopcop does not read.
+// The file may be well formed and written for a newer slopcop, which no other
+// failure to read it can mean, so a caller can look for a newer release.
+type UnknownKeyError struct {
+	// Key is the key this slopcop does not read.
+	Key string
+}
+
+// Statement names the key and the ones [review] takes, and stops short of
+// saying why the key is unknown, which a caller that looked can say itself.
+func (e *UnknownKeyError) Statement() string {
+	return fmt.Sprintf("%s: [review] has unknown key %q; its keys are non_code and include", configPath, e.Key)
+}
+
+func (e *UnknownKeyError) Error() string {
+	return e.Statement() + ". If a newer slopcop added the key, update slopcop"
+}
+
 // ReviewScopes is the [review] table of tree's root .slopcop/config.toml,
 // empty when tree sets none. A file over the size the service reads or that
 // does not parse, or a [review] table the CLI cannot read, is an error, so
@@ -94,7 +112,7 @@ func parseReview(config []byte) (Review, error) {
 			}
 			review.NonCode = list
 		default:
-			return Review{}, fmt.Errorf("%s: [review] has unknown key %q; its keys are non_code and include. If a newer slopcop added the key, update slopcop", configPath, key)
+			return Review{}, &UnknownKeyError{Key: key}
 		}
 	}
 	// A line in both lists puts the same paths in two scopes whatever

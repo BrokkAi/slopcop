@@ -467,6 +467,8 @@ the usual codes mean:
 | `workspace_not_found` | Pick a name from `slopcop workspace list`. |
 | `repository_add_unconfirmed` | An older slopcop reached a repository the workspace does not have without adding it. Update slopcop and check again. |
 | `client_outdated` | This slopcop is older than the service accepts. Upgrade it (the install channel's upgrade command), then run the check again. |
+| `config_needs_newer_slopcop` | `.slopcop/config.toml` has a `[review]` key this slopcop does not know, and a newer release is out that may have added it. With `retryable: true` slopcop has already updated itself: run the same check again. Otherwise run the upgrade command the remedy names (`slopcop update` unless it names another), then run the same check again. Do not edit the key. |
+| `config_unknown_key` | `.slopcop/config.toml` has a `[review]` key this slopcop does not know, and no newer release explains it. When the message says the key is misspelled, correct it if this change wrote it, and otherwise tell the user. When it says a newer slopcop may have added the key, slopcop could not look: run `slopcop update --check`, and upgrade if it reports a newer release. |
 | `service_unavailable` | Retry; the service is unavailable. |
 | `service_unreachable` | The CLI got no answer from the service, usually because the network is down. Check the connection, then run the same command again. |
 | `review_busy` | Another review or override in this checkout outlasted the review timeout, so this check ran nothing and spent no static check. Run the same check again when it finishes. |

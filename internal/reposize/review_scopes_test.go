@@ -1,6 +1,7 @@
 package reposize
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -51,6 +52,28 @@ func TestParseReview(t *testing.T) {
 				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// A key this slopcop does not read is the one failure a caller can tell from
+// a malformed table, since the file may be written for a newer slopcop. Its
+// text is the one the bare error had.
+func TestUnknownReviewKeyIsATypedError(t *testing.T) {
+	_, err := parseReview([]byte("[review]\nnon_code = [\"docs/**\"]\nfuture_key = true\n"))
+	var unknown *UnknownKeyError
+	if !errors.As(err, &unknown) || unknown.Key != "future_key" {
+		t.Fatalf("err = %v; want an UnknownKeyError for future_key", err)
+	}
+	want := `.slopcop/config.toml: [review] has unknown key "future_key"; its keys are non_code and include. If a newer slopcop added the key, update slopcop`
+	if err.Error() != want || !strings.HasPrefix(want, unknown.Statement()) {
+		t.Errorf("err = %q, statement = %q; want %q", err, unknown.Statement(), want)
+	}
+	// A table this slopcop reads but refuses is not one a newer slopcop
+	// would take.
+	for _, config := range []string{"[review]\ninclude = 1\n", "review = 1\n", "[review\n"} {
+		if _, err := parseReview([]byte(config)); err == nil || errors.As(err, &unknown) {
+			t.Errorf("%q: err = %v; want an error that is not an UnknownKeyError", config, err)
+		}
 	}
 }
 

@@ -211,6 +211,16 @@ after a command, because that tool owns the file; it gets the notice above.
 itself when `SLOPCOP_NO_AUTO_UPDATE` or `CI` is set, so a job keeps the version
 it installed.
 
+One update does not wait for the service. A check that reviews stops, before
+anything is sent, at a `[review]` key in `.slopcop/config.toml` that it does
+not know, since a newer slopcop may have added the key. It then asks GitHub
+for the latest release itself. With a newer one out, a slopcop that updates
+itself installs it and asks you to run the check again, and any other names
+its upgrade command; with none out, the key is misspelled. The check exits
+`2` either way, with
+[`config_needs_newer_slopcop` or `config_unknown_key`](/reference/error-codes/#repository-config).
+`SLOPCOP_NO_UPDATE_NOTICE` turns the lookup off.
+
 The [agent skills](/agents/skill/#how-it-stays-current) follow the binary. The
 first check a new release runs updates the skills `slopcop init` installed and
 installs a skill that release adds. `slopcop update` does that straight after

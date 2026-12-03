@@ -810,7 +810,13 @@ a large JSON or binary file it names stays unread, like any the filter leaves
 out; name one with `--include` to check it. In a check that reviews, a
 `[review]` table with any key but `non_code` and `include`, a list that is not
 a list of patterns, or a config file that does not parse or is over 64 KiB
-stops the check. A config from before `non_code` means what it did.
+stops the check. A config from before `non_code` means what it did. A key
+slopcop does not know may be a newer release's, so the check asks GitHub
+whether one is out before it fails: with one out, a slopcop that updates
+itself installs it and asks for the check to be run again, and any other
+names its upgrade command (`config_needs_newer_slopcop`); with none out, the
+key is misspelled (`config_unknown_key`). Both exit `2`, and
+`$SLOPCOP_NO_UPDATE_NOTICE` turns the lookup off.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits
