@@ -969,3 +969,23 @@ func TestAuditRestNeedsTheWorkspace(t *testing.T) {
 		t.Errorf("exit %d after %d requests: %s", code, len(requests()), stderr)
 	}
 }
+
+// A plan says what its checks cost: nothing while the workspace's free
+// checks cover them, the credits for the rest when they do not, and nothing
+// at all when the service did not say.
+func TestAuditCostText(t *testing.T) {
+	plenty := &auditWorkspace{Credits: &service.Credits{FreeChecksLeft: 812, FreeChecksPerPeriod: 1000, Period: "month", ResetsAt: "2027-01-01T00:00:00Z", CheckPriceCredits: 0.01}}
+	if got, want := auditCostText(10, plenty), " The workspace has 812 of its 1000 free checks left this month, until 2027-01-01, so 10 checks cost nothing."; got != want {
+		t.Errorf("plenty:\n got %q\nwant %q", got, want)
+	}
+	short := &auditWorkspace{Credits: &service.Credits{FreeChecksLeft: 4, FreeChecksPerPeriod: 1000, Period: "month", ResetsAt: "2027-01-01T00:00:00Z", AvailableCredits: 5, CheckPriceCredits: 0.01}}
+	if got, want := auditCostText(10, short), " The workspace has 4 free checks left this month, until 2027-01-01; the other 6 checks cost 0.01 credits each, 0.06 in all, from 5 credits available."; got != want {
+		t.Errorf("short:\n got %q\nwant %q", got, want)
+	}
+	if got := auditCostText(10, &auditWorkspace{}); got != "" {
+		t.Errorf("no credits: %q", got)
+	}
+	if got := auditCostText(0, plenty); got != "" {
+		t.Errorf("nothing to send: %q", got)
+	}
+}

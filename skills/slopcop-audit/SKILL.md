@@ -9,7 +9,8 @@ A check reports findings on the lines a change writes. An audit names files
 instead: `slopcop audit` checks each one as it stands, and every line counts
 as written, so the findings already in the code come back as new. The CLI
 splits the files into **slices** that each fit one hosted check and sends
-them. Every slice is one billed check.
+them. Every slice is one check, paid from the workspace's free checks first,
+so an audit usually costs nothing.
 
 An audit is for the day an existing codebase starts using SlopCop. After
 that, the Stop hook, the push gate and pull request checks cover each change
@@ -101,8 +102,9 @@ slopcop audit --plan --format json > <run>/plan.json
 
 | Field | Meaning |
 | --- | --- |
-| `checks` | How many billed checks the whole audit takes |
-| `workspace` | The workspace those checks are billed to: `name`, `id`, and the `source` that chose it |
+| `checks` | How many checks the whole audit takes |
+| `workspace` | The workspace those checks count against: `name`, `id`, the `source` that chose it, and `credits` |
+| `workspace.credits` | What pays for them: `freeChecksLeft` of `freeChecksPerPeriod` this `period` until `resetsAt`, then `checkPriceCredits` each from `availableCredits`. Absent when the service did not say: no login, another workspace than the login's own, or a workspace never charged for a check |
 | `byExtension`, `byDirectory` | Where the audited bytes are; each directory has the `pattern` that would exclude it |
 | `excludedFiles`, `exclude` | What `.bifrostignore` and `[check] exclude` already leave out |
 | `embeddedExcluded` | Excluded files that code the audit keeps embeds (`//go:embed`, `include_str!`, a `?raw` import), with where. These ship, so they must stay |
@@ -336,9 +338,17 @@ when it was planned.
 slopcop audit --plan --format json [paths...] [--modules <file>] [--exclude <pattern>]... > <run>/plan.json
 ```
 
-`checks` is what the audit costs, and `workspace.name` is who pays. With a
-person there, say both before sending anything, and stop if the workspace is
-not the one they expect. A run sends at most 8 checks and lists the rest in
+`checks` is how many checks the audit takes, and `workspace.name` is whose
+they are. With a person there, say both before sending anything, and stop if
+the workspace is not the one they expect. Say what the checks cost from
+`workspace.credits`, and keep it in proportion: when `checks` is at most
+`freeChecksLeft`, the audit is free, so say so, with the free checks left this
+period, for example "10 checks, all from the 812 free checks left this month,
+so no charge. Run them?". Do not call free checks billed or paid, and do not
+ask whether the audit is a bad idea. Only when the checks run past the free
+checks, say how many would cost credits and what they come to. Without
+`credits`, say the number of checks and the workspace, and nothing about
+cost. A run sends at most 8 checks and lists the rest in
 `remaining`; go on in stages, the riskiest modules first, and ask before each
 stage of a large audit. The CLI remembers which slices earlier runs sent: the
 plan marks each with `sent`, and a run's `remaining` leaves them out and
@@ -373,7 +383,7 @@ local review, and it never approves a tree for push.
   incomplete too. `notStarted` counts the pending slices the service
   rate-limited until `--timeout` ran out: they never ran, so send them again
   with `--slice` later. The audit already waits out rate limits and keeps
-  asking for running slices, so do not rerun it at once. `workspace` names the workspace billed.
+  asking for running slices, so do not rerun it at once. `workspace` names the workspace the checks counted against.
   `remaining` names the slices no run has sent yet, `sentEarlier` those an
   earlier run sent, and `scope`
   says what the plan left out: `excludedFiles`, `skippedFiles` and the
@@ -457,8 +467,8 @@ Once every slice has returned, merge the triage files:
 Write `<run>/report.md`:
 
 - **Header:** repository, commit (short SHA and date), files and bytes
-  audited, the number of checks sent, and the workspace billed, by the name
-  in `workspace`.
+  audited, the number of checks sent, and the workspace they counted
+  against, by the name in `workspace`.
 - **Scope:** what was left out and why, the `.slopcop/config.toml` in full
   with the files and bytes each line left out, and that it is uncommitted.
   Say what `skipped` held.

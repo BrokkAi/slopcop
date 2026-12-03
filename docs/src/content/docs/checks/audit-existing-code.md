@@ -28,12 +28,13 @@ slopcop audit --plan
 ```
 
 `--plan` sends no check. It prints how many files are in scope, the workspace
-the checks would be billed to, where the bytes are by extension and by
+the checks would count against and, for the login's own workspace, what
+they would cost it, where the bytes are by extension and by
 top-level directory, and the slices the audit would send:
 
 ```text
 Audit plan at 71f76b17ba29: 344 files, 3.5 MiB, in 8 checks. No check was sent.
-Workspace: "Acme" (0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check billed to it.
+Workspace: "Acme" (0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check. The workspace has 812 of its 1000 free checks left this month, until 2027-01-01, so 8 checks cost nothing.
 Each slice holds at most 300 files and 512.0 KiB.
 
 By top-level directory:
@@ -50,11 +51,17 @@ Slices:
 
 A slice is named for the module, or the directory two levels deep, that
 holds most of its bytes, and for the next one too when the first holds less
-than half. With a login, the plan asks the service the workspace's name; that
-request bills nothing.
+than half. With a login, the plan asks the service the workspace's name and
+its free checks left; that request costs nothing.
 
-Every slice is one hosted check, billed like any other, so the number of
-checks is what the audit costs. See [Credits](/account/credits/).
+Every slice is one hosted check, counted like any other: it comes out of the
+workspace's free checks for the month first, and only after them costs
+credits. For the login's own workspace, the plan says what the audit costs:
+an audit usually fits in the free checks, and then the plan says it costs
+nothing; when it would run past them, it says how many checks would cost
+credits and what they come to. For another workspace, or when the service
+does not say, the plan gives the number of checks only. See
+[Credits](/account/credits/).
 
 ## Leave out what no rule should check
 
@@ -209,7 +216,7 @@ line for the whole audit. `--format json` prints:
 | Field | Meaning |
 | --- | --- |
 | `status` | `findings`, `failed`, `incomplete`, `pending` or `clean`, for the slices sent; `nothing_sent` when `--rest` found every slice sent by earlier runs, which says nothing of their results |
-| `workspace` | The workspace the checks were billed to: `id`, `name` and the `source` that chose it |
+| `workspace` | The workspace the checks counted against: `id`, `name`, the `source` that chose it, and, for the login's own workspace, `credits`: its free checks left and its credits |
 | `scope` | What the whole plan audits (`files`, `bytes`) and what it leaves out: `excludedFiles`, `skippedFiles`, and `skipped`, the largest of those with the reason |
 | `summary.checks`, `summary.planned` | Checks sent by this run, and checks the whole audit takes |
 | `summary.newFindings` | Findings across the slices sent |

@@ -42,8 +42,9 @@ using SlopCop; after that, checks cover each change as it is made.
 
 The files are split into slices that each fit one hosted check, along the
 module map in .slopcop/audit-modules.json when there is one and along
-directories otherwise. Every slice is one billed check. --plan prints the
-slices and sends nothing. Paths the repository's .bifrostignore files and
+directories otherwise. Every slice is one check, from the workspace's free
+checks first. --plan prints the slices and, for the login's own workspace,
+what they would cost, and sends nothing. Paths the repository's .bifrostignore files and
 [check] exclude leave out are not audited, and neither are binary, generated
 or very large files.
 
@@ -198,8 +199,35 @@ func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice w
 	}
 	if found, err := chosenWorkspace(whoami, choice); err == nil {
 		workspace.ID, workspace.Name = found.ID, found.Name
+		// The service reports credits for the login's own workspace only.
+		if found.ID == whoami.Workspace.ID {
+			workspace.Credits = whoami.Credits
+		}
 	}
 	return workspace
+}
+
+// auditCostText says what checks of an audit cost the workspace, after a
+// space: free checks come first and an audit usually fits in them, so it
+// costs nothing. Empty when the service did not say.
+func auditCostText(checks int, workspace *auditWorkspace) string {
+	if checks <= 0 || workspace == nil || workspace.Credits == nil {
+		return ""
+	}
+	credits := workspace.Credits
+	free := max(credits.FreeChecksLeft, 0)
+	resets := credits.ResetsAt
+	if len(resets) >= 10 {
+		resets = resets[:10]
+	}
+	if int64(checks) <= free {
+		return fmt.Sprintf(" The workspace has %d of its %d free checks left this %s, until %s, so %s cost nothing.",
+			free, credits.FreeChecksPerPeriod, credits.Period, resets, plural(checks, "check"))
+	}
+	paid := int64(checks) - free
+	return fmt.Sprintf(" The workspace has %s left this %s, until %s; the other %s cost %g credits each, %g in all, from %g credits available.",
+		plural(int(free), "free check"), credits.Period, resets, plural(int(paid), "check"),
+		credits.CheckPriceCredits, credits.CheckPriceCredits*float64(paid), credits.AvailableCredits)
 }
 
 // auditWorkspaceText names a workspace for a person.
@@ -333,7 +361,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		// billed checks: the person adds it first.
 		return checkFailure(cmd, &service.Error{Body: service.ErrorBody{
 			Code:    repositoryNotEnabledCode,
-			Message: "The workspace has not added this repository, and an audit sends several billed checks.",
+			Message: "The workspace has not added this repository, and an audit sends several checks.",
 			Remedy:  "Run `slopcop enable` at a terminal to add it, then run the audit again.",
 		}}, format, "", reportOptions)
 	}
@@ -388,8 +416,9 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: auditStatusNothingSent, Base: plan.Base, Workspace: workspace, Scope: auditScopeOf(plan), Slices: []auditSliceResult{},
 			Remaining: remaining, SentEarlier: sentEarlier, Summary: auditSummary{Planned: plan.Checks}}, nil, format)
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check billed to that workspace.\n",
-		plural(len(selected), "slice"), auditWorkspaceText(workspace), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)))
+	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check.%s\n",
+		plural(len(selected), "slice"), auditWorkspaceText(workspace), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)),
+		auditCostText(len(selected), workspace))
 
 	outcomes := make([]staticOutcome, len(selected))
 	work := make(chan int)
@@ -696,7 +725,8 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 	fmt.Fprintf(w, "Audit plan at %s: %s, %s, in %s. No check was sent.\n",
 		shortSHA(plan.Base), plural(plan.Files, "file"), auditSize(plan.Bytes), plural(plan.Checks, "check"))
 	if plan.Workspace != nil {
-		fmt.Fprintf(w, "Workspace: %s, chosen by %s. Each slice is one check billed to it.\n", auditWorkspaceText(plan.Workspace), sourceText(plan.Workspace.Source))
+		fmt.Fprintf(w, "Workspace: %s, chosen by %s. Each slice is one check.%s\n", auditWorkspaceText(plan.Workspace), sourceText(plan.Workspace.Source),
+			auditCostText(len(plan.Slices), plan.Workspace))
 	}
 	sent := 0
 	for _, slice := range plan.Slices {
