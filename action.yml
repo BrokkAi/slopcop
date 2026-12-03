@@ -274,7 +274,7 @@ runs:
     - name: Upload to code scanning
       if: always() && inputs.sarif == 'true' && steps.check.outputs.sarif-file != ''
       continue-on-error: true
-      uses: github/codeql-action/upload-sarif@v4
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: ${{ steps.check.outputs.sarif-file }}
         category: slopcop
