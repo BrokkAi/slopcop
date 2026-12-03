@@ -341,9 +341,14 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	// login's rate limit and, when the service limits it anyway, every slice
 	// waits the limit out instead of each asking into it.
 	prepared.client.Pacer = newAuditPacer(auditRequestLimit, auditRequestWindow)
+	workspace := resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
+	if prepared.client.Workspace == "" && workspace.ID != "" {
+		// Every slice goes to the workspace the report and the ledger name,
+		// even if the login's workspace changes while the audit runs.
+		prepared.client.Workspace = workspace.ID
+	}
 	reportOptions.Workspace = prepared.client.Workspace
 	reportOptions.Service = reportedService(prepared.client.BaseURL)
-	workspace := resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
 	// A staged audit sends its slices over several runs. The ledger says
 	// which ones earlier runs sent, so what is left is named right, and
 	// --rest sends only those.
