@@ -174,6 +174,14 @@ func (p *panel) review(name string, f Family, s *runner, startErr error) Reviewe
 		r.Name = name
 		r.FirstError, r.FirstLog = failureText(first), first.Log
 		r.Usage = first.Usage.plus(r.Usage)
+		// A retry that could not start names no adapter or model, and the
+		// usage it carries is the first attempt's: price it as that ran.
+		if r.Adapter == "" {
+			r.Adapter = first.Adapter
+		}
+		if r.Model == "" {
+			r.Model = first.Model
+		}
 	}
 	r.Status = parseVerdict(r)
 	if r.Status == StatusFailed {

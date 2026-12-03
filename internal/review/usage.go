@@ -38,6 +38,10 @@ type Usage struct {
 	// RequestMultiplier is how many requests Copilot counts one prompt on
 	// the reviewer's model as, for a plan that bills by the request.
 	RequestMultiplier *float64 `json:"requestMultiplier,omitempty"`
+	// Partial is set when the report covers less than the reviewer used:
+	// OpenCode gives only a turn's last model call, and a retry can give a
+	// cost for one attempt and none for the other.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // tokens reads an adapter's report. Adapters agree on the field names and
@@ -115,6 +119,8 @@ func (u *Usage) plus(later *Usage) *Usage {
 		}
 		sum.ReportedUSD = &total
 	}
+	// A cost from one attempt alone is not the cost of both.
+	sum.Partial = u.Partial || later.Partial || (u.ReportedUSD == nil) != (later.ReportedUSD == nil)
 	if sum.RequestMultiplier == nil {
 		sum.RequestMultiplier = u.RequestMultiplier
 	}
@@ -289,8 +295,8 @@ type Cost struct {
 	Source string `json:"source"`
 	// Price names the price table entry the figure used, when it used one.
 	Price string `json:"price,omitempty"`
-	// Partial is set when a prompt ended without a token report, so the
-	// figure leaves that prompt's tokens out.
+	// Partial is set when the figure leaves usage out: a prompt ended
+	// without a token report, or the usage is itself Partial.
 	Partial bool `json:"partial,omitempty"`
 }
 
@@ -316,17 +322,17 @@ func (r Reviewer) price(configured PriceTable) *Cost {
 			if u.Unreported == u.Prompts && p.Request == 0 {
 				return nil
 			}
-			return &Cost{USD: p.usd(*u), Source: CostConfigured, Price: key, Partial: u.Unreported > 0}
+			return &Cost{USD: p.usd(*u), Source: CostConfigured, Price: key, Partial: u.Unreported > 0 || u.Partial}
 		}
 	}
 	if u.ReportedUSD != nil {
-		return &Cost{USD: *u.ReportedUSD, Source: CostReported, Partial: u.Unreported > 0}
+		return &Cost{USD: *u.ReportedUSD, Source: CostReported, Partial: u.Unreported > 0 || u.Partial}
 	}
 	if u.Unreported == u.Prompts || r.Model == copilotAuto {
 		return nil
 	}
 	if p, ok := listPrices[string(r.Family)]; ok {
-		return &Cost{USD: p.usd(*u), Source: CostList, Price: string(r.Family), Partial: u.Unreported > 0}
+		return &Cost{USD: p.usd(*u), Source: CostList, Price: string(r.Family), Partial: u.Unreported > 0 || u.Partial}
 	}
 	return nil
 }
@@ -402,6 +408,9 @@ func withoutUsage(reviewers []Reviewer) []Reviewer {
 // CostSummary is what a review cost, over the reviewers with a figure.
 type CostSummary struct {
 	USD float64 `json:"usd"`
+	// Priced is how many reviewers USD adds up. At zero there is no figure
+	// at all, which is not a review that cost nothing.
+	Priced int `json:"priced"`
 	// Unpriced names the reviewers that were prompted and have no figure:
 	// their adapter reported no cost and no price covers their model.
 	Unpriced []string `json:"unpriced,omitempty"`
@@ -425,6 +434,7 @@ func (v Verdict) Cost() *CostSummary {
 			continue
 		}
 		sum.USD += r.Cost.USD
+		sum.Priced++
 		sum.Partial = sum.Partial || r.Cost.Partial
 	}
 	if !prompted {

@@ -480,10 +480,13 @@ slopcop config set review.billing.codex metered
 
 An adapter that ends a turn without a token report, as on a timeout, leaves
 that prompt out of the counts; the reviewer's `usage.unreported` says how many
-did, and its cost is marked `partial`. The OpenRouter reviewer reports the cost
-OpenRouter charged for each request. The Ollama reviewer reports less than it
-used, since OpenCode gives only a turn's last model call; a local model costs
-nothing either way.
+did, and its cost is marked `partial`. So is the cost of a reviewer that ran
+twice when the adapter gave a cost for one attempt alone. The OpenRouter
+reviewer reports the cost OpenRouter charged for each request. The Ollama
+reviewer reports less than it used, since OpenCode gives only a turn's last
+model call: its `usage` and any cost are marked `partial`, and a local model
+costs nothing either way. When no reviewer has a figure, the review shows no
+total, and its `cost.priced` is `0`.
 
 ## Push approval level
 

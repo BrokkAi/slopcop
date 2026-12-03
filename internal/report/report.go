@@ -2495,6 +2495,9 @@ func usageLine(r review.Reviewer) string {
 	if u.Unreported > 0 {
 		parts = append(parts, fmt.Sprintf("%d of %d prompts reported no tokens", u.Unreported, u.Prompts))
 	}
+	if u.Partial {
+		parts = append(parts, "the adapter reported only part of what it used")
+	}
 	if c := r.Cost; c != nil {
 		switch c.Source {
 		case review.CostReported:
@@ -2511,7 +2514,7 @@ func usageLine(r review.Reviewer) string {
 // costLine adds up what the review's model calls cost.
 func costLine(v review.Verdict) string {
 	sum := v.Cost()
-	if sum == nil || len(sum.Unpriced) == len(v.Reviewers) {
+	if sum == nil || sum.Priced == 0 {
 		return ""
 	}
 	line := "about " + usd(sum.USD) + " at API prices"

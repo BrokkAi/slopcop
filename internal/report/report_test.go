@@ -2952,8 +2952,27 @@ func TestReviewReportsUsageAndCost(t *testing.T) {
 		t.Fatalf("a reviewer that was never prompted has a usage line: %q", out.String())
 	}
 	data, err := json.Marshal(reviewValue(&verdict))
-	if err != nil || !strings.Contains(string(data), `"cost":{"usd":0.3423,"unpriced":["3-kimi"]}`) {
+	if err != nil || !strings.Contains(string(data), `"cost":{"usd":0.3423,"priced":2,"unpriced":["3-kimi"]}`) {
 		t.Fatalf("%s %v", data, err)
+	}
+	// With no figure for any reviewer there is no total to show: a reviewer
+	// that was never prompted does not make the rest look priced.
+	none := review.Verdict{Status: review.StatusFailed, Reviewers: verdict.Reviewers[2:]}
+	out.Reset()
+	writeReviewHuman(&out, none)
+	if strings.Contains(out.String(), "Cost:") || !strings.Contains(out.String(), "Usage: 900 input") {
+		t.Fatalf("%q", out.String())
+	}
+	if data, err = json.Marshal(reviewValue(&none)); err != nil || !strings.Contains(string(data), `"cost":{"usd":0,"priced":0,"unpriced":["3-kimi"]}`) {
+		t.Fatalf("%s %v", data, err)
+	}
+	// A report that covers part of what a reviewer used says so.
+	part := review.Verdict{Status: review.StatusClean, Reviewers: []review.Reviewer{{Name: "1-ollama", Status: review.StatusClean,
+		Usage: &review.Usage{Prompts: 1, InputTokens: 5, OutputTokens: 1, Partial: true}}}}
+	out.Reset()
+	writeReviewHuman(&out, part)
+	if !strings.Contains(out.String(), "the adapter reported only part of what it used") {
+		t.Fatalf("%q", out.String())
 	}
 	// A review that prompted no model, as a reused one, has no cost at all.
 	verdict = review.Verdict{Status: review.StatusClean, Reused: true, Reviewers: []review.Reviewer{{Name: "1-terra", Status: review.StatusClean}}}

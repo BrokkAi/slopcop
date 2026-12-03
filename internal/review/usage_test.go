@@ -68,7 +68,18 @@ func TestUsagePlus(t *testing.T) {
 	if sum.Prompts != 2 || sum.Unreported != 1 || sum.InputTokens != 10 || *sum.ReportedUSD != 0.5 || *sum.RequestMultiplier != 2 {
 		t.Fatalf("%+v", sum)
 	}
-	if sum = second.plus(second); *sum.ReportedUSD != 1 || sum.OutputTokens != 10 {
+	if sum = second.plus(second); *sum.ReportedUSD != 1 || sum.OutputTokens != 10 || sum.Partial {
+		t.Fatalf("%+v", sum)
+	}
+	sum = (&Usage{Prompts: 1, InputTokens: 10}).plus(second)
+	// A cost from one attempt alone leaves the other's out.
+	if !sum.Partial {
+		t.Fatalf("%+v", sum)
+	}
+	if sum = first.plus(second); !sum.Partial {
+		t.Fatalf("%+v", sum)
+	}
+	if sum = (&Usage{Prompts: 1, InputTokens: 1}).plus(&Usage{Prompts: 1, InputTokens: 1}); sum.Partial {
 		t.Fatalf("%+v", sum)
 	}
 	var none *Usage
@@ -188,6 +199,12 @@ func TestReviewerPrice(t *testing.T) {
 	if c := (Reviewer{Family: Ollama, Adapter: ollamaAdapter, Model: "ollama/qwen", Usage: usage}).price(nil); c == nil || c.USD != 0 {
 		t.Fatalf("%+v", c)
 	}
+	// A report that covers part of the usage makes a part of the cost.
+	short := sonnet
+	short.Usage = &Usage{Prompts: 2, InputTokens: 10, ReportedUSD: &reported, Partial: true}
+	if c := short.price(nil); c == nil || c.Source != CostReported || !c.Partial {
+		t.Fatalf("%+v", c)
+	}
 }
 
 func TestBillingFor(t *testing.T) {
@@ -281,7 +298,11 @@ func TestUnpricedReviewerIsNamed(t *testing.T) {
 		{Name: "3-sol"},
 	}}
 	sum := v.Cost()
-	if sum == nil || sum.USD != 1 || !sum.Partial || len(sum.Unpriced) != 1 || sum.Unpriced[0] != "1-kimi" {
+	if sum == nil || sum.USD != 1 || sum.Priced != 1 || !sum.Partial || len(sum.Unpriced) != 1 || sum.Unpriced[0] != "1-kimi" {
+		t.Fatalf("%+v", sum)
+	}
+	// With no figure at all the sum covers no reviewer.
+	if sum = (Verdict{Reviewers: v.Reviewers[:1]}).Cost(); sum == nil || sum.Priced != 0 || len(sum.Unpriced) != 1 {
 		t.Fatalf("%+v", sum)
 	}
 }
@@ -313,5 +334,30 @@ func TestCopilotReviewerRecordsItsMultiplier(t *testing.T) {
 	v = Run(context.Background(), store, c, Options{Root: root, Intent: "request", Settings: settings})
 	if r = v.Reviewers[0]; r.Cost == nil || r.Cost.Source != CostList || r.Cost.Price != "sonnet" {
 		t.Fatalf("%+v", r)
+	}
+}
+
+// TestRetryThatCannotStartKeepsWhatRan covers a reviewer whose first attempt
+// used tokens and whose retry never started: the usage is still priced as the
+// adapter and model that ran, not as the family alone.
+func TestRetryThatCannotStartKeepsWhatRan(t *testing.T) {
+	root, c, s := reviewRepo(t)
+	trace := filepath.Join(t.TempDir(), "trace")
+	// The first start answers; the adapter then refuses to start again.
+	adapter := append(fakeAdapter("fail-second-start", "gpt-6.1-terra", trace), "--fake-usage=100,0,0,10,0,110")
+	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1,
+		Adapters: map[string][]string{"codex": adapter},
+		Prices:   PriceTable{"codex": {Request: 0.5}},
+		Billing:  map[string]string{"codex": BillingSubscription}}}
+	v := Run(context.Background(), s, c, o)
+	if len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusFailed || v.Reviewers[0].FirstError == "" {
+		t.Fatalf("%+v", v)
+	}
+	r := v.Reviewers[0]
+	if r.Usage == nil || r.Usage.Prompts != 1 || r.Adapter != "codex" || r.Model != "gpt-6.1-terra" {
+		t.Fatalf("%+v", r)
+	}
+	if r.Cost == nil || r.Cost.Price != "codex" || !near(r.Cost.USD, 0.5) || r.Billing != BillingSubscription {
+		t.Fatalf("%+v %q", r.Cost, r.Billing)
 	}
 }

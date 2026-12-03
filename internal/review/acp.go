@@ -820,6 +820,8 @@ func (s *runner) prompt(prompt string) (Reviewer, error) {
 	}
 	s.client.mu.Lock()
 	s.result.Usage = turnUsage(r.Usage, s.client.cost, s.multiplier)
+	// OpenCode reports the turn's last model call, not the turn.
+	s.result.Usage.Partial = s.ollama != nil && r.Usage != nil
 	s.result.Text = s.client.reply()
 	// Some adapters end the turn normally with their own connection error
 	// as the reply. That is a failed reviewer, not a finding.

@@ -289,6 +289,13 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 	if a.mode == "new-error" {
 		return acp.NewSessionResponse{}, fmt.Errorf("fake session failure")
 	}
+	// The first session ends without a verdict; the retry's cannot open.
+	if a.mode == "fail-second-start" {
+		if seen, _ := os.ReadFile(a.trace); strings.Contains(string(seen), "first-session") {
+			return acp.NewSessionResponse{}, fmt.Errorf("fake session failure")
+		}
+		a.record("first-session")
+	}
 	if a.copilot() {
 		if a.mode == "copilot-no-effort" && a.cliEffort != "" {
 			return acp.NewSessionResponse{}, fmt.Errorf("Request sessions.open failed with message: session construction failed: Model '%s' does not support reasoning effort configuration.", a.cliModel)
@@ -541,7 +548,7 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 		text = "- [P2] Check the installed package's channel for updates `change.txt:6-7`\n" +
 			"When the npm package is published before goreleaser finishes the GitHub release, the setup script sees a newer npm version than the latest release and reports an update that is not available yet."
 	}
-	if a.mode == "empty" {
+	if a.mode == "empty" || a.mode == "fail-second-start" {
 		text = ""
 	}
 	if a.mode == "offline" {
