@@ -283,7 +283,7 @@ func retryable(ctx context.Context, err error) bool {
 	if errors.Is(err, errEffort) {
 		return false
 	}
-	if errors.Is(err, gitx.ErrPatchTruncated) || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errForbiddenTool) || errors.Is(err, errDiffTooLarge) || errors.Is(err, errChangeNotExported) || errors.Is(err, errOllamaSetup) || errors.Is(err, errOllamaCoverage) || errors.Is(err, errKimiNoKey) || errors.Is(err, errChangeBinary) {
+	if errors.Is(err, gitx.ErrPatchTruncated) || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errNoProgress) || errors.Is(err, errForbiddenTool) || errors.Is(err, errDiffTooLarge) || errors.Is(err, errChangeNotExported) || errors.Is(err, errOllamaSetup) || errors.Is(err, errOllamaCoverage) || errors.Is(err, errKimiNoKey) || errors.Is(err, errChangeBinary) {
 		return false
 	}
 	if err != nil && chatagent.IsLimitError(err.Error()) {
@@ -348,7 +348,7 @@ func failureCause(text string) cause {
 }
 
 // networkWords are the transport failures adapters report.
-var networkWords = []string{"econnrefused", "enotfound", "econnreset", "etimedout", "network error", "connection refused", "connection reset", "no such host", "could not resolve", "service unavailable", "overloaded", "can't reach", "cannot reach", "could not reach", "unable to reach", "check your network connection", "stream disconnected", "error sending request"}
+var networkWords = []string{"econnrefused", "enotfound", "econnreset", "etimedout", "network error", "connection refused", "connection reset", "no such host", "could not resolve", "service unavailable", "overloaded", "can't reach", "cannot reach", "could not reach", "unable to reach", "check your network connection", "stream disconnected", "error sending request", "waiting for network"}
 
 // priorityTag matches the [Pn] tag that starts each review finding.
 var priorityTag = regexp.MustCompile(`\[P[0-3]\]`)

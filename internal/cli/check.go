@@ -260,6 +260,13 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		mode = modeStatic
 		reportOptions.OmittedFiles = prepared.omittedFor(mode)
 	}
+	// Whether the tree was approved before this check started tells, at its
+	// end, whether a standing approval is one this check may withdraw, or
+	// one another check gave while this one ran.
+	approvedBefore := true
+	if mode != modeStatic {
+		approvedBefore, _ = review.Reviewed(prepared.repoRoot, prepared.snapshot.Tree)
+	}
 	var verdict review.Verdict
 	var reviewDone chan review.Verdict
 	if mode != modeStatic {
@@ -489,6 +496,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		}
 	}
 	reviewOnlyRefused := staticRequired && reviewPassed && nonempty
+	keptApproval := false
 	reportOptions.Approved = reviewPassed && staticPassed && nonempty && !staticRequired
 	if reportOptions.Approved {
 		mark := review.MarkReviewed
@@ -527,9 +535,19 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			}
 		}
 	} else if prepared.bytes > 0 || len(prepared.omittedFiles) > 0 {
-		// A later failed decision also withdraws an override for this tree.
-		if err := review.Unmark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+		// A later failed decision also withdraws an override for this tree,
+		// unless this check found nothing against the tree and the approval
+		// came from another check while this one ran: a static-only check
+		// run because the reviewers hung, which this check's late end must
+		// not undo.
+		keptApproval, err = keepsLaterApproval(prepared, approvedBefore, mode, verdict, static, blockLevel)
+		if err != nil {
 			return err
+		}
+		if !keptApproval {
+			if err := review.Unmark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+				return err
+			}
 		}
 	}
 	advisory := 0
@@ -592,6 +610,8 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		tree := shortSHA(prepared.snapshot.Tree)
 		if reportOptions.Approved {
 			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: it passed the check.\n", tree)
+		} else if keptApproval {
+			fmt.Fprintf(cmd.ErrOrStderr(), keptApprovalNotice+"\n", tree)
 		} else {
 			reason := approvalReason(prepared.bytes == 0 && !excludedOnly, reviewPassed, verdict, static, mode, blockLevel)
 			if reviewOnlyRefused {
@@ -606,6 +626,27 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	reportReview(cmd, checkRef, prepared.client, prepared.repoRoot, verdict, settings, version, opts.verbose)
 	return silentExit{exit}
+}
+
+// keptApprovalNotice says a check left in place an approval another check
+// gave the tree while it ran.
+const keptApprovalNotice = "slopcop: tree %s may be pushed: another check approved it while this one ran, and this check found nothing against it, as its review did not finish. Its approval stands"
+
+// keepsLaterApproval says whether a check that did not approve its tree
+// leaves the tree's approval standing: the review did not finish (it failed,
+// timed out or was stopped, with no findings), the static half reported
+// nothing at or above the push level, and the approval was given after this
+// check started, as by a `slopcop check --mode static` run while this
+// check's reviewers hung. A check that found something, or one that started
+// after the approval, withdraws it as before.
+func keepsLaterApproval(prepared preparedCheck, approvedBefore bool, mode string, verdict review.Verdict, static staticOutcome, level string) (bool, error) {
+	if approvedBefore || mode == modeStatic || verdict.Status != review.StatusFailed {
+		return false, nil
+	}
+	if !staticPasses(static, mode, level) && staticNotRun(static, mode, level) == review.StaticRan {
+		return false, nil
+	}
+	return review.Reviewed(prepared.repoRoot, prepared.snapshot.Tree)
 }
 
 // staticFailure prints a refused or locally failed static check's code,

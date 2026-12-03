@@ -205,7 +205,11 @@ A check starts the configured reviewers; one that cannot start does not stop
 the others. A reviewer that ends without a verdict (it could not start, its
 turn was cut short, it replied empty) runs once more in a fresh session, told
 why; a timeout, an interrupt, a missing login or exhausted credits is not
-retried. If it still fails, the next unused fallback stands in for it,
+retried. Nor is a reviewer stopped for making no progress: one whose adapter
+sends no review output for 10 minutes (only status notices, such as Codex's
+"Reconnecting... waiting for network", or nothing at all) is stopped with an
+error naming the adapter's last notice. `review.timeout` holds by the wall
+clock, so a check the computer slept through ends when it wakes. If it still fails, the next unused fallback stands in for it,
 preferring another provider, while fewer than `review.minCompleted` reviewers
 (default 2, at most the number of reviewers) have finished. The report names
 which fallback stood in for which reviewer, and a failed reviewer's error
@@ -239,7 +243,20 @@ to `20m`. Only one review or override runs at a time in a checkout; separate
 worktrees do not wait for each other. A check that finds another one running
 says so in one stderr line, sends nothing, waits up to the review timeout, and
 then checks the tree as it is by then. `slopcop override` does not wait: it
-refuses, so read the running check's result before overriding. A complete review is reused when its inputs have not changed. Its inputs are the
+refuses, so read the running check's result before overriding.
+
+**When the reviewers hang.** If the review is stuck (no output for many
+minutes, the reviewer's log under the report's `logDir` not growing), tell the user.
+Then run `slopcop check --mode static --format json --base <base>` and say you
+did. A clean static check approves the tree for push (`approved: true`) even
+where reviewers are configured, so this is the way to push while they hang.
+The stuck check may end later, with a review that did not finish. It then
+leaves that static approval standing, and stderr says the tree may be pushed
+because another check approved it while it ran. It still removes the approval
+if it found something. Do not use `slopcop override` for a hang: there are no
+findings to accept.
+
+A complete review is reused when its inputs have not changed. Its inputs are the
 reviewed content, the reviewers (with their fallbacks, efforts, commands and
 minimum count), the review revision and the intent, the user's messages in the
 session. The slopcop version is not one: the review revision changes only in a
@@ -837,7 +854,14 @@ through when the latest review is of HEAD's tree, so commit the reviewed state
 first. It refuses the override joined by `;` or a newline (the push would run
 even if the override failed), with a finding id, `--root`, or a `$`, backtick, brace or glob the shell
 would expand, or with any other command between the override and the push; then run the override as its own
-command first, and push after it. Gate approval does not authorize a push the user did not request. The
+command first, and push after it. The gate refuses a line that runs
+`git commit`, or another git command that may move HEAD (`merge`, `rebase`,
+`reset`, `pull`, `checkout`, an alias), before it pushes or runs
+`gh pr create`: it would judge HEAD as it was before the commit, not what the
+push sends. This holds in every guarded repository, whatever the old HEAD's
+approval. Never write `git commit ... && git push`: commit in one command, and
+push in its own command once the committed tree is approved.
+`git checkout -b <branch>` with no start point may come before the push. Gate approval does not authorize a push the user did not request. The
 gate checks HEAD in each repository the push runs in, following `cd` and
 `git -C`. A `git push` that names its refspecs is judged on the commits it
 sends: a tag or branch whose commit the remote already has passes, as for a

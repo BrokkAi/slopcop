@@ -1,0 +1,88 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+)
+
+// The push gate runs before the hooked command line does, so it judges the
+// repository as the line finds it. A line that commits and then pushes
+// (`git commit -m x && git push`) would be judged on HEAD before the commit:
+// blocked where that HEAD was never checked, and let through, with the new
+// commit unchecked, where it was. Such a line is refused wherever the gate is
+// armed, with the same advice: run the push as its own command.
+
+// gitKeepsHead is the git subcommands that never change which commit HEAD
+// is, so a push after them sends what the gate judged. Any other subcommand,
+// an alias or an expansion among them, may commit, merge, rebase, reset or
+// check out something else first.
+var gitKeepsHead = map[string]bool{
+	"add": true, "rm": true, "mv": true, "restore": true, "status": true, "log": true, "diff": true,
+	"show": true, "fetch": true, "rev-parse": true, "branch": true, "remote": true, "ls-files": true,
+	"describe": true, "tag": true, "blame": true, "grep": true, "shortlog": true, "for-each-ref": true,
+	"cat-file": true, "merge-base": true, "rev-list": true, "ls-remote": true, "stash": true,
+	"config": true, "help": true, "version": true, "notes": true, "worktree": true, "clean": true,
+	"gc": true, "fsck": true, "lfs": true, "show-ref": true, "reflog": true, "range-diff": true,
+	"format-patch": true, "archive": true, "check-ignore": true, "check-attr": true,
+	"count-objects": true, "var": true, "submodule": true, "init": true, "clone": true, "push": true,
+}
+
+// headMoverBeforePush names the first command on a line that may change
+// HEAD before the line pushes or opens a pull request, as it is written
+// (`git commit`), or "" when none does. Commands after the last push do not
+// count, nor does a command other than git: the gate does not guess what a
+// script commits.
+func headMoverBeforePush(command string) string {
+	cmds, err := parseShell(command, false)
+	if err != nil {
+		return ""
+	}
+	mover := ""
+	for _, cmd := range cmds {
+		if len(cmd.words) == 0 {
+			continue
+		}
+		name := cmd.name()
+		if (name == "git" || name == "gh") && pushWords(name, cmd.args().vals) {
+			if mover != "" {
+				return mover
+			}
+			continue
+		}
+		if name != "git" || mover != "" {
+			continue
+		}
+		args := cmd.args()
+		i, ok := gitSubcommand(args)
+		switch {
+		case !ok:
+			mover = "git " + strings.Join(args.vals, " ")
+		case i == len(args.vals):
+		case gitKeepsHead[args.vals[i]] || newBranchHere(args.vals[i], args.vals[i+1:]):
+		default:
+			mover = "git " + args.vals[i]
+		}
+	}
+	return ""
+}
+
+// newBranchHere reports whether a checkout or switch only starts a new
+// branch at HEAD (`git checkout -b topic`, `git switch -c topic`), which
+// leaves HEAD's commit as it is.
+func newBranchHere(sub string, args []string) bool {
+	if sub != "checkout" && sub != "switch" || len(args) != 2 {
+		return false
+	}
+	switch args[0] {
+	case "-b", "-B":
+		return true
+	case "-c", "-C":
+		return sub == "switch"
+	}
+	return false
+}
+
+// commitThenPushText refuses a line that changes HEAD before it pushes.
+func commitThenPushText(mover string) string {
+	return fmt.Sprintf("slopcop: push blocked: this command line runs `%s` before it pushes, and the push gate judges the repository before the line runs, so it would judge HEAD as it was before `%s`, not what the push sends. Run the push as its own command: first the rest of the line, then, once `slopcop check` approves the committed tree, `git push` (or `gh pr create`) on its own", mover, mover)
+}

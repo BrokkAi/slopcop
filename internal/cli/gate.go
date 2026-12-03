@@ -937,7 +937,11 @@ as when a release tags a merged commit, and any other needs its own tree
 checked. A shell command line that runs
 slopcop override --reason "..." joined by && to the push passes when the latest
 review is of HEAD's tree, since the override approves that tree before the
-push runs. The hook reads its payload from stdin and blocks malformed input
+push runs. A command line that runs git commit, or another git command that
+may move HEAD (merge, rebase, reset, pull, checkout), before it pushes is
+refused wherever the gate is armed: the hook runs before the line does, so
+it would judge the HEAD the line starts from. Run the push as its own
+command. The hook reads its payload from stdin and blocks malformed input
 rather than allowing an unchecked push.`,
 		Args:          cobra.NoArgs,
 		SilenceUsage:  true,
@@ -1050,6 +1054,14 @@ func gateDecision(hook string, input gateInput) error {
 		}
 		if len(targets) > 0 {
 			roots = targets
+		}
+	}
+	// A line that commits, or otherwise moves HEAD, before it pushes would
+	// be judged on the HEAD it starts from, so it is refused wherever the
+	// gate guards the push, whatever that HEAD's approval.
+	if shellTools[input.ToolName] {
+		if mover := headMoverBeforePush(input.ToolInput.Command); mover != "" && slices.ContainsFunc(roots, gateArmed) {
+			return errors.New(commitThenPushText(mover))
 		}
 	}
 	for _, target := range roots {
