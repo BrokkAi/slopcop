@@ -1,5 +1,11 @@
+# Every path is in one of three scopes:
+#   code review      the static check and the local reviewers read it (the default)
+#   non-code review  no static policy; the reviewers read it as documentation
+#   ignore always    neither half reads it
+
 [check]
-# Only production code and its tests are checked.
+# Out of the static check. A path here is ignored always, unless
+# [review] non_code below puts it in the non-code review scope.
 exclude = [
   # The docs site's own code (astro.config.mjs, src/*.ts, components, scripts and their tests) ships and stays.
   "docs/src/content/**",   # documentation pages and their snippets (prose)
@@ -14,4 +20,14 @@ exclude = [
   "go.sum",           # generated module checksums
   "LICENSE",          # licence text
   "NOTICE",           # attribution text
+]
+
+[review]
+# Non-code review: the prose among the paths above. The reviewers check it
+# against the code it describes and for references that do not resolve.
+non_code = [
+  "docs/src/content/**",
+  "docs/README.md",
+  "/README.md",
+  "npm/README.md",
 ]
