@@ -32,7 +32,8 @@ type Usage struct {
 	OutputTokens    int64 `json:"outputTokens"`
 	ReasoningTokens int64 `json:"reasoningTokens,omitempty"`
 	// ReportedUSD is the adapter's own figure for what its sessions cost.
-	// Claude Code gives one, at its list prices even on a subscription.
+	// Claude Code gives one, at its list prices even on a subscription, and
+	// the OpenRouter reviewer adds up what OpenRouter charged.
 	ReportedUSD *float64 `json:"reportedUsd,omitempty"`
 	// RequestMultiplier is how many requests Copilot counts one prompt on
 	// the reviewer's model as, for a plan that bills by the request.

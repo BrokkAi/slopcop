@@ -203,7 +203,13 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 			prompt.WriteString(block.Text.Text)
 		}
 	}
-	reply, err := a.converse(ctx, p.SessionId, tree, prompt.String())
+	used := &spent{}
+	reply, err := a.converse(ctx, p.SessionId, tree, prompt.String(), used)
+	// The cost goes out before the result, also for a review that failed:
+	// its requests were paid for.
+	if update := used.update(); update != nil {
+		_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: *update})
+	}
 	if err != nil {
 		var requestErr *acp.RequestError
 		if errors.As(err, &requestErr) {
@@ -214,7 +220,68 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	if err = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.UpdateAgentMessageText(reply)}); err != nil {
 		return acp.PromptResponse{}, err
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: used.usage()}, nil
+}
+
+// spent adds up the usage the provider reports with each response of a
+// review, in the fields a chat completion carries. prompt_tokens counts the
+// cached tokens too, and completion_tokens the reasoning.
+type spent struct {
+	responses                                          int
+	prompt, completion, cachedRead, cachedWrite, think int
+	cost                                               float64
+	hasCost                                            bool
+}
+
+func (s *spent) add(raw []byte) {
+	var r struct {
+		Usage *struct {
+			Prompt     int      `json:"prompt_tokens"`
+			Completion int      `json:"completion_tokens"`
+			Cost       *float64 `json:"cost"`
+			PromptIn   struct {
+				Cached int `json:"cached_tokens"`
+				Write  int `json:"cache_write_tokens"`
+			} `json:"prompt_tokens_details"`
+			CompletionIn struct {
+				Reasoning int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.Usage == nil {
+		return
+	}
+	u := r.Usage
+	if u.Prompt < 0 || u.Completion < 0 || u.PromptIn.Cached < 0 || u.PromptIn.Write < 0 || u.CompletionIn.Reasoning < 0 {
+		return
+	}
+	s.responses++
+	s.prompt += u.Prompt
+	s.completion += u.Completion
+	s.cachedRead += u.PromptIn.Cached
+	s.cachedWrite += u.PromptIn.Write
+	s.think += u.CompletionIn.Reasoning
+	if u.Cost != nil && *u.Cost >= 0 {
+		s.cost += *u.Cost
+		s.hasCost = true
+	}
+}
+
+// usage is the review's token report, or nil when no response carried one.
+func (s *spent) usage() *acp.Usage {
+	if s.responses == 0 {
+		return nil
+	}
+	return &acp.Usage{InputTokens: s.prompt, OutputTokens: s.completion, TotalTokens: s.prompt + s.completion, CachedReadTokens: &s.cachedRead, CachedWriteTokens: &s.cachedWrite, ThoughtTokens: &s.think}
+}
+
+// update is the session's cost so far, or nil when the provider gave none.
+// OpenRouter's cost is in its credits, which are US dollars.
+func (s *spent) update() *acp.SessionUpdate {
+	if !s.hasCost {
+		return nil
+	}
+	return &acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: s.prompt + s.completion, Cost: &acp.Cost{Amount: s.cost, Currency: "USD"}}}
 }
 
 type toolCall struct {
@@ -228,7 +295,7 @@ type toolCall struct {
 
 // converse loops between the model and the tools until the model replies. Any
 // reply that was cut short or filtered is an error, never a verdict.
-func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snapshot, prompt string) (string, error) {
+func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snapshot, prompt string, used *spent) (string, error) {
 	messages := []any{map[string]any{"role": "user", "content": prompt}}
 	var tools []map[string]any
 	if tree != nil {
@@ -246,6 +313,7 @@ func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snaps
 		if err != nil {
 			return "", err
 		}
+		used.add(raw)
 		if a.cfg.Provider.ServerToolUse != nil {
 			if what := a.cfg.Provider.ServerToolUse(raw); what != "" {
 				return "", a.reportServerTool(ctx, session, what)

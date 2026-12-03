@@ -421,7 +421,7 @@ and valid overrides write `refs/slopcop/reviewed/<tree>`.
 The reviewers run under your own model logins, so SlopCop does not bill them.
 To show what they cost you, a check records what each reviewer's adapter
 reports at the end of its turn: the input, cached and output tokens, and, from
-Claude Code, the cost of the session. A retry's tokens are added to the first
+Claude Code and OpenRouter, the cost of the session. A retry's tokens are added to the first
 attempt's. A reused review ran no model, so it has no usage. The figures stay
 on your machine: they are in the check's [report](/checks/output-formats/#json)
 and in `last.json`, and are not part of what
@@ -430,8 +430,9 @@ and in `last.json`, and are not part of what
 The cost of a reviewer is, in this order:
 
 1. its tokens at a price you set in `review.prices`;
-2. the cost its adapter reported, which Claude Code works out at Anthropic's
-   list prices, also when you are on a plan;
+2. the cost its adapter reported: Claude Code works it out at Anthropic's
+   list prices, also when you are on a plan, and the OpenRouter reviewer adds
+   up what OpenRouter charged;
 3. its tokens at the built-in list price of its family.
 
 The built-in prices are the providers' published API prices for the model each
@@ -479,9 +480,10 @@ slopcop config set review.billing.codex metered
 
 An adapter that ends a turn without a token report, as on a timeout, leaves
 that prompt out of the counts; the reviewer's `usage.unreported` says how many
-did, and its cost is marked `partial`. The OpenRouter reviewer and the Ollama
-reviewer report less than they use: OpenRouter's tokens are not recorded yet,
-and OpenCode reports only a turn's last model call.
+did, and its cost is marked `partial`. The OpenRouter reviewer reports the cost
+OpenRouter charged for each request. The Ollama reviewer reports less than it
+used, since OpenCode gives only a turn's last model call; a local model costs
+nothing either way.
 
 ## Push approval level
 

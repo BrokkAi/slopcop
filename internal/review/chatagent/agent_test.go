@@ -81,6 +81,10 @@ type client struct {
 	mu    sync.Mutex
 	text  strings.Builder
 	kinds []string
+	// cost is the last session cost the agent sent, and usage the token
+	// report its turn ended with.
+	cost  *acp.Cost
+	usage *acp.Usage
 }
 
 func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
@@ -91,6 +95,9 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	}
 	if n.Update.ToolCall != nil {
 		c.kinds = append(c.kinds, string(n.Update.ToolCall.Kind))
+	}
+	if n.Update.UsageUpdate != nil {
+		c.cost = n.Update.UsageUpdate.Cost
 	}
 	return nil
 }
@@ -160,9 +167,10 @@ func review(t *testing.T, root, tree string, m *model, mutate func(*Config)) (*c
 	if err != nil {
 		return c, "", err
 	}
-	_, err = conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock("review")}})
+	response, err := conn.Prompt(ctx, acp.PromptRequest{SessionId: session.SessionId, Prompt: []acp.ContentBlock{acp.TextBlock("review")}})
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.usage = response.Usage
 	return c, c.text.String(), err
 }
 
@@ -915,5 +923,52 @@ func TestListChangesQuotesRecordSeparators(t *testing.T) {
 	}
 	if !strings.Contains(out, `"line1\nline2.txt"`) {
 		t.Fatalf("expected quoted filename in list_changes output, got:\n%s", out)
+	}
+}
+
+// withUsage adds the usage object OpenRouter sends with a chat completion.
+func withUsage(reply string, usage map[string]any) string {
+	var body map[string]any
+	_ = json.Unmarshal([]byte(reply), &body)
+	body["usage"] = usage
+	data, _ := json.Marshal(body)
+	return string(data)
+}
+
+// TestUsageIsAddedAcrossTheReviewsRequests checks that the reviewer reports
+// what every request of its review used and cost, not only the last one.
+func TestUsageIsAddedAcrossTheReviewsRequests(t *testing.T) {
+	root, tree, _, _ := repoTree(t)
+	m := &model{replies: []string{
+		withUsage(call("list_files", nil), map[string]any{"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020, "cost": 0.002,
+			"prompt_tokens_details": map[string]any{"cached_tokens": 0, "cache_write_tokens": 900}, "completion_tokens_details": map[string]any{"reasoning_tokens": 5}}),
+		withUsage(stop("No findings."), map[string]any{"prompt_tokens": 1500, "completion_tokens": 30, "total_tokens": 1530, "cost": 0.001,
+			"prompt_tokens_details": map[string]any{"cached_tokens": 900}}),
+	}}
+	c, _, err := review(t, root, tree, m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := c.usage
+	if u == nil || u.InputTokens != 2500 || u.OutputTokens != 50 || u.TotalTokens != 2550 || *u.CachedReadTokens != 900 || *u.CachedWriteTokens != 900 || *u.ThoughtTokens != 5 {
+		t.Fatalf("%+v", u)
+	}
+	if c.cost == nil || c.cost.Currency != "USD" || c.cost.Amount < 0.0029999 || c.cost.Amount > 0.0030001 {
+		t.Fatalf("%+v", c.cost)
+	}
+	// A provider that reports no usage leaves both out.
+	if c, _, err = review(t, root, tree, &model{}, nil); err != nil || c.usage != nil || c.cost != nil {
+		t.Fatalf("%+v %+v %v", c.usage, c.cost, err)
+	}
+}
+
+// TestAFailedReviewStillReportsItsCost checks that the requests of a review
+// that ends without a verdict are not lost: they were paid for.
+func TestAFailedReviewStillReportsItsCost(t *testing.T) {
+	root, tree, _, _ := repoTree(t)
+	m := &model{replies: []string{withUsage(stop(""), map[string]any{"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10, "cost": 0.5})}}
+	c, _, err := review(t, root, tree, m, nil)
+	if err == nil || c.cost == nil || c.cost.Amount != 0.5 {
+		t.Fatalf("%+v %v", c.cost, err)
 	}
 }
