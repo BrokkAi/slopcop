@@ -203,7 +203,11 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 			prompt.WriteString(block.Text.Text)
 		}
 	}
-	reply, err := a.converse(ctx, p.SessionId, tree, prompt.String())
+	used := &spent{}
+	reply, err := a.converse(ctx, p.SessionId, tree, prompt.String(), used)
+	// What the requests used goes out before the result, also for a review
+	// that failed: its requests were paid for, and an error carries no usage.
+	a.sendUsage(ctx, p.SessionId, used)
 	if err != nil {
 		var requestErr *acp.RequestError
 		if errors.As(err, &requestErr) {
@@ -214,7 +218,123 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	if err = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.UpdateAgentMessageText(reply)}); err != nil {
 		return acp.PromptResponse{}, err
 	}
-	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: used.usage()}, nil
+}
+
+// spent adds up the usage the provider reports with each response of a
+// review, in the fields a chat completion carries. prompt_tokens counts the
+// cached tokens too, and completion_tokens the reasoning.
+type spent struct {
+	// calls counts the requests the provider may charge for: each one sent,
+	// less those it refused. responses counts those answered with a usage
+	// report, and costed those answered with a cost.
+	calls, responses, costed                           int
+	prompt, completion, cachedRead, cachedWrite, think int
+	cost                                               float64
+}
+
+// UsageMetaKey names the entry the agent adds to a usage update's _meta: a
+// UsageMeta. A prompt that fails returns no usage, so this is the only way
+// the requests of a failed review reach the client.
+const UsageMetaKey = "slopcop"
+
+// UsageMeta is what the review's requests have used so far.
+type UsageMeta struct {
+	Usage *acp.Usage `json:"usage,omitempty"`
+	// Partial is set when a response came without a usage report, or without
+	// a cost when others had one, so the sums leave that request out.
+	Partial bool `json:"partial,omitempty"`
+}
+
+// ReadUsageMeta returns the UsageMeta in a usage update's _meta, or nil.
+func ReadUsageMeta(meta map[string]any) *UsageMeta {
+	raw, ok := meta[UsageMetaKey]
+	if !ok {
+		return nil
+	}
+	data, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var m UsageMeta
+	if json.Unmarshal(data, &m) != nil {
+		return nil
+	}
+	return &m
+}
+
+func (s *spent) add(raw []byte) {
+	var r struct {
+		Usage *struct {
+			Prompt     int      `json:"prompt_tokens"`
+			Completion int      `json:"completion_tokens"`
+			Cost       *float64 `json:"cost"`
+			PromptIn   struct {
+				Cached int `json:"cached_tokens"`
+				Write  int `json:"cache_write_tokens"`
+			} `json:"prompt_tokens_details"`
+			CompletionIn struct {
+				Reasoning int `json:"reasoning_tokens"`
+			} `json:"completion_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.Usage == nil {
+		return
+	}
+	u := r.Usage
+	if u.Prompt < 0 || u.Completion < 0 || u.PromptIn.Cached < 0 || u.PromptIn.Write < 0 || u.CompletionIn.Reasoning < 0 {
+		return
+	}
+	s.responses++
+	s.prompt += u.Prompt
+	s.completion += u.Completion
+	s.cachedRead += u.PromptIn.Cached
+	s.cachedWrite += u.PromptIn.Write
+	s.think += u.CompletionIn.Reasoning
+	if u.Cost != nil && *u.Cost >= 0 {
+		s.cost += *u.Cost
+		s.costed++
+	}
+}
+
+// usage is the review's token report, or nil when no response carried one.
+func (s *spent) usage() *acp.Usage {
+	if s.responses == 0 {
+		return nil
+	}
+	return &acp.Usage{InputTokens: s.prompt, OutputTokens: s.completion, TotalTokens: s.prompt + s.completion, CachedReadTokens: &s.cachedRead, CachedWriteTokens: &s.cachedWrite, ThoughtTokens: &s.think}
+}
+
+// partial says whether the sums leave a request out: one still in flight or
+// whose response never arrived, one whose response had no usage report, or
+// one with no cost when another's had one.
+func (s *spent) partial() bool {
+	return s.responses < s.calls || s.costed > 0 && s.costed < s.calls
+}
+
+// update is what the session has used so far, with its cost when the provider
+// gave one, or nil when no response carried a usage report. OpenRouter's cost
+// is in its credits, which are US dollars.
+func (s *spent) update() *acp.SessionUpdate {
+	if s.responses == 0 {
+		return nil
+	}
+	u := &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: s.prompt + s.completion,
+		Meta: map[string]any{UsageMetaKey: UsageMeta{Usage: s.usage(), Partial: s.partial()}}}
+	if s.costed > 0 {
+		u.Cost = &acp.Cost{Amount: s.cost, Currency: "USD"}
+	}
+	return &acp.SessionUpdate{UsageUpdate: u}
+}
+
+// sendUsage tells the client what the review's requests have used so far. It
+// goes out around every request, not only at the end: a reviewer that runs
+// out of time is killed mid-request, and what it had used by then is all the
+// client will know.
+func (a *agent) sendUsage(ctx context.Context, session acp.SessionId, used *spent) {
+	if update := used.update(); update != nil {
+		_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: session, Update: *update})
+	}
 }
 
 type toolCall struct {
@@ -228,7 +348,7 @@ type toolCall struct {
 
 // converse loops between the model and the tools until the model replies. Any
 // reply that was cut short or filtered is an error, never a verdict.
-func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snapshot, prompt string) (string, error) {
+func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snapshot, prompt string, used *spent) (string, error) {
 	messages := []any{map[string]any{"role": "user", "content": prompt}}
 	var tools []map[string]any
 	if tree != nil {
@@ -242,10 +362,12 @@ func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snaps
 		sendBudget = a.cfg.SendBudget
 	}
 	for round := range maxRounds {
-		raw, err := a.complete(ctx, messages, tools, &sendBudget)
+		raw, err := a.complete(ctx, session, messages, tools, &sendBudget, used)
 		if err != nil {
 			return "", err
 		}
+		used.add(raw)
+		a.sendUsage(ctx, session, used)
 		if a.cfg.Provider.ServerToolUse != nil {
 			if what := a.cfg.Provider.ServerToolUse(raw); what != "" {
 				return "", a.reportServerTool(ctx, session, what)
@@ -353,7 +475,7 @@ func (a *agent) reportServerTool(ctx context.Context, session acp.SessionId, wha
 
 // complete sends one chat request, charging its size to sendBudget, and
 // returns the response body.
-func (a *agent) complete(ctx context.Context, messages []any, tools []map[string]any, sendBudget *int) ([]byte, error) {
+func (a *agent) complete(ctx context.Context, session acp.SessionId, messages []any, tools []map[string]any, sendBudget *int, used *spent) ([]byte, error) {
 	body := make(map[string]any, len(a.cfg.Provider.Request)+4)
 	for k, v := range a.cfg.Provider.Request {
 		body[k] = v
@@ -381,6 +503,11 @@ func (a *agent) complete(ctx context.Context, messages []any, tools []map[string
 	if a.cfg.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+a.cfg.Key)
 	}
+	// Once sent, the provider may charge for the request whether or not its
+	// response arrives, so it counts from here, and the client hears that the
+	// usage so far leaves one request out.
+	used.calls++
+	a.sendUsage(ctx, session, used)
 	resp, err := a.http.Do(req)
 	if err != nil {
 		var urlErr *url.Error
@@ -403,6 +530,8 @@ func (a *agent) complete(ctx context.Context, messages []any, tools []map[string
 		raw = bytes.ReplaceAll(raw, []byte(a.cfg.Key), []byte("[api key]"))
 	}
 	if resp.StatusCode != http.StatusOK {
+		// A request the provider refused is not one it charges for.
+		used.calls--
 		return nil, a.statusError(resp.StatusCode, raw)
 	}
 	return raw, nil

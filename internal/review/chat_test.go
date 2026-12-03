@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/review/chatagent"
@@ -105,6 +106,10 @@ type chatServer struct {
 	auth   []string
 	reply  string
 	status int
+	// usage, when set, is the usage object of the first response, and hang
+	// makes the second request wait until the client gives up.
+	usage map[string]any
+	hang  bool
 }
 
 func (s *chatServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -122,8 +127,18 @@ func (s *chatServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(s.bodies) == 1 {
 		args, _ := json.Marshal(map[string]string{"path": "change.txt"})
-		out, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "read_file", "arguments": string(args)}}}}}}})
+		body := map[string]any{"choices": []any{map[string]any{"finish_reason": "tool_calls", "message": map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "read_file", "arguments": string(args)}}}}}}}
+		if s.usage != nil {
+			body["usage"] = s.usage
+		}
+		out, _ := json.Marshal(body)
 		_, _ = w.Write(out)
+		return
+	}
+	if s.hang {
+		s.mu.Unlock()
+		<-r.Context().Done()
+		s.mu.Lock()
 		return
 	}
 	_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"No findings."},"finish_reason":"stop"}]}`)
@@ -524,5 +539,57 @@ func TestOnlyTheChatAgentGetsItsKey(t *testing.T) {
 	}
 	if got := reviewerEnvironment(OpenRouter, "/repo", "/data", slices.Clone(env)); !slices.Contains(got, env[0]) {
 		t.Errorf("the OpenRouter agent lost its key: %v", got)
+	}
+}
+
+// TestAFailedOpenRouterReviewKeepsWhatItUsed covers a review whose requests
+// were paid for and whose reply was no verdict, on both attempts: the prompt
+// fails without a usage report, so the tokens come with the cost the agent
+// sends as it goes, and a price the user set still applies to them.
+func TestAFailedOpenRouterReviewKeepsWhatItUsed(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "sk-test")
+	root, c, store := reviewRepo(t)
+	server := &chatServer{reply: `{"choices":[{"message":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":10,"total_tokens":1010,"cost":0.25}}`}
+	settings := chatSettings(realChatAdapter(t, server))
+	v := Run(context.Background(), store, c, Options{Root: root, Settings: settings})
+	r := v.Reviewers[0]
+	if v.Status != StatusFailed || r.FirstError == "" || len(server.got()) != 2 {
+		t.Fatalf("%+v, %d requests", r, len(server.got()))
+	}
+	u := r.Usage
+	if u == nil || u.Prompts != 2 || u.Unreported != 0 || u.InputTokens != 2000 || u.OutputTokens != 20 || u.ReportedUSD == nil || !near(*u.ReportedUSD, 0.5) || u.Partial {
+		t.Fatalf("%+v", u)
+	}
+	if r.Cost == nil || r.Cost.Source != CostReported || !near(r.Cost.USD, 0.5) || r.Cost.Partial || r.Billing != BillingMetered {
+		t.Fatalf("%+v %q", r.Cost, r.Billing)
+	}
+	// A price set for the model applies to the failed attempts' tokens.
+	settings.Prices = PriceTable{chatTestModel: {Input: 100, Output: 1000}}
+	if got := r.price(settings.Prices); got == nil || got.Source != CostConfigured || !near(got.USD, 0.22) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// TestATimedOutOpenRouterReviewKeepsItsFinishedRequests covers a reviewer
+// killed on its timeout while a request is in flight: the request that had
+// finished was paid for, so its tokens and cost stay, marked as part of what
+// the review used.
+func TestATimedOutOpenRouterReviewKeepsItsFinishedRequests(t *testing.T) {
+	t.Setenv("OPENROUTER_API_KEY", "sk-test")
+	root, c, store := reviewRepo(t)
+	server := &chatServer{hang: true, usage: map[string]any{"prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010, "cost": 0.25}}
+	settings := chatSettings(realChatAdapter(t, server))
+	settings.Timeout = 5 * time.Second
+	v := Run(context.Background(), store, c, Options{Root: root, Settings: settings})
+	r := v.Reviewers[0]
+	if v.Status != StatusFailed || r.FirstError != "" || len(server.got()) != 2 {
+		t.Fatalf("%+v, %d requests", r, len(server.got()))
+	}
+	u := r.Usage
+	if u == nil || u.Prompts != 1 || u.Unreported != 0 || u.InputTokens != 1000 || u.OutputTokens != 10 || !u.Partial {
+		t.Fatalf("%+v", u)
+	}
+	if r.Cost == nil || r.Cost.Source != CostReported || !near(r.Cost.USD, 0.25) || !r.Cost.Partial {
+		t.Fatalf("%+v", r.Cost)
 	}
 }

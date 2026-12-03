@@ -223,6 +223,24 @@ type Review struct {
 	Models map[string]string `json:"models,omitempty"`
 	// DSH holds settings for the dsh adapter's default command.
 	DSH *DSH `json:"dsh,omitempty"`
+	// Prices are the user's own prices for what a review costs, by model
+	// id, family or adapter. One applies over an adapter's own figure and
+	// over the built-in list prices.
+	Prices map[string]Price `json:"prices,omitempty"`
+	// Billing says, by adapter, how the login pays: metered, subscription
+	// or local.
+	Billing map[string]string `json:"billing,omitempty"`
+}
+
+// Price is what a model costs, in US dollars: per million tokens, and per
+// prompt for a plan that bills by the request. A cache price left out is the
+// input price.
+type Price struct {
+	Input       float64  `json:"input,omitempty"`
+	CachedRead  *float64 `json:"cachedRead,omitempty"`
+	CachedWrite *float64 `json:"cachedWrite,omitempty"`
+	Output      float64  `json:"output,omitempty"`
+	Request     float64  `json:"request,omitempty"`
 }
 
 // DSH configures the default dsh command without replacing it, so its
@@ -234,7 +252,7 @@ type DSH struct {
 
 // Empty reports whether no review setting is set.
 func (r *Review) Empty() bool {
-	return r == nil || len(r.Reviewers) == 0 && len(r.Fallbacks) == 0 && r.Timeout == "" && r.MinCompleted == 0 && len(r.Adapters) == 0 && r.Provider == "" && r.LegacyOllamaModel == "" && len(r.Models) == 0 && (r.DSH == nil || r.DSH.APIKeyFile == "")
+	return r == nil || len(r.Reviewers) == 0 && len(r.Fallbacks) == 0 && r.Timeout == "" && r.MinCompleted == 0 && len(r.Adapters) == 0 && r.Provider == "" && r.LegacyOllamaModel == "" && len(r.Models) == 0 && (r.DSH == nil || r.DSH.APIKeyFile == "") && len(r.Prices) == 0 && len(r.Billing) == 0
 }
 
 // DSHKeyFile is the configured DeepSeek key file, or empty.

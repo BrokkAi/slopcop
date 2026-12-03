@@ -98,6 +98,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		stillOverridden(previous.PromptOverrides, overrides) {
 		v = previous.Verdict
 		v.Reused = true
+		v.Reviewers = withoutUsage(v.Reviewers)
 		v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 		v.applyOverrides(overrides, accepted)
 		// Its round is of the branch it ran on; reused on another branch,
@@ -121,6 +122,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		stillOverridden(previous.PromptOverrides, overrides) {
 		v = previous.Verdict
 		v.Reused = true
+		v.Reviewers = withoutUsage(v.Reviewers)
 		v.settleOverrides(opts.Root)
 		save()
 		return v
@@ -161,6 +163,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		return v
 	}
 	v.Reviewers = p.run(order)
+	settle(v.Reviewers, opts.Settings)
 	v.DurationsMs = p.durations
 	v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 	v.applyOverrides(overrides, accepted)

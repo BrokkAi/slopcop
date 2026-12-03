@@ -404,6 +404,16 @@ func TestOllamaReviewerRetriesAProseReply(t *testing.T) {
 	if v.Status != StatusClean || !strings.Contains(v.Reviewers[0].FirstError, "not a verdict") {
 		t.Fatalf("%+v", v)
 	}
+	// OpenCode reports each turn's last model call, so the two attempts' usage
+	// is marked as part of what the model used, and so is the cost: free at the
+	// list price, on a local model.
+	r := v.Reviewers[0]
+	if r.Usage == nil || r.Usage.Prompts != 2 || r.Usage.InputTokens != 2000 || !r.Usage.Partial {
+		t.Fatalf("%+v", r.Usage)
+	}
+	if r.Cost == nil || r.Cost.USD != 0 || !r.Cost.Partial || r.Billing != BillingLocal {
+		t.Fatalf("%+v %q", r.Cost, r.Billing)
+	}
 }
 
 func TestOllamaReviewerReportsFindings(t *testing.T) {

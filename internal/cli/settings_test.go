@@ -205,3 +205,70 @@ func TestReviewSkippedReasonNamesTheFallback(t *testing.T) {
 		}
 	}
 }
+
+// TestConfigPricesAndBilling covers the settings that say what a review
+// costs: a price by model, family or adapter, and how an adapter's login pays.
+func TestConfigPricesAndBilling(t *testing.T) {
+	var cfg config.Config
+	for key, value := range map[string]string{
+		"review.prices.sonnet":    "input=two",
+		"review.prices.":          "input=1",
+		"review.billing.claude":   "free",
+		"review.billing.sonnet":   "metered",
+		"review.prices.my model":  "input=1",
+		"review.prices.gpt-6-sol": "inputs=1",
+	} {
+		if err := setConfigValue(&cfg, key, value); err == nil {
+			t.Fatalf("accepted %s=%s", key, value)
+		}
+	}
+	if got, err := configValue(cfg, "review.prices.sonnet"); err != nil || got != "input=2,cachedRead=0.1,cachedWrite=2.5,output=10 (not set; the list price on "+review.ListPricesDate+")" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := configValue(cfg, "review.prices.kimi"); err != nil || got != "(not set)" {
+		t.Fatalf("%q %v", got, err)
+	}
+	// A model id holds dots and slashes.
+	for key, value := range map[string]string{"review.prices.sonnet": "input=3,output=15", "review.prices.vendor/model-1.5": "input=0.5,cachedRead=0.05,output=2", "review.prices.copilot": "request=0.04", "review.billing.claude": "subscription"} {
+		if err := setConfigValue(&cfg, key, value); err != nil {
+			t.Fatal(err)
+		}
+		want := value
+		if got, err := configValue(cfg, key); err != nil || got != want {
+			t.Fatalf("%s: %q %v", key, got, err)
+		}
+	}
+	table, err := configValue(cfg, "review.prices")
+	if err != nil || !strings.Contains(table, "sonnet input=3,output=15 (set)\n") || !strings.Contains(table, "copilot request=0.04 (set)\n") || !strings.Contains(table, "terra input=1,cachedRead=0.05,cachedWrite=1.25,output=5 (list price on "+review.ListPricesDate+")") || strings.Contains(table, "sonnet input=2") {
+		t.Fatalf("%q %v", table, err)
+	}
+	settings, err := reviewSettings(cfg, 0)
+	if err != nil || settings.Prices["sonnet"].Output != 15 || *settings.Prices["vendor/model-1.5"].CachedRead != 0.05 || settings.Prices["copilot"].Request != 0.04 || settings.Billing["claude"] != review.BillingSubscription {
+		t.Fatalf("%+v %v", settings, err)
+	}
+	if got, err := configValue(cfg, "review.billing.copilot"); err != nil || got != "subscription (not set)" {
+		t.Fatalf("%q %v", got, err)
+	}
+	if got, err := configValue(cfg, "review.billing.codex"); err != nil || !strings.HasPrefix(got, "(not set") {
+		t.Fatalf("%q %v", got, err)
+	}
+	for _, key := range []string{"review.prices.sonnet", "review.prices.vendor/model-1.5", "review.prices.copilot", "review.billing.claude"} {
+		if err := unsetConfigValue(&cfg, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cfg.Review != nil {
+		t.Fatalf("empty review section kept: %+v", cfg.Review)
+	}
+	// A hand-edited config is checked when a review reads it.
+	negative := -1.0
+	if _, err := reviewSettings(config.Config{Review: &config.Review{Prices: map[string]config.Price{"sonnet": {CachedRead: &negative}}}}, 0); err == nil || !strings.Contains(err.Error(), "review.prices.sonnet") {
+		t.Fatal(err)
+	}
+	if _, err := reviewSettings(config.Config{Review: &config.Review{Billing: map[string]string{"claude": "free"}}}, 0); err == nil || !strings.Contains(err.Error(), "review.billing.claude") {
+		t.Fatal(err)
+	}
+	if _, err := reviewSettings(config.Config{Review: &config.Review{Billing: map[string]string{"sonnet": "metered"}}}, 0); err == nil || !strings.Contains(err.Error(), "review.billing.sonnet") {
+		t.Fatal(err)
+	}
+}

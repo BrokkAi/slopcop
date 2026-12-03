@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,7 +17,7 @@ import (
 )
 
 // configKeys lists settings supported by the config command.
-const configKeys = "mode, review.reviewers, review.fallbacks, review.timeout, review.minCompleted, review.provider, review.models.ollama, review.models.openrouter, review.dsh.apiKeyFile"
+const configKeys = "mode, review.reviewers, review.fallbacks, review.timeout, review.minCompleted, review.provider, review.models.ollama, review.models.openrouter, review.dsh.apiKeyFile, review.prices.<model, family or adapter>, review.billing.<adapter>"
 
 // dshKeyFileKey names the file dsh reads the DeepSeek API key from.
 const dshKeyFileKey = "review.dsh.apiKeyFile"
@@ -28,6 +30,48 @@ func modelKey(key string) (review.Family, bool) {
 		return "", false
 	}
 	return review.Family(name), true
+}
+
+// pricesKey lists every price a check would use.
+const pricesKey = "review.prices"
+
+// priceKey returns the name of a review.prices.<name> key: a model id, a
+// family or an adapter. A model id may hold dots and slashes.
+func priceKey(key string) (string, bool) {
+	name, ok := strings.CutPrefix(key, pricesKey+".")
+	if !ok || name == "" || strings.ContainsAny(name, " \t\n") {
+		return "", false
+	}
+	return name, true
+}
+
+// billingKey returns the adapter of a review.billing.<adapter> key.
+func billingKey(key string) (string, bool) {
+	name, ok := strings.CutPrefix(key, "review.billing.")
+	if !ok || !slices.Contains(review.BillingAdapters(), name) {
+		return "", false
+	}
+	return name, true
+}
+
+// priceTable lists the prices in effect: the user's, then the list price of
+// each family the user has not priced.
+func priceTable(cfg config.Config) string {
+	var lines []string
+	configured := map[string]config.Price{}
+	if cfg.Review != nil {
+		configured = cfg.Review.Prices
+	}
+	for _, name := range slices.Sorted(maps.Keys(configured)) {
+		lines = append(lines, fmt.Sprintf("%s %s (set)", name, review.Price(configured[name])))
+	}
+	list := review.ListPrices()
+	for _, name := range slices.Sorted(maps.Keys(list)) {
+		if _, ok := configured[name]; !ok {
+			lines = append(lines, fmt.Sprintf("%s %s (list price on %s)", name, list[name], review.ListPricesDate))
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // movedKey reports a key that an unreleased build used, naming its new key.
@@ -121,7 +165,29 @@ func configValue(cfg config.Config, key string) (string, error) {
 		}
 		return "(not set)", nil
 	}
+	if name, ok := priceKey(key); ok {
+		if cfg.Review != nil {
+			if p, set := cfg.Review.Prices[name]; set {
+				return review.Price(p).String(), nil
+			}
+		}
+		if p, listed := review.ListPrices()[name]; listed {
+			return fmt.Sprintf("%s (not set; the list price on %s)", p, review.ListPricesDate), nil
+		}
+		return "(not set)", nil
+	}
+	if adapter, ok := billingKey(key); ok {
+		if cfg.Review != nil && cfg.Review.Billing[adapter] != "" {
+			return cfg.Review.Billing[adapter], nil
+		}
+		if b := review.BillingFor(adapter, nil); b != "" {
+			return b + " (not set)", nil
+		}
+		return "(not set; this adapter takes a plan or an API key)", nil
+	}
 	switch key {
+	case pricesKey:
+		return priceTable(cfg), nil
 	case "gate.blockOn":
 		path, err := config.Path()
 		if err != nil {
@@ -194,6 +260,30 @@ func setConfigValue(cfg *config.Config, key, value string) error {
 			r.Models = map[string]string{}
 		}
 		r.Models[string(family)] = value
+		return nil
+	}
+	if name, ok := priceKey(key); ok {
+		p, err := review.ParsePrice(value)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q: %w", key, value, err)
+		}
+		r := ensureReview(cfg)
+		if r.Prices == nil {
+			r.Prices = map[string]config.Price{}
+		}
+		r.Prices[name] = config.Price(p)
+		return nil
+	}
+	if adapter, ok := billingKey(key); ok {
+		billing, err := review.ParseBilling(value)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q: %w", key, value, err)
+		}
+		r := ensureReview(cfg)
+		if r.Billing == nil {
+			r.Billing = map[string]string{}
+		}
+		r.Billing[adapter] = billing
 		return nil
 	}
 	switch key {
@@ -281,6 +371,18 @@ func unsetConfigValue(cfg *config.Config, key string) error {
 	if family, ok := modelKey(key); ok {
 		if cfg.Review != nil {
 			delete(cfg.Review.Models, string(family))
+			if cfg.Review.Empty() {
+				cfg.Review = nil
+			}
+		}
+		return nil
+	}
+	name, isPrice := priceKey(key)
+	adapter, isBilling := billingKey(key)
+	if isPrice || isBilling {
+		if cfg.Review != nil {
+			delete(cfg.Review.Prices, name)
+			delete(cfg.Review.Billing, adapter)
 			if cfg.Review.Empty() {
 				cfg.Review = nil
 			}

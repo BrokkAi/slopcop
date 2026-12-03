@@ -152,6 +152,11 @@ func TestAFailedReportChangesNothing(t *testing.T) {
 	// A report may add at most its timeout to the check. The check itself
 	// is timed, not assumed, so a slow machine does not fail the bound.
 	quietTook := time.Since(quietStarted)
+	// The checks below reuse that review, and a reused review has no usage:
+	// it ran no model. So the report to match is a reused one too.
+	if code, out, _ := runCLI(t, "check", "--root", repo, "--service", quiet.URL, "--format", "json"); code == wantCode {
+		wantOut = out
+	}
 	want := volatile.ReplaceAllString(wantOut, "")
 	original := reviewReportTimeout
 	reviewReportTimeout = time.Second

@@ -6,8 +6,9 @@ sidebar:
 ---
 
 The CLI stores settings in the user config. `slopcop config get|set|unset`
-manages `mode`, `review.reviewers`, `review.fallbacks`, `review.timeout`, and
-`review.minCompleted`. Adapter commands are
+manages `mode`, `review.reviewers`, `review.fallbacks`, `review.timeout`,
+`review.minCompleted`, and the [prices](#what-a-review-costs) a review's cost
+is worked out from. Adapter commands are
 edited in the config file.
 
 ## Precedence
@@ -414,6 +415,80 @@ unarchive <id>` restores it), Claude deletes it and Copilot closes it. Cleanup i
 adapter does not support it, and a failed cleanup never affects the review. Checks that
 approve the tree (see [Exit codes](/checks/exit-codes/#which-results-approve-the-tree))
 and valid overrides write `refs/slopcop/reviewed/<tree>`.
+
+## What a review costs
+
+The reviewers run under your own model logins, so SlopCop does not bill them.
+To show what they cost you, a check records what each reviewer's adapter
+reports at the end of its turn: the input, cached and output tokens, and, from
+Claude Code and OpenRouter, the cost of the session. A retry's tokens are added to the first
+attempt's. A reused review ran no model, so it has no usage. The figures stay
+on your machine: they are in the check's [report](/checks/output-formats/#json)
+and in `last.json`, and are not part of what
+[review tracking](/account/privacy/) sends.
+
+The cost of a reviewer is, in this order:
+
+1. its tokens at a price you set in `review.prices`;
+2. the cost its adapter reported: Claude Code works it out at Anthropic's
+   list prices, also when you are on a plan, and the OpenRouter reviewer adds
+   up what OpenRouter charged;
+3. its tokens at the built-in list price of its family.
+
+The built-in prices are the providers' published API prices for the model each
+default family reviews on (`terra`, `sol`, `flash`, `haiku`, `sonnet`, `opus`),
+read on the date `slopcop config get review.prices` prints with them; `ollama`
+is free. The opt-in hosted families have none, and neither does a Copilot
+reviewer on Auto, since Copilot picks its model. A reviewer with tokens and no
+price is listed as unpriced, never counted as free.
+
+Set your own price when the list price is not what you pay, such as a
+negotiated rate or a newer model. A price is in US dollars per million tokens,
+named by model id, family or adapter; the most specific one applies. A cache
+price you leave out is the input price.
+
+```bash
+slopcop config get review.prices
+slopcop config set review.prices.sonnet input=2,cachedRead=0.1,cachedWrite=2.5,output=10
+slopcop config set review.prices.gpt-6.1-sol input=2,cachedRead=0.1,output=10
+slopcop config unset review.prices.sonnet
+```
+
+GitHub Copilot bills its AI credits by the token at each model's published
+rate, so a Copilot reviewer is costed like any other, from the tokens Copilot
+CLI reports. A Copilot plan that still bills by the request counts each prompt
+times the model's multiplier instead. Price that with `request`, the price of
+one request, under the `copilot` adapter; SlopCop reads the multiplier from
+Copilot's model list:
+
+```bash
+slopcop config set review.prices.copilot request=0.04
+```
+
+A cost at list prices is what the usage would cost on a metered API key. On a
+plan with an allowance it is not what you paid, so each reviewer also says how
+its login pays, as `billing`: `metered`, `subscription` or `local`. dsh, Kimi
+and OpenRouter are always `metered`, Copilot is `subscription`, and Ollama is
+`local`. Claude Code, Codex, Grok and Antigravity take either a plan or an API
+key, and SlopCop does not look at which, so theirs is left out until you say,
+by adapter, at `review.billing.<codex|dsh|claude|copilot|antigravity|kimi|grok|opencode|openrouter>`:
+
+```bash
+slopcop config set review.billing.claude subscription
+slopcop config set review.billing.codex metered
+```
+
+An adapter that ends a turn without a token report, as on a timeout, leaves
+that prompt out of the counts; the reviewer's `usage.unreported` says how many
+did, and its cost is marked `partial`. So is the cost of a reviewer that ran
+twice when the adapter gave a cost for one attempt alone. The OpenRouter
+reviewer reports the tokens and the cost OpenRouter charged for each request,
+also for a review that failed or ran out of time; a request whose response
+never arrived, or came back without them, makes the sum `partial`. The Ollama
+reviewer reports less than it used, since OpenCode gives only a turn's last
+model call: its `usage` and any cost are marked `partial`, and a local model
+costs nothing either way. When no reviewer has a figure, the review shows no
+total, and its `cost.priced` is `0`.
 
 ## Push approval level
 
