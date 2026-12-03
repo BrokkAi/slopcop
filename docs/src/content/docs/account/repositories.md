@@ -78,6 +78,27 @@ only a person turns it back on.
 
 `--add-repository` is no longer needed; a check still accepts it.
 
+## Where a workspace's repositories come from
+
+A workspace's owner or a manager can list the sources its repositories may
+come from, on the **Repository sources** tab of the workspace's settings in
+the web app. Each line is a provider and an owner, such as `github:acme`, or a
+provider, owner and name, such as `gitlab:acme/platform-*`, where `*` stands
+for any characters. An empty list, the default, takes repositories from
+anywhere.
+
+Once the list has an entry, SlopCop adds no other repository to that
+workspace: not from a check, `slopcop enable`, a provider connection, the web
+app, or an agent's MCP check or audit. Such a check exits `4` with
+`repository_not_allowed`; its message names the workspace and its sources, and
+nothing is added, checked or charged. Check the repository in another
+workspace with `--workspace` (or `slopcop workspace map` in the checkout), or
+ask the workspace's owner or a manager to add its source.
+
+Setting the list removes nothing. A repository the workspace already had keeps
+being checked; the Repository sources tab lists it as from elsewhere, with a
+button for the owner to disable it.
+
 ## Active and disabled
 
 Every repository a workspace has is **active** or **disabled**. Repositories

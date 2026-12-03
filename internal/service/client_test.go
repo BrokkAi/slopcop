@@ -551,6 +551,7 @@ func TestCheckReadsAMatchToAnEarlierIgnore(t *testing.T) {
 func TestOnlyPersonCodesNeedAPerson(t *testing.T) {
 	for code, want := range map[string]bool{
 		"repository_add_unconfirmed": true,
+		"repository_not_allowed":     true,
 		"insufficient_credits":       true,
 		"auth_expired":               true,
 		"bitbucket_not_added":        true,

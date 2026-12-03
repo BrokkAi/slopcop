@@ -231,6 +231,7 @@ refusal: signing in (`auth_required`, `auth_expired`), access to the repository
 `gitlab_not_connected`, `gitlab_login_required`, `bitbucket_not_connected`,
 `bitbucket_not_added`, `no_access`), credits (`insufficient_credits`), what the
 workspace checks (`repository_disabled`, `repository_add_unconfirmed`,
+`repository_not_allowed`,
 `workspace_repository_limit_reached`, `active_repository_limit_reached`,
 `owner_required`), or something only the browser can do (`browser_required`).
 The CLI exits `4` with `repository_disabled` itself when the workspace has

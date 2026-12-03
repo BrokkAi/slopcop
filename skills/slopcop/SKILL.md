@@ -433,6 +433,7 @@ the usual codes mean:
 | `repository_disabled` | The workspace has the repository disabled, by a person or past its active limit. Do not re-enable or re-add it; run `slopcop whoami` to name that workspace, and tell the user that only a person can turn it back on. |
 | `workspace_not_found` | Pick a name from `slopcop workspace list`. |
 | `repository_add_unconfirmed` | An older slopcop reached a repository the workspace does not have without adding it. Update slopcop and check again. |
+| `repository_not_allowed` | The workspace takes repositories only from the sources its owner or a manager listed, and this one is not among them, so it was not added and nothing was checked. Do not retry, and do not move the checkout to another workspace yourself. Tell the user the workspace and sources the message names, and that they can check it in another workspace (`--workspace`, listed by `slopcop workspace list`) or have the workspace's owner or a manager add its source. |
 | `client_outdated` | This slopcop is older than the service accepts. Upgrade it (the install channel's upgrade command), then run the check again. |
 | `service_unavailable` | Retry; the service is unavailable. |
 | `service_unreachable` | The CLI got no answer from the service, usually because the network is down. Check the connection, then run the same command again. |
