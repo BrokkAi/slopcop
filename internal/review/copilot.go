@@ -309,6 +309,14 @@ func (s *runner) prepareCopilot(root, model string) error {
 		}
 	}
 	s.result.Model = model
+	if o := configOption(options, "model"); o != nil {
+		// Copilot lists Auto twice, and only one entry has the multiplier.
+		for _, c := range choices(o) {
+			if string(c.Value) == model && s.multiplier == nil {
+				s.multiplier = copilotMultiplier(c)
+			}
+		}
+	}
 	return nil
 }
 

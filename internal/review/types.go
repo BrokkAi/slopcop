@@ -114,6 +114,11 @@ type Settings struct {
 	// DeepSeek API key. The default dsh command passes it with
 	// --api-key-file; a configured dsh command is used as written.
 	DSHKeyFile string
+	// Prices are the user's own prices, by model id, family or adapter.
+	// One always applies over an adapter's own figure and the list prices.
+	Prices PriceTable
+	// Billing says, by adapter, how the user's login pays.
+	Billing map[string]string
 }
 
 // ProviderCopilot routes the families Copilot serves through Copilot CLI.
@@ -187,6 +192,14 @@ type Reviewer struct {
 	// could not read. Its findings stand, but overriding them cannot approve
 	// the change, since the reviewer did not cover it.
 	UnreadChange string `json:"unreadChange,omitempty"`
+	// Usage is what the reviewer's model calls used in this check, retry
+	// included; nil when it was never prompted, and on a reused review.
+	Usage *Usage `json:"usage,omitempty"`
+	// Cost is what Usage comes to; nil when nothing prices it.
+	Cost *Cost `json:"cost,omitempty"`
+	// Billing is how the reviewer's login pays: BillingMetered,
+	// BillingSubscription or BillingLocal, and empty when not known.
+	Billing string `json:"billing,omitempty"`
 }
 
 // Verdict is the outcome of one review.

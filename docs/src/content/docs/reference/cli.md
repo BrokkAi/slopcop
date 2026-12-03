@@ -360,8 +360,10 @@ for one that fails), `review.timeout` (default `20m`), and
 must finish for a clean review), `review.provider` (`copilot` runs
 `terra`, `sol`, `haiku`, `sonnet` and `opus` through GitHub Copilot CLI),
 `review.models.<ollama|openrouter>` (the model an opt-in family that takes one
-reviews on: an installed model for `ollama`, a `vendor/model` for `openrouter`), and
-`review.dsh.apiKeyFile` (a file holding the DeepSeek key for `flash`). Adapter command
+reviews on: an installed model for `ollama`, a `vendor/model` for `openrouter`),
+`review.dsh.apiKeyFile` (a file holding the DeepSeek key for `flash`), and
+`review.prices.<model, family or adapter>` and `review.billing.<adapter>` (what a
+review's model calls cost; see [What a review costs](/reference/configuration/#what-a-review-costs)). Adapter command
 overrides are under `review.adapters.<codex|dsh|claude|copilot|antigravity|kimi|grok|opencode|openrouter>.command`.
 The opt-in `gemini`, `kimi`, `grok` and `ollama` families are used only when you name them; see
 [Gemini through Antigravity](/reference/configuration/#gemini-through-antigravity-opt-in),

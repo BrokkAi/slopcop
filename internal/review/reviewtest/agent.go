@@ -24,6 +24,10 @@ type agent struct {
 	cliModel, cliEffort, tools string
 	// cwd is the session's working directory, for Grok's client reads.
 	cwd string
+	// usage, when set, is the token report every turn ends with, and cost
+	// the session cost sent before it.
+	usage *acp.Usage
+	cost  *acp.Cost
 }
 
 func (a *agent) copilot() bool { return strings.HasPrefix(a.mode, "copilot") }
@@ -34,7 +38,13 @@ func (a *agent) copilotOptions() []acp.SessionConfigOption {
 	modes := acp.SessionConfigSelectOptionsUngrouped{{Value: "https://agentclientprotocol.com/protocol/session-modes#agent", Name: "Agent"}, {Value: "https://agentclientprotocol.com/protocol/session-modes#autopilot", Name: "Autopilot"}}
 	models := acp.SessionConfigSelectOptionsUngrouped{}
 	for _, value := range strings.Split(a.models, ",") {
+		// A model named with "@2x" carries that as Copilot's request
+		// multiplier.
+		value, multiplier, _ := strings.Cut(value, "@")
 		o := acp.SessionConfigSelectOption{Value: acp.SessionConfigValueId(value), Name: value}
+		if multiplier != "" {
+			o.Meta = map[string]any{"copilotUsage": multiplier, "copilotEnablement": "enabled"}
+		}
 		if v, ok := strings.CutSuffix(value, "!"); ok {
 			o = acp.SessionConfigSelectOption{Value: acp.SessionConfigValueId(v), Name: v, Meta: map[string]any{"copilotEnablement": "disabled"}}
 		}
@@ -311,7 +321,28 @@ func (a *agent) SetSessionConfigOption(_ context.Context, p acp.SetSessionConfig
 	}
 	return acp.SetSessionConfigOptionResponse{ConfigOptions: options(model, a.mode)}, nil
 }
+
+// Prompt answers as the mode says and, with --fake-usage, ends the turn as
+// an adapter that reports its usage does: the session's cost in an update,
+// then the tokens in the response.
 func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
+	r, err := a.prompt(ctx, p)
+	if err != nil || a.usage == nil {
+		return r, err
+	}
+	if a.cost != nil {
+		update := acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: a.usage.TotalTokens, Size: 1000000, Cost: a.cost}}
+		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: update}); err != nil {
+			return acp.PromptResponse{}, err
+		}
+	}
+	if r.Usage == nil {
+		r.Usage = a.usage
+	}
+	return r, nil
+}
+
+func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
 	a.record("prompt")
 	// Keeps the exact text this reviewer was sent, for a test to inspect.
 	if strings.HasSuffix(a.mode, "capture-prompt") {
@@ -554,6 +585,17 @@ func Main() {
 		}
 		if v, ok := strings.CutPrefix(arg, "--fake-trace="); ok {
 			a.trace = v
+		}
+		// --fake-usage=input,cachedRead,cachedWrite,output,thought,total
+		// and, optionally, the session's cost in US dollars.
+		if v, ok := strings.CutPrefix(arg, "--fake-usage="); ok {
+			var n [6]int
+			var cost float64
+			got, _ := fmt.Sscanf(v, "%d,%d,%d,%d,%d,%d,%g", &n[0], &n[1], &n[2], &n[3], &n[4], &n[5], &cost)
+			a.usage = &acp.Usage{InputTokens: n[0], CachedReadTokens: &n[1], CachedWriteTokens: &n[2], OutputTokens: n[3], ThoughtTokens: &n[4], TotalTokens: n[5]}
+			if got == 7 {
+				a.cost = &acp.Cost{Amount: cost, Currency: "USD"}
+			}
 		}
 	}
 	for i, arg := range os.Args {

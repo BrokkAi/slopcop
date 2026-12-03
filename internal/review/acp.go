@@ -45,6 +45,8 @@ type reviewClient struct {
 	// fence, when set, refuses a read or search that asks for permission on
 	// a path outside the reviewed directories.
 	fence *readFence
+	// cost is the session's cost so far, from an adapter that reports it.
+	cost *acp.Cost
 }
 
 // ReadTextFile serves a read from readRoot for an adapter that reads through
@@ -93,6 +95,9 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 	}
 	if u.ToolCall != nil {
 		c.callSinceText = true
+	}
+	if u.UsageUpdate != nil && u.UsageUpdate.Cost != nil {
+		c.cost = u.UsageUpdate.Cost
 	}
 	if u.AgentMessageChunk != nil && u.AgentMessageChunk.Content.Text != nil {
 		id := ""
@@ -283,6 +288,8 @@ type runner struct {
 	verify func() error
 	// ollama, when set, bounds the turn of an Ollama reviewer.
 	ollama *ollamaLimits
+	// multiplier is Copilot's request multiplier of the reviewer's model.
+	multiplier *float64
 	// sessionMu guards session, which the timeout's kill reads.
 	sessionMu sync.Mutex
 	session   acp.SessionId
@@ -812,6 +819,7 @@ func (s *runner) prompt(prompt string) (Reviewer, error) {
 		err = s.ollama.finish(err, r.Usage)
 	}
 	s.client.mu.Lock()
+	s.result.Usage = turnUsage(r.Usage, s.client.cost, s.multiplier)
 	s.result.Text = s.client.reply()
 	// Some adapters end the turn normally with their own connection error
 	// as the reply. That is a failed reviewer, not a finding.

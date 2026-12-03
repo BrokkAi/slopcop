@@ -2920,3 +2920,50 @@ func TestFailureCarriesTheServiceWait(t *testing.T) {
 		t.Errorf("sarif = %s", out.String())
 	}
 }
+
+// TestReviewReportsUsageAndCost checks that a review says what its reviewers
+// used and what that comes to, and names a reviewer with no figure instead of
+// counting it as free.
+func TestReviewReportsUsageAndCost(t *testing.T) {
+	reported := 0.188
+	verdict := review.Verdict{Status: review.StatusClean, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusClean, Billing: review.BillingMetered,
+			Usage: &review.Usage{Prompts: 1, InputTokens: 130266, CachedReadTokens: 378752, OutputTokens: 1013},
+			Cost:  &review.Cost{USD: 0.1543, Source: review.CostList, Price: "terra"}},
+		{Name: "2-sonnet", Status: review.StatusClean, Billing: review.BillingSubscription,
+			Usage: &review.Usage{Prompts: 1, InputTokens: 8, CachedWriteTokens: 40380, OutputTokens: 1033, ReportedUSD: &reported},
+			Cost:  &review.Cost{USD: reported, Source: review.CostReported}},
+		{Name: "3-kimi", Status: review.StatusClean, Usage: &review.Usage{Prompts: 2, Unreported: 1, InputTokens: 900, OutputTokens: 10}},
+		{Name: "4-sol", Status: review.StatusFailed, Error: "not signed in"},
+	}}
+	var out bytes.Buffer
+	writeReviewHuman(&out, verdict)
+	for _, want := range []string{
+		"    Usage: 130,266 input, 378,752 cached, 1,013 output tokens; about $0.1543 at list prices\n",
+		"    Usage: 8 input, 40,380 cached, 1,033 output tokens; $0.1880 as the adapter reported it\n",
+		"    Usage: 900 input, 10 output tokens; 1 of 2 prompts reported no tokens\n",
+		"  Cost: about $0.3423 at API prices, with no figure for 3-kimi; a subscription bills its share differently\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q: %q", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "Usage:") != 3 {
+		t.Fatalf("a reviewer that was never prompted has a usage line: %q", out.String())
+	}
+	data, err := json.Marshal(reviewValue(&verdict))
+	if err != nil || !strings.Contains(string(data), `"cost":{"usd":0.3423,"unpriced":["3-kimi"]}`) {
+		t.Fatalf("%s %v", data, err)
+	}
+	// A review that prompted no model, as a reused one, has no cost at all.
+	verdict = review.Verdict{Status: review.StatusClean, Reused: true, Reviewers: []review.Reviewer{{Name: "1-terra", Status: review.StatusClean}}}
+	out.Reset()
+	writeReviewHuman(&out, verdict)
+	data, err = json.Marshal(reviewValue(&verdict))
+	if err != nil || strings.Contains(out.String(), "Cost:") || strings.Contains(string(data), `"cost"`) {
+		t.Fatalf("%q %s %v", out.String(), data, err)
+	}
+	if got := usd(12.5) + " " + usd(0) + " " + thousands(1234567) + " " + thousands(999); got != "$12.50 $0.00 1,234,567 999" {
+		t.Fatal(got)
+	}
+}

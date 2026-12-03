@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -2285,6 +2287,10 @@ type reviewJSON struct {
 	Error string `json:"error"`
 	// Reused is the local review's Reused field.
 	Reused bool `json:"reused"`
+	// Cost adds up the reviewers' cost fields: what this review's model
+	// calls cost. It is left out when no reviewer was prompted, as in a
+	// reused review.
+	Cost *review.CostSummary `json:"cost,omitempty"`
 }
 
 // status applies the combined status only when one was supplied.
@@ -2300,7 +2306,7 @@ func reviewValue(v *review.Verdict) *reviewJSON {
 	if v == nil {
 		return nil
 	}
-	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused}
+	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused, Cost: v.Cost()}
 	if result.Reviewers == nil {
 		result.Reviewers = []review.Reviewer{}
 	}
@@ -2455,6 +2461,69 @@ func ReviewFindingLine(f review.Finding) string {
 	return strings.Join(parts, " ")
 }
 
+// usd writes a dollar amount, with the cents of a small one.
+func usd(amount float64) string {
+	if amount > 0 && amount < 0.995 {
+		return "$" + strconv.FormatFloat(amount, 'f', 4, 64)
+	}
+	return "$" + strconv.FormatFloat(amount, 'f', 2, 64)
+}
+
+// thousands writes a count with a comma between each three digits.
+func thousands(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
+}
+
+// usageLine says what a reviewer's model calls used and what that comes to.
+func usageLine(r review.Reviewer) string {
+	u := r.Usage
+	if u == nil {
+		return ""
+	}
+	var parts []string
+	if u.Unreported < u.Prompts {
+		tokens := thousands(u.InputTokens) + " input"
+		if cached := u.CachedReadTokens + u.CachedWriteTokens; cached > 0 {
+			tokens += ", " + thousands(cached) + " cached"
+		}
+		parts = append(parts, tokens+", "+thousands(u.OutputTokens)+" output tokens")
+	}
+	if u.Unreported > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d prompts reported no tokens", u.Unreported, u.Prompts))
+	}
+	if c := r.Cost; c != nil {
+		switch c.Source {
+		case review.CostReported:
+			parts = append(parts, usd(c.USD)+" as the adapter reported it")
+		case review.CostConfigured:
+			parts = append(parts, usd(c.USD)+" at your price for "+c.Price)
+		default:
+			parts = append(parts, "about "+usd(c.USD)+" at list prices")
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// costLine adds up what the review's model calls cost.
+func costLine(v review.Verdict) string {
+	sum := v.Cost()
+	if sum == nil || len(sum.Unpriced) == len(v.Reviewers) {
+		return ""
+	}
+	line := "about " + usd(sum.USD) + " at API prices"
+	if len(sum.Unpriced) > 0 {
+		line += ", with no figure for " + strings.Join(sum.Unpriced, ", ")
+	}
+	if slices.ContainsFunc(v.Reviewers, func(r review.Reviewer) bool { return r.Cost != nil && r.Billing == review.BillingSubscription }) {
+		line += "; a subscription bills its share differently"
+	}
+	return line
+}
+
 // failedReviewers counts reviewers without a verdict.
 func failedReviewers(v review.Verdict) int {
 	n := 0
@@ -2555,6 +2624,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 		if r.Warning != "" {
 			fmt.Fprintf(w, "    Warning: %s\n", printable(r.Warning))
 		}
+		if line := usageLine(r); line != "" {
+			fmt.Fprintf(w, "    Usage: %s\n", printable(line))
+		}
 		if r.Text != "" {
 			for _, line := range strings.Split(r.Text, "\n") {
 				fmt.Fprintf(w, "    %s\n", printable(line))
@@ -2575,6 +2647,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 		if r.FirstLog != "" {
 			fmt.Fprintf(w, "    First attempt log: %s\n", printable(r.FirstLog))
 		}
+	}
+	if line := costLine(v); line != "" {
+		fmt.Fprintf(w, "  Cost: %s\n", printable(line))
 	}
 	if failed := failedReviewers(v); failed > 0 && v.Status != review.StatusFailed {
 		fmt.Fprintf(w, "  %d of %d reviewers failed; the review stands on the reviewers that finished\n", failed, len(v.Reviewers))

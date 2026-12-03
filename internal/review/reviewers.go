@@ -173,6 +173,7 @@ func (p *panel) review(name string, f Family, s *runner, startErr error) Reviewe
 		r, err = p.attempt(name+"-retry", f, nil, nil, retryNote(failureText(first)))
 		r.Name = name
 		r.FirstError, r.FirstLog = failureText(first), first.Log
+		r.Usage = first.Usage.plus(r.Usage)
 	}
 	r.Status = parseVerdict(r)
 	if r.Status == StatusFailed {

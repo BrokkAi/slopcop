@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -211,6 +212,40 @@ func reviewSettings(cfg config.Config, timeoutFlag time.Duration) (review.Settin
 		}
 		if err = chatModels(cfg.Review, &settings, configPath); err != nil {
 			return review.Settings{}, err
+		}
+		for name, price := range cfg.Review.Prices {
+			p := review.Price(price)
+			if priceErr := p.Check(); name == "" || priceErr != nil {
+				path, err = configPath()
+				if err != nil {
+					return review.Settings{}, err
+				}
+				if priceErr == nil {
+					priceErr = errors.New("a price needs the name of a model, a family or an adapter")
+				}
+				return review.Settings{}, fmt.Errorf("invalid review.prices.%s in %s: %w", name, path, priceErr)
+			}
+			if settings.Prices == nil {
+				settings.Prices = make(review.PriceTable, len(cfg.Review.Prices))
+			}
+			settings.Prices[name] = p
+		}
+		for adapter, billing := range cfg.Review.Billing {
+			_, billingErr := review.ParseBilling(billing)
+			if !slices.Contains(review.BillingAdapters(), adapter) {
+				billingErr = fmt.Errorf("unknown adapter; want one of %s", strings.Join(review.BillingAdapters(), ", "))
+			}
+			if billingErr != nil {
+				path, err = configPath()
+				if err != nil {
+					return review.Settings{}, err
+				}
+				return review.Settings{}, fmt.Errorf("invalid review.billing.%s in %s: %w", adapter, path, billingErr)
+			}
+			if settings.Billing == nil {
+				settings.Billing = make(map[string]string, len(cfg.Review.Billing))
+			}
+			settings.Billing[adapter] = billing
 		}
 	}
 	if timeoutFlag > 0 {
