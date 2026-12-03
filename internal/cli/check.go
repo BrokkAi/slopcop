@@ -643,6 +643,11 @@ func keepsLaterApproval(prepared preparedCheck, approvedBefore bool, mode string
 	if approvedBefore || mode == modeStatic || verdict.Status != review.StatusFailed {
 		return false, nil
 	}
+	// A review can fail after a reviewer found something, as when its state
+	// cannot be saved; those findings count against the tree all the same.
+	if slices.ContainsFunc(verdict.Reviewers, func(r review.Reviewer) bool { return r.Status == review.StatusFindings }) {
+		return false, nil
+	}
 	if !staticPasses(static, mode, level) && staticNotRun(static, mode, level) == review.StaticRan {
 		return false, nil
 	}

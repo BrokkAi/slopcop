@@ -134,10 +134,18 @@ func (s *runner) watchProgress(m *progressMeter, start time.Time, timeout time.D
 // halt stops the reviewer for err: its turn reports err, and a setup step
 // still running fails with err as the cause.
 func (s *runner) halt(err error) {
+	// The reason is recorded before anything is canceled, so a prompt that
+	// wakes on the cancellation already reads it, and it is not mistaken
+	// for an interrupt.
+	s.client.mu.Lock()
+	if s.client.violation == nil {
+		s.client.violation = err
+	}
+	s.client.mu.Unlock()
 	if s.stopWith != nil {
 		s.stopWith(err)
 	}
-	s.violate(err)
+	s.cancel()
 }
 
 // noProgressError says the reviewer was stopped for sending no review work,

@@ -26,7 +26,10 @@ func TestHeadMoverBeforePush(t *testing.T) {
 		// An alias or -c may make a subcommand anything.
 		{`git ci -m x && git push`, "git ci"},
 		{`git -c alias.ci=commit ci -m x && git push`, "git -c alias.ci=commit ci -m x"},
+		{`git stash branch topic stash@{0} && git push -u origin topic`, "git stash"},
 		// Commands that leave HEAD's commit alone.
+		{`git stash && git push`, ""},
+		{`git stash pop && git push`, ""},
 		{`git add -A && git status && git push`, ""},
 		{`git fetch origin && git push`, ""},
 		{`git checkout -b topic && git push -u origin topic`, ""},

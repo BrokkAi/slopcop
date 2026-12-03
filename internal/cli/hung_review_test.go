@@ -14,6 +14,17 @@ import (
 	"github.com/BrokkAi/slopcop/internal/review"
 )
 
+// A review that failed after a reviewer reported findings, as when its state
+// could not be saved, found something against the tree, so it withdraws the
+// approval like any check with findings.
+func TestFailedReviewWithFindingsKeepsNoApproval(t *testing.T) {
+	verdict := review.Verdict{Status: review.StatusFailed, Reviewers: []review.Reviewer{{Status: review.StatusFindings}}}
+	keep, err := keepsLaterApproval(preparedCheck{}, false, modeBoth, verdict, staticOutcome{}, "error")
+	if err != nil || keep {
+		t.Fatalf("keepsLaterApproval = %v, %v; want false", keep, err)
+	}
+}
+
 // When the reviewers hang, the way out is `slopcop check --mode static`. A
 // clean static check approves the tree, and the hung check's late end, with
 // a review that did not finish and a clean static half, must leave that

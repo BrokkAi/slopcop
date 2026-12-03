@@ -20,7 +20,7 @@ var gitKeepsHead = map[string]bool{
 	"add": true, "rm": true, "mv": true, "restore": true, "status": true, "log": true, "diff": true,
 	"show": true, "fetch": true, "rev-parse": true, "branch": true, "remote": true, "ls-files": true,
 	"describe": true, "tag": true, "blame": true, "grep": true, "shortlog": true, "for-each-ref": true,
-	"cat-file": true, "merge-base": true, "rev-list": true, "ls-remote": true, "stash": true,
+	"cat-file": true, "merge-base": true, "rev-list": true, "ls-remote": true,
 	"config": true, "help": true, "version": true, "notes": true, "worktree": true, "clean": true,
 	"gc": true, "fsck": true, "lfs": true, "show-ref": true, "reflog": true, "range-diff": true,
 	"format-patch": true, "archive": true, "check-ignore": true, "check-attr": true,
@@ -58,12 +58,19 @@ func headMoverBeforePush(command string) string {
 		case !ok:
 			mover = "git " + strings.Join(args.vals, " ")
 		case i == len(args.vals):
-		case gitKeepsHead[args.vals[i]] || newBranchHere(args.vals[i], args.vals[i+1:]):
+		case gitKeepsHead[args.vals[i]] || newBranchHere(args.vals[i], args.vals[i+1:]) || stashKeepsHead(args.vals[i], args.vals[i+1:]):
 		default:
 			mover = "git " + args.vals[i]
 		}
 	}
 	return ""
+}
+
+// stashKeepsHead reports whether a git stash command leaves HEAD's commit as
+// it is: every form but `git stash branch`, which checks out the commit the
+// stash was made on.
+func stashKeepsHead(sub string, args []string) bool {
+	return sub == "stash" && (len(args) == 0 || args[0] != "branch")
 }
 
 // newBranchHere reports whether a checkout or switch only starts a new
