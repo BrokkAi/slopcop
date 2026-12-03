@@ -151,7 +151,7 @@ func TestReviewerPrice(t *testing.T) {
 	usage := &Usage{Prompts: 1, InputTokens: 1_000_000, OutputTokens: 100_000}
 	sonnet := Reviewer{Name: "1-sonnet", Family: Sonnet, Adapter: "claude", Model: "claude-sonnet-5-5", Usage: usage}
 	// No price of the user's: the list price of the family.
-	if c := sonnet.price(nil); c == nil || c.Source != CostList || c.Price != "sonnet" || !near(c.USD, 2+1) {
+	if c := sonnet.price(nil); c == nil || c.Source != CostList || c.Price != "sonnet 5.5" || !near(c.USD, 2+1) {
 		t.Fatalf("%+v", c)
 	}
 	// The adapter's own figure comes before the list price.
@@ -268,7 +268,7 @@ func TestReviewRecordsUsageAndCost(t *testing.T) {
 		t.Fatalf("%+v", sum)
 	}
 	data, err := json.Marshal(terra)
-	if err != nil || !strings.Contains(string(data), `"usage":{"prompts":1,"inputTokens":1000000,"cachedReadTokens":4000000,"cachedWriteTokens":0,"outputTokens":200000,"reasoningTokens":5000}`) || !strings.Contains(string(data), `"cost":{"usd":2.2,"source":"list","price":"terra"}`) {
+	if err != nil || !strings.Contains(string(data), `"usage":{"prompts":1,"inputTokens":1000000,"cachedReadTokens":4000000,"cachedWriteTokens":0,"outputTokens":200000,"reasoningTokens":5000}`) || !strings.Contains(string(data), `"cost":{"usd":2.2,"source":"list","price":"terra 6.1"}`) {
 		t.Fatalf("%s %v", data, err)
 	}
 	// The same check again runs no model, so it spent nothing.
@@ -347,7 +347,7 @@ func TestCopilotReviewerRecordsItsMultiplier(t *testing.T) {
 	settings.Reviewers = []Family{Sonnet}
 	root, c, store = reviewRepo(t)
 	v = Run(context.Background(), store, c, Options{Root: root, Intent: "request", Settings: settings})
-	if r = v.Reviewers[0]; r.Cost == nil || r.Cost.Source != CostList || r.Cost.Price != "sonnet" {
+	if r = v.Reviewers[0]; r.Cost == nil || r.Cost.Source != CostList || !strings.HasPrefix(r.Cost.Price, "sonnet ") {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -374,5 +374,65 @@ func TestRetryThatCannotStartKeepsWhatRan(t *testing.T) {
 	}
 	if r.Cost == nil || r.Cost.Price != "codex" || !near(r.Cost.USD, 0.5) || r.Billing != BillingSubscription {
 		t.Fatalf("%+v %q", r.Cost, r.Billing)
+	}
+}
+
+// TestListPriceIsOfTheModelThatRan covers a reviewer on another generation of
+// its family than the newest, as Copilot may offer: it is priced as that
+// generation, and one with no listed price has no figure rather than another
+// generation's.
+func TestListPriceIsOfTheModelThatRan(t *testing.T) {
+	for model, want := range map[string]string{
+		"gpt-6.1-terra":              "6.1",
+		"gpt-6.10-terra":             "6.10",
+		"gpt-6-sol":                  "6",
+		"claude-haiku-5-5":           "5.5",
+		"claude-haiku-5-5-20251001":  "5.5",
+		"claude-sonnet-5-20260101":   "5",
+		"claude-opus-4-7-thinking":   "4.7",
+		"anthropic/claude-haiku-4.5": "4.5",
+		"deepseek-v4.1-flash-1017":   "4.1",
+		"deepseek-flash":             "",
+		"sonnet":                     "",
+	} {
+		if got := modelVersion(model); got != want {
+			t.Errorf("%s: %q, want %q", model, got, want)
+		}
+	}
+	usage := &Usage{Prompts: 1, InputTokens: 1_000_000, OutputTokens: 100_000}
+	for _, tc := range []struct {
+		family Family
+		model  string
+		price  string
+		usd    float64
+	}{
+		{Haiku, "claude-haiku-5-5", "haiku 5.5", 0.10 + 0.05},
+		{Haiku, "claude-haiku-4.5", "haiku 4.5", 1 + 0.5},
+		{Sonnet, "claude-sonnet-4-6", "sonnet 4.6", 3 + 1.5},
+		{Sol, "gpt-6.2-sol", "sol 6.2", 2 + 1},
+		// An id with no version is the adapter's current model.
+		{Flash, "deepseek-flash", "flash 4.1", 0.02 + 0.02},
+		{Sonnet, "sonnet", "sonnet 5.5", 2 + 1},
+		{Ollama, "ollama/qwen3:8b", "ollama", 0},
+		// No listed price for this generation: no figure.
+		{Haiku, "claude-haiku-6", "", 0},
+		{Terra, "gpt-6.10-terra", "", 0},
+		{Kimi, "kimi-k3", "", 0},
+	} {
+		c := (Reviewer{Family: tc.family, Model: tc.model, Usage: usage}).price(nil)
+		if tc.price == "" {
+			if c != nil {
+				t.Errorf("%s: %+v, want no figure", tc.model, c)
+			}
+			continue
+		}
+		if c == nil || c.Source != CostList || c.Price != tc.price || !near(c.USD, tc.usd) {
+			t.Errorf("%s: %+v, want %s %v", tc.model, c, tc.price, tc.usd)
+		}
+	}
+	// A price set for the family applies to every generation of it.
+	c := (Reviewer{Family: Haiku, Model: "claude-haiku-6", Usage: usage}).price(PriceTable{"haiku": {Input: 1}})
+	if c == nil || c.Source != CostConfigured || !near(c.USD, 1) {
+		t.Fatalf("%+v", c)
 	}
 }
