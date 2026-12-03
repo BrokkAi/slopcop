@@ -33,8 +33,8 @@ starts using SlopCop. It drives
   `.slopcop/audit-modules.json`.
 - **It tells you the cost before it sends anything.** Every slice is one
   hosted check, from the workspace's free checks first, so an audit usually
-  costs nothing. For your login's own workspace, the agent says how many
-  free checks are left. A run sends at most eight.
+  costs nothing. When SlopCop reports your login's own workspace's free
+  checks, the agent says how many are left. A run sends at most eight.
 - **It triages each finding** as real, with a failure scenario and a fix
   sketch; a false positive; low value; or unsure.
 - **It is careful with ignores.** It ignores only false positives it has read
