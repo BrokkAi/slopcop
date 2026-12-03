@@ -732,7 +732,7 @@ func TestAuditRemembersTheSlicesEarlierRunsSent(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, requests := auditServer(t, cleanAudit)
-	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308", "--max-files", "3"}
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54", "--max-files", "3"}
 	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
@@ -758,7 +758,7 @@ func TestAuditRemembersTheSlicesEarlierRunsSent(t *testing.T) {
 	if strings.Contains(stderr, "not sent yet: "+sentFirst) || !strings.Contains(stderr, "sent by an earlier run: "+sentFirst) {
 		t.Errorf("stderr misnames what was sent: %s", stderr)
 	}
-	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308", "--max-files", "3")
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54", "--max-files", "3")
 	sent := 0
 	for _, slice := range plan.Slices {
 		if slice.Sent != nil {
@@ -778,7 +778,7 @@ func TestAuditReportNamesTheWorkspace(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, _ := auditServer(t, cleanAudit)
-	workspace := "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"
+	workspace := "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"
 	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", workspace)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
@@ -790,8 +790,8 @@ func TestAuditReportNamesTheWorkspace(t *testing.T) {
 	if !strings.Contains(stderr, "in workspace "+workspace) {
 		t.Errorf("stderr does not name the workspace: %s", stderr)
 	}
-	plan := auditPlanOf(t, "--root", repo, "--workspace", "Experimental")
-	if plan.Workspace == nil || plan.Workspace.Name != "Experimental" {
+	plan := auditPlanOf(t, "--root", repo, "--workspace", "Acme")
+	if plan.Workspace == nil || plan.Workspace.Name != "Acme" {
 		t.Errorf("plan workspace = %+v", plan.Workspace)
 	}
 }
@@ -886,7 +886,7 @@ func TestAuditRestSendsOnlyWhatIsLeft(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, requests := auditServer(t, cleanAudit)
-	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308", "--max-files", "3"}
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54", "--max-files", "3"}
 	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
 	if code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
@@ -924,17 +924,17 @@ func TestAuditLedgerForgetsASliceWhoseFilesChanged(t *testing.T) {
 	isolateUserConfig(t)
 	repo := auditRepo(t)
 	server, _ := auditServer(t, cleanAudit)
-	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"}
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"}
 	if code, out, stderr := runCLI(t, base...); code != 0 {
 		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
 	}
-	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308")
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54")
 	if plan.Slices[0].Sent == nil {
 		t.Fatalf("the sent slice is not marked: %+v", plan.Slices[0])
 	}
 	// A new repository rule has checked no slice yet.
 	writeFile(t, repo, ".slopcop/policies/rule.rqlp", "rule\n")
-	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"); plan.Slices[0].Sent != nil {
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"); plan.Slices[0].Sent != nil {
 		t.Errorf("a slice is marked sent under a policy that never checked it: %+v", plan.Slices[0].Sent)
 	}
 	if err := os.Remove(filepath.Join(repo, ".slopcop", "policies", "rule.rqlp")); err != nil {
@@ -943,7 +943,7 @@ func TestAuditLedgerForgetsASliceWhoseFilesChanged(t *testing.T) {
 	// Same size, same path, new contents.
 	writeFile(t, repo, "server/auth/login.go", "package auth\n\nfunc Logon() {}\n")
 	runGit(t, repo, "commit", "-qam", "edit")
-	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"); plan.Slices[0].Sent != nil {
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"); plan.Slices[0].Sent != nil {
 		t.Errorf("a slice whose file changed is still marked sent: %+v", plan.Slices[0].Sent)
 	}
 }

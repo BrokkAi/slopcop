@@ -33,7 +33,7 @@ top-level directory, and the slices the audit would send:
 
 ```text
 Audit plan at 71f76b17ba29: 344 files, 3.5 MiB, in 8 checks. No check was sent.
-Workspace: "Acme" (8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check billed to it.
+Workspace: "Acme" (0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check billed to it.
 Each slice holds at most 300 files and 512.0 KiB.
 
 By top-level directory:
