@@ -83,6 +83,10 @@ const incompleteNoticeNamed = 5
 // complete one. It is printed in every format, as that notice is. It is ""
 // when every policy finished and when the whole analysis failed, which the
 // report's failure says instead.
+// incompleteDoesNotBlock ends the incomplete notice when no run failed, so
+// an agent does not read a timed-out policy as a reason to stop before a push.
+const incompleteDoesNotBlock = "A policy that didn't finish doesn't block a push."
+
 func incompletePoliciesNotice(response *service.Response, format string) string {
 	if response == nil || response.Failure != "" {
 		return ""
@@ -132,6 +136,12 @@ func incompletePoliciesNotice(response *service.Response, format string) string 
 	if len(names) > 0 {
 		subject += ": " + strings.Join(names, ", ")
 	}
-	return fmt.Sprintf("slopcop: the check is incomplete: %s. The code wasn't checked against %s, "+
+	notice := fmt.Sprintf("slopcop: the check is incomplete: %s. The code wasn't checked against %s, "+
 		"so it may have findings this check did not report; %s.", subject, them, where)
+	// Only a run failure, which checked nothing, holds the push; its own
+	// notice says so. A policy that ran out of time on its own does not.
+	if len(response.RunFailures) == 0 {
+		notice += " " + incompleteDoesNotBlock
+	}
+	return notice
 }
