@@ -172,16 +172,16 @@ func TestScopesSplitAChangeBetweenTheTwoHalves(t *testing.T) {
 }
 
 // A change of nothing but non-code files is reviewed, under the
-// documentation brief, and sends no static check: its patch is empty, and a
-// hosted check would be spent on nothing. The report says the static half
-// was skipped, with the review beside it, and the review decides the
-// approval.
-func TestNonCodeOnlyChangeIsReviewedWithoutAStaticCheck(t *testing.T) {
+// documentation brief. Its static check is still sent, with a patch that
+// holds none of the files, as a change of only [review] include files always
+// was: the hosted check's id is what a pull request comment through the
+// GitHub App and review tracking hang on. The review decides the approval.
+func TestNonCodeOnlyChangeIsReviewedAsDocumentation(t *testing.T) {
 	for _, tc := range []struct {
 		agent, status string
 		exit          int
 		approved      bool
-	}{{"codex-capture-prompt", "skipped", 0, true}, {"findings", "findings", 1, false}} {
+	}{{"codex-capture-prompt", "clean", 0, true}, {"findings", "findings", 1, false}} {
 		t.Run(tc.agent, func(t *testing.T) {
 			repo, base := scopesRepo(t, scopesConfig)
 			writeFile(t, repo, "docs/guide.md", "# Guide\n")
@@ -190,34 +190,27 @@ func TestNonCodeOnlyChangeIsReviewedWithoutAStaticCheck(t *testing.T) {
 			server, patches := patchService(t, base)
 
 			code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--service", server.URL, "--format", "json")
-			if code != tc.exit || len(patches()) != 0 {
-				t.Fatalf("exit %d, %d check(s) sent; want exit %d and none sent\n%s\n%s", code, len(patches()), tc.exit, out, stderr)
+			sent := patches()
+			if code != tc.exit || len(sent) != 1 || strings.Contains(sent[0], "docs/guide.md") {
+				t.Fatalf("exit %d, sent %q; want exit %d and one check without docs/guide.md\n%s\n%s", code, sent, tc.exit, out, stderr)
 			}
 			var doc struct {
 				Status   string               `json:"status"`
 				Code     string               `json:"code"`
-				Message  string               `json:"message"`
 				Approved bool                 `json:"approved"`
 				Omitted  []report.OmittedFile `json:"omittedFiles"`
 				Review   *struct {
 					Status string `json:"status"`
 				} `json:"review"`
 				ReviewSkipped string `json:"reviewSkipped"`
-				Exclusions    *struct {
-					OnlyExcluded bool `json:"onlyExcluded"`
-				} `json:"exclusions"`
 			}
 			if err := json.Unmarshal([]byte(out), &doc); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
 			scopes, reviewed := scopesOf(doc.Omitted)
-			if doc.Status != tc.status || doc.Code != allFilesExcludedCode || doc.Approved != tc.approved || doc.Review == nil || doc.ReviewSkipped != "" ||
-				doc.Exclusions == nil || !doc.Exclusions.OnlyExcluded || scopes["docs/guide.md"] != report.ScopeNonCode || !slices.Equal(reviewed, []string{"docs/guide.md"}) ||
-				!strings.Contains(doc.Message, "so no static check was sent; the local review reads the ones [review] brings into it") {
+			if doc.Status != tc.status || doc.Code == allFilesExcludedCode || doc.Approved != tc.approved || doc.Review == nil || doc.ReviewSkipped != "" ||
+				scopes["docs/guide.md"] != report.ScopeNonCode || !slices.Equal(reviewed, []string{"docs/guide.md"}) {
 				t.Errorf("report = %s", out)
-			}
-			if !strings.Contains(stderr, "all 1 changed file is excluded by .slopcop/config.toml, so no static check was sent; the local review reads the ones [review] brings into it.") {
-				t.Errorf("stderr does not say the static half was skipped:\n%s", stderr)
 			}
 			if tc.agent == "codex-capture-prompt" {
 				prompt, err := os.ReadFile(trace + ".prompt")

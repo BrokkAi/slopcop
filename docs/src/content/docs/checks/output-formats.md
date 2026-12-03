@@ -167,9 +167,9 @@ with a review) and `exclusions` with `onlyExcluded: true`, `excludedFiles` count
 the files and `config` naming where the exclusions came from (`.slopcop/config.toml`,
 `.bifrostignore`, or both). Nothing was sent or reviewed, it exits `0`, and
 `approved` is `true`, since nothing in the change is in scope. When `[review]`
-has the reviewers read some of those files, the same document carries
-`review` in place of `reviewSkipped`: no static check was sent, and the
-review decides `status`, `approved` and the exit code. The first SARIF run has `slopcop.approved` in its
+has the reviewers read some of those files, the change is not skipped: the
+static check is sent with a patch that holds none of them, and the review
+runs. The first SARIF run has `slopcop.approved` in its
 properties; `slopcop.omittedFiles` lists omissions on each run. A local review's
 `tree` identifies the complete snapshot, while optional `diffTree` identifies
 the filtered scope actually reviewed.

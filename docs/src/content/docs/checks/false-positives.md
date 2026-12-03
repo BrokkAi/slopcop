@@ -347,12 +347,21 @@ non_code = ["docs/**"]
   or `ai` mode, and the [GitHub Action](/checks/ci/) with `review: true`. The
   hosted half, the Stop hook and the SlopCop pull request check do not review
   locally, so there a non-code path is only left out of the static check.
-- A change that touches only non-code files is reviewed and sends no static
-  check, since its patch would be empty. The CLI says `all N changed files are
-  excluded by …, so no static check was sent`, and the report has `status:
-  skipped` with `code: all_files_excluded` beside the `review`. The review
-  decides the exit code and the push approval. A change that touches only
+- A change that touches only non-code files is still reviewed. Its static
+  check is sent as well, with a patch that holds none of them, as a change of
+  only `[review] include` files is: that check's id is what a pull request
+  comment through the GitHub App and review tracking hang on. It has nothing
+  to find, so the review decides the result. A change that touches only
   ignored files is skipped whole, as described above.
+- A scope says which of a change's files a check uploads and reviews. It is
+  not an access control. The reviewers read files from the checkout, or from
+  a copy of it, and may open an ignored file there for context while they
+  review another. What the ignore-always scope promises is that the file is
+  not uploaded and that its changes are not in the diff the reviewers are
+  asked to review.
+- A rename is read whole. When a change moves a file between a path the
+  review reads and an ignored one, the reviewers get both ends of the
+  rename, and the report lists the ignored end as `review-only`.
 - Every report says which scope each excluded file is in: `scope` in
   `omittedFiles` is `non-code`, `ignored` or `review-only`, with `reviewed:
   true` once a review has read the file. See
@@ -371,11 +380,14 @@ non_code = ["docs/**"]
   It is the only way back for an ignored path, it lasts one check, and the
   report lists what it brought back. See [Run a check](/checks/run-a-check/).
 
-Git already tells binary files apart, and they need no scope of their own: a
-reviewer is given no content for one, and the hosted check
-[verifies the ones in scope](/checks/read-a-report/) so that a change cannot
-hide one by excluding it. Exclude a folder of binaries when you do not want
-them uploaded at all.
+Binary files get no scope of their own, and none by default. A changed binary
+in the code review scope is uploaded with the patch, the reviewers are shown
+the readable text in it, and the report lists it in
+[`binaryFiles`](/checks/read-a-report/), which says whether the hosted check
+could verify its format. An excluded binary is left out of the upload and of
+that list, like any excluded file, so nothing verifies it. Exclude a folder of
+binaries when that is what you want, such as build output or model weights,
+and leave in scope the ones a change should not be able to slip past a check.
 
 ### Have the reviewers read excluded files
 

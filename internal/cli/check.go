@@ -260,30 +260,6 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		mode = modeStatic
 		reportOptions.OmittedFiles = prepared.omittedFor(mode)
 	}
-	// A change with nothing in the static check's scope, whose review still
-	// has non-code or other [review] files to read, sends no static check:
-	// its patch is empty, and an empty hosted check would be spent on it.
-	// It is decided as the skip of a change nothing reads is, so one whose
-	// base is not on origin is still sent, for the service to judge the base.
-	// A check with --include is sent as before: the hosted check reads its
-	// patterns. This is settled before the reviewers start, so that failing
-	// to settle it leaves none running.
-	staticOutOfScope := false
-	if gate == gateSend && mode == modeBoth && opts.enable == nil && len(opts.include) == 0 {
-		var scopeErr error
-		if staticOutOfScope, scopeErr = prepared.nothingInScope(modeStatic); scopeErr != nil {
-			return scopeErr
-		}
-	}
-	var staticSkip *report.Skipped
-	if staticOutOfScope {
-		skipped, summary, skipErr := excludedOnlySkipped(cmd.Context(), prepared, true)
-		if skipErr != nil {
-			return skipErr
-		}
-		staticSkip = &skipped
-		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+", so no static check was sent; the local review reads the ones [review] brings into it.")
-	}
 	// Whether the tree was approved before this check started tells, at its
 	// end, whether a standing approval is one this check may withdraw, or
 	// one another check gave while this one ran. A static-only check that
@@ -331,8 +307,6 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	case prepared.onlyOmitted():
 		static = omittedOnlyOutcome(prepared)
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message)
-	case staticSkip != nil:
-		static = staticOutcome{status: "skipped", skipped: staticSkip}
 	case mode != modeAI:
 		static = runStaticCheck(cmd, opts, &prepared, failOn)
 		reportOptions.OmittedFiles = prepared.omittedFor(mode)
@@ -1858,7 +1832,7 @@ func omittedFilesNotice(files []report.OmittedFile) string {
 		notices = append(notices, fmt.Sprintf("slopcop: left %d non-code file(s) (%d bytes) out of the upload: [review] non_code asks the local review to read them as documentation, and no hosted policy checks them.", nonCodeFiles, nonCodeBytes))
 	}
 	if unreadNonCodeFiles > 0 {
-		notices = append(notices, fmt.Sprintf("slopcop: left %d non-code file(s) (%d bytes) out of the upload, and no local review reads them in this check; only a check that reviews reads what [review] non_code names.", unreadNonCodeFiles, unreadNonCodeBytes))
+		notices = append(notices, fmt.Sprintf("slopcop: left %d non-code file(s) (%d bytes) out of the upload, and no local review reads them in this check: it runs no review, or they are too large for one to read. No hosted policy checks what [review] non_code names.", unreadNonCodeFiles, unreadNonCodeBytes))
 	}
 	if reviewedFiles > 0 {
 		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include or [review] include asks the local review to read them, but no hosted policy checks them.", reviewedFiles, reviewedBytes))
@@ -1998,10 +1972,11 @@ const allFilesExcludedCode = "all_files_excluded"
 // .slopcop/config.toml and .bifrostignore files are never excluded, so a
 // change to them is always checked.
 func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared preparedCheck, mode, fallback, format string, reportOptions report.Options) error {
-	skipped, summary, err := excludedOnlySkipped(cmd.Context(), prepared, false)
+	paths, source, err := excludedOnlySource(cmd.Context(), prepared)
 	if err != nil {
 		return err
 	}
+	summary := excludedOnlySummary(len(paths), source)
 	if notice := withheldSecretsNotice(prepared.snapshot.Withheld); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
@@ -2034,6 +2009,14 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 	if mode == modeStatic {
 		reportOptions.ReviewSkipped = reviewSkippedReason(fallback)
 	}
+	skipped := report.Skipped{
+		Code: allFilesExcludedCode, State: "no-analyzable-change", Repository: prepared.request.RepoURL,
+		Message: strings.ToUpper(summary[:1]) + summary[1:] + ", so nothing was sent or reviewed; the tree is approved for push, since nothing in it is in scope.",
+		Exclusions: &service.Exclusions{
+			Config: source, Scopes: []service.ExclusionScope{}, Warnings: []service.ExclusionWarning{},
+			ExcludedFiles: len(paths), OnlyExcluded: true,
+		},
+	}
 	render := func(w io.Writer, format string) error {
 		return report.WriteSkipped(w, skipped, format, reportOptions)
 	}
@@ -2047,31 +2030,6 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: every changed file is excluded from checks.\n", shortSHA(prepared.snapshot.Tree))
 	}
 	return silentExit{service.ExitClean}
-}
-
-// excludedOnlySkipped is the static half's result for a change whose every
-// changed file .bifrostignore or [check] exclude keeps out of the static
-// check, and the summary line that names what excluded them. reviewed says
-// the local review still reads some of them, as [review] non_code or
-// [review] include asks; otherwise nothing reads the change at all.
-func excludedOnlySkipped(ctx context.Context, prepared preparedCheck, reviewed bool) (report.Skipped, string, error) {
-	paths, source, err := excludedOnlySource(ctx, prepared)
-	if err != nil {
-		return report.Skipped{}, "", err
-	}
-	summary := excludedOnlySummary(len(paths), source)
-	outcome := ", so nothing was sent or reviewed; the tree is approved for push, since nothing in it is in scope."
-	if reviewed {
-		outcome = ", so no static check was sent; the local review reads the ones [review] brings into it, and omittedFiles marks each one it read."
-	}
-	return report.Skipped{
-		Code: allFilesExcludedCode, State: "no-analyzable-change", Repository: prepared.request.RepoURL,
-		Message: strings.ToUpper(summary[:1]) + summary[1:] + outcome,
-		Exclusions: &service.Exclusions{
-			Config: source, Scopes: []service.ExclusionScope{}, Warnings: []service.ExclusionWarning{},
-			ExcludedFiles: len(paths), OnlyExcluded: true,
-		},
-	}, summary, nil
 }
 
 // exclusionSource names the files that excluded paths: .slopcop/config.toml

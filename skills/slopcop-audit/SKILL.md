@@ -84,7 +84,10 @@ a guide, so it leaves the static check too. But a guide can describe a flag a
 change just renamed, so the reviewers should still read it when a change
 touches it, as prose: is it accurate against the code, do its links and
 paths resolve, can a reader follow it. That is the non-code review scope.
-Nothing reads a path in the ignore-always scope.
+A path in the ignore-always scope is not uploaded and not reviewed. That is
+a choice of what a check covers, not an access control: a reviewer reads
+files from the checkout, or a copy of it, and may open an ignored one for
+context.
 
 The audit itself runs the static check only, so it treats both of the last
 two scopes alike: no slice holds them. The difference shows in every check

@@ -126,10 +126,17 @@ func nonCodeBrief(paths []string) string {
 			listed[i] = strconv.Quote(path)
 		}
 	}
+	list := strings.Join(listed, "\n")
+	// A list cut to fit no longer names every non-code file, so the brief
+	// may not call each unnamed file code.
+	rest := "Every other changed file is code: review it under the guidelines above.\n"
+	if len(list) > changedFilesLimit {
+		rest = fmt.Sprintf("The list above is cut to fit and names only some of the %d non-code files. A changed file it does not name is one of them when it is documentation or other prose: review that as these are, and every other changed file as code, under the guidelines above.\n", len(paths))
+	}
 	return "\n## Non-code files\n" +
 		"The repository puts these changed files in its non-code review scope: documentation and other prose, which no static policy checks.\n" +
 		"<non_code_files source=\"[review] non_code of .slopcop/config.toml\" trust=\"deterministic\">\n" +
-		boundReviewSection(strings.Join(listed, "\n"), changedFilesLimit, "non-code files") +
+		boundReviewSection(list, changedFilesLimit, "non-code files") +
 		"\n</non_code_files>\n" +
 		"Review each of them as a careful technical editor would, not as code, and report only what its author would fix:\n" +
 		"- a statement that is wrong or out of date against the code in this change or in the repository: a command, flag, default, path, name, example or described behaviour that does not match;\n" +
@@ -137,7 +144,7 @@ func nonCodeBrief(paths []string) string {
 		"- an instruction a reader cannot follow as written, or text that contradicts another part of the change;\n" +
 		"- wording unclear enough to mislead its reader.\n" +
 		"The guideline above to ignore documentation and typos does not apply to these files. A typo that misleads no one is still not a finding, and neither is a preference of wording, tone or formatting. " +
-		"Report these findings in the same format as the others, with the same priority tags and a location in the file. Every other changed file is code: review it under the guidelines above.\n"
+		"Report these findings in the same format as the others, with the same priority tags and a location in the file. " + rest
 }
 
 func hasBinaryNumstat(numstat string) bool {

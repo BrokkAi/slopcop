@@ -35,7 +35,9 @@ sidebar:
   brings them back, which uploads the ones it matches and sends its patterns.
   The ones the repository's `[review]` table names, such as documentation in
   the non-code review scope, are still not uploaded: only the local
-  reviewers, which run under your own accounts, read them.
+  reviewers, which run under your own accounts, read them. Those reviewers
+  read files from the checkout, or from a copy of it, so one may open any
+  excluded file there for context.
 - **The policy selection** and the `--fail-on` level.
 - **The bearer token** of the login.
 

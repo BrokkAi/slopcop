@@ -198,8 +198,10 @@ scopes, and each excluded file in `omittedFiles` carries its `scope`:
   `reviewed: true` says the review of this check read the file. Without it
   the file went unread, as in a static-only check, so do not tell the user
   the documentation was reviewed.
-- An `ignored` file was read by nothing. A clean result says nothing about
-  it. Do not pass `--include` for one on your own: the repository chose to
+- An `ignored` file was not uploaded and not reviewed. A clean result says
+  nothing about it. A reviewer may still open one for context, since
+  reviewers read files from the checkout or a copy of it: a scope is not an
+  access control. Do not pass `--include` for one on your own: the repository chose to
   ignore it, usually because it is data, a binary, generated or vendored.
   Pass it only when the user asks, or when your change wrote hand-written
   code or documentation into an ignored folder, and then say that you did.
@@ -208,11 +210,11 @@ scopes, and each excluded file in `omittedFiles` carries its `scope`:
 - `[review]` reaches the local review only, never the hosted policies, and
   leaves the size filter alone. `[review] non_code` is gitignore lines and
   only picks among paths the static check already leaves out.
-- A change that touches only non-code files sends no static check: stderr
-  says `so no static check was sent`, the report is `skipped` with `code:
-  all_files_excluded` and a `review`, and the review decides the exit code
-  and `approved`. Report it as documentation reviewed with no static check,
-  not as a clean check.
+- A change that touches only non-code files is still reviewed. Its static
+  check is sent with a patch that holds none of them and finds nothing, so a
+  `clean` result there means the documentation review found nothing, not
+  that a policy passed. A change that touches only `ignored` files is
+  `skipped` with `code: all_files_excluded`.
 - When your change adds documentation the reviewers will not read, because
   an excluded folder holds it and `[review] non_code` does not name it,
   suggest adding it to `[review] non_code`. Do not edit the scopes yourself

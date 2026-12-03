@@ -3,6 +3,7 @@ package review
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,25 @@ func TestNonCodeFilesGetTheirOwnBrief(t *testing.T) {
 	if got := hex.EncodeToString(sum[:]); got != pinnedNonCodeBrief {
 		t.Fatalf("revision %d renders the non-code brief as %s, pinned as %s.\n"+
 			"A change to it must raise reviewRevision, so saved reviews run again; then pin it here.", reviewRevision, got, pinnedNonCodeBrief)
+	}
+}
+
+// A list of non-code files too long to show whole is cut, and the brief then
+// stops calling every file it does not name code: a documentation file whose
+// name was cut is still reviewed as documentation.
+func TestCutNonCodeListDoesNotCallTheRestCode(t *testing.T) {
+	var paths []string
+	for i := 0; len(strings.Join(paths, "\n")) <= changedFilesLimit; i++ {
+		paths = append(paths, fmt.Sprintf("docs/a-long-directory-name/page-%05d.md", i))
+	}
+	brief := nonCodeBrief(paths)
+	if !strings.Contains(brief, "…[non-code files omitted]…") || strings.Contains(brief, "Every other changed file is code") ||
+		!strings.Contains(brief, fmt.Sprintf("names only some of the %d non-code files", len(paths))) ||
+		!strings.Contains(brief, "A changed file it does not name is one of them when it is documentation or other prose") {
+		t.Errorf("a cut list's brief:\n%s", brief[len(brief)-1200:])
+	}
+	if whole := nonCodeBrief(paths[:len(paths)-1]); strings.Contains(whole, "cut to fit") || !strings.Contains(whole, "Every other changed file is code") {
+		t.Errorf("a whole list's brief:\n%s", whole[len(whole)-600:])
 	}
 }
 

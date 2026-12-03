@@ -796,8 +796,10 @@ the paths the static check already leaves out. For those files the reviewers
 report what a reader would be misled by, such as a flag the change renamed or
 a link that no longer resolves, not bugs. `include` is paths or globs, and
 its files are reviewed as code. A changed file both lists match stops the
-check. A change that touches only non-code files is reviewed and sends no
-static check.
+check. A change that touches only non-code files is still reviewed, and its
+static check is sent with a patch that holds none of them. A scope says what a
+check uploads and reviews, not what a reviewer may open: reviewers read files
+from the checkout, or a copy of it, and can open an ignored one for context.
 
 Unlike `--include`, `[review]` brings files into the local review only, never
 the hosted rules, which do not read it. It applies wherever the local

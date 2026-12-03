@@ -191,10 +191,10 @@ result covers.
   excluded file also has `scope`, which says what the local review does with
   it: `non-code` when `[review] non_code` has the reviewers read it as
   documentation, `review-only` when `[review] include` or `--include` has
-  them read it as code, and `ignored` when nothing reads it. No hosted rule
+  them read it as code, and `ignored` when no review covers it. No hosted rule
   checked a file in any of the three. `reviewed: true` says the review of
   this check read the file; a `non-code` file without it went unread, because
-  the check ran no review or the review did not finish. See
+  the check ran no review or the file is too large for one to read. See
   [The three scopes](/checks/false-positives/#the-three-scopes) and
   [Run a check](/checks/run-a-check/).
 - **`exclusions.included`**: when `--include` brought excluded files back into
@@ -217,9 +217,9 @@ result covers.
   out of checks, the result is `skipped` with `code: all_files_excluded`: nothing
   was sent or reviewed, and the tree is approved for push, since nothing in it is
   in scope. When `[review]` has the reviewers read some of those files, such
-  as documentation in the non-code review scope, no static check is sent
-  either, but the review runs: the report carries its `review`, and the
-  review decides the exit code and the approval. Otherwise the working tree
+  as documentation in the non-code review scope, the change is not skipped:
+  the static check is sent with a patch that holds none of them, and the
+  review runs. Otherwise the working tree
   matches the base; rerun with `--base` if you meant to check committed work.
 - **`repositorySize`**: how much of the checkout bounds (50,000 files and
   512 MiB) the check used. See [Repository size](#repository-size).

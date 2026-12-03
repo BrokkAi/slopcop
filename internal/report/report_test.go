@@ -2617,7 +2617,7 @@ func TestReportNamesEachExcludedFilesScope(t *testing.T) {
 	got := omittedFilesHuman(options)
 	for _, want := range []string{
 		"Non-code files the local review read as documentation because [review] non_code names them: 1 file(s), 40 bytes total. No hosted policy checked them.\n  docs/guide.md (40 bytes)\n",
-		"Non-code files nothing read in this check: 1 file(s), 70 bytes total. [review] non_code names them for the local review, which did not run or did not finish, and no hosted policy checks them.\n  docs/big.md (70 bytes)\n",
+		"Non-code files nothing read in this check: 1 file(s), 70 bytes total. [review] non_code names them for the local review, which this check did not run or which left them out as too large to read, and no hosted policy checks them.\n  docs/big.md (70 bytes)\n",
 		"--include or [review] include had the local review read: 1 file(s), 30 bytes total. No hosted policy checked them.\n  research/run.py (30 bytes)\n",
 		"[check] exclude keeps them out of checks: 1 file(s), 9 bytes total.\n  data/run.csv (9 bytes)\n",
 		"due to size: 1 file(s), 600000 bytes total.",

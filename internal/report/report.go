@@ -418,7 +418,7 @@ func omittedFilesHuman(options Options) string {
 	}
 	if len(unreadNonCode) > 0 {
 		fmt.Fprintf(&out,
-			"Non-code files nothing read in this check: %d file(s), %d bytes total. [review] non_code names them for the local review, which did not run or did not finish, and no hosted policy checks them.\n",
+			"Non-code files nothing read in this check: %d file(s), %d bytes total. [review] non_code names them for the local review, which this check did not run or which left them out as too large to read, and no hosted policy checks them.\n",
 			len(unreadNonCode), unreadNonCodeBytes,
 		)
 		listExcludedFiles(&out, unreadNonCode)
