@@ -128,20 +128,20 @@ func TestIncompletePoliciesNotice(t *testing.T) {
 		{"human", withIncomplete(1, loop), report.FormatHuman,
 			"slopcop: the check is incomplete: 1 policy didn't finish: bifrost.correctness.loop-body-never-repeats (timed out). " +
 				"The code wasn't checked against it, so it may have findings this check did not report; " +
-				"the report's Incomplete line lists them."},
+				"the report's Incomplete line lists them. " + incompleteDoesNotBlock},
 		{"one", withIncomplete(1, loop), report.FormatJSON,
 			"slopcop: the check is incomplete: 1 policy didn't finish: bifrost.correctness.loop-body-never-repeats (timed out). " +
 				"The code wasn't checked against it, so it may have findings this check did not report; " +
-				"summary.incompletePolicyIds and incomplete list them."},
+				"summary.incompletePolicyIds and incomplete list them. " + incompleteDoesNotBlock},
 		{"several", withIncomplete(2, loop, self), report.FormatJSON,
 			"slopcop: the check is incomplete: 2 policies didn't finish: bifrost.correctness.loop-body-never-repeats (timed out), " +
 				"bifrost.correctness.local-self-assignment (timed out). " +
 				"The code wasn't checked against them, so it may have findings this check did not report; " +
-				"summary.incompletePolicyIds and incomplete list them."},
+				"summary.incompletePolicyIds and incomplete list them. " + incompleteDoesNotBlock},
 		{"reason missing", withIncomplete(1, service.IncompletePolicy{PolicyID: "acme.slow"}), report.FormatSARIF,
 			"slopcop: the check is incomplete: 1 policy didn't finish: acme.slow (no reason given). " +
 				"The code wasn't checked against it, so it may have findings this check did not report; " +
-				"the run's tool notifications list them."},
+				"the run's tool notifications list them. " + incompleteDoesNotBlock},
 	} {
 		if got := incompletePoliciesNotice(tc.response, tc.format); got != tc.want {
 			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
@@ -169,6 +169,12 @@ func TestIncompletePoliciesNotice(t *testing.T) {
 	unnamed := withIncomplete(3)
 	if got := incompletePoliciesNotice(unnamed, report.FormatJSON); !strings.HasPrefix(got, "slopcop: the check is incomplete: 3 policies didn't finish. ") {
 		t.Errorf("unnamed = %q", got)
+	}
+	// A run failure holds the push, so the notice does not say it doesn't.
+	runFailed := withIncomplete(1, loop)
+	runFailed.RunFailures = []service.RunFailure{{Reason: "unreliable", Policies: 1}}
+	if got := incompletePoliciesNotice(runFailed, report.FormatJSON); got == "" || strings.Contains(got, incompleteDoesNotBlock) {
+		t.Errorf("run failure = %q", got)
 	}
 	// The whole analysis failing is the document's failure, not this notice.
 	failed := withIncomplete(1, loop)

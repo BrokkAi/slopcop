@@ -585,9 +585,10 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	// Say whether the tree may be pushed only where the push gate is
 	// installed, and only when the check produced a result to judge: after a
 	// refusal or a pending check, the static half's own message already says
-	// what happened.
+	// what happened. It goes to stderr in every format: an agent reads json,
+	// and without this line one took the incomplete notice for a block.
 	judged := static.response != nil || mode != modeStatic
-	if format == report.FormatHuman && judged && agenthooks.GateInstalled(prepared.repoRoot) {
+	if judged && agenthooks.GateInstalled(prepared.repoRoot) {
 		tree := shortSHA(prepared.snapshot.Tree)
 		if reportOptions.Approved {
 			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: it passed the check.\n", tree)

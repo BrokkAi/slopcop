@@ -2995,6 +2995,11 @@ func TestPushApprovalWithIncompleteRules(t *testing.T) {
 				t.Fatalf("run failure notice in stderr = %v, want %v: %s", !tc.approved, !tc.approved, stderr)
 			}
 			installUserGate(t)
+			// json says it too: an agent reads json and decides on stderr.
+			_, _, jsonErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms")
+			if want := "may be pushed: it passed the check."; strings.Contains(jsonErr, want) != tc.approved {
+				t.Fatalf("json push line: want %v for %q in %s", tc.approved, want, jsonErr)
+			}
 			_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "human", "--timeout", "50ms")
 			want := "may be pushed: it passed the check."
 			if !tc.approved {
