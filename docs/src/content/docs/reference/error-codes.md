@@ -35,7 +35,7 @@ is added by the check.
 
 | Code | Exit | What to do |
 | --- | --- | --- |
-| `repo_not_indexed` | 4 | The service has no clone of the repository yet. A public one is cloned on first use; a private one needs the [GitHub App or a provider connection](/account/private-repositories/). |
+| `repo_not_indexed` | 4 | This login cannot check the repository: it is not public, and no App installation the login can use grants it. If the [GitHub App](/account/private-repositories/) is already installed on the owner, run `slopcop login` again: a login can use only the installations that existed when it was approved. Otherwise install the App with access to the repository, then sign in again. |
 | `app_not_installed` | 4 | Install the SlopCop GitHub App on the repository's owner, at the printed `installUrl`. |
 | `app_no_repo_access` | 4 | The App is installed but this repository is not selected for it. |
 | `gitlab_not_connected` | 4 | The workspace has no usable GitLab connection for this private project: there is none, GitLab refused it, or it cannot read the project. A workspace owner or manager connects GitLab again in the web app. |

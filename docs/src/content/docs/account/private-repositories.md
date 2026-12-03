@@ -27,10 +27,14 @@ account once, so the service can confirm they may read it: a manager or owner
 role in the workspace does not substitute for the member's own repository
 rights.
 
+A login sees the App installations that existed when you approved it. If the
+App is installed after you sign in, run `slopcop login` again before checking.
+
 | Code | Meaning |
 | --- | --- |
 | `app_not_installed` | The App is not installed on the repository's owner. Install it at the printed link. |
 | `app_no_repo_access` | The App is installed but this repository is not selected. Add it in the App's settings on GitHub. |
+| `repo_not_indexed` | This login cannot reach the repository through any App installation. If the App was installed after you signed in, run `slopcop login` again: a login can use only the installations that existed when it was approved. Otherwise install the App with access to the repository first. |
 | `no_access` | Your account cannot read the repository, or has not authorized SlopCop. |
 
 ## GitLab.com and Bitbucket Cloud

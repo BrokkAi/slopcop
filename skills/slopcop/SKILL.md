@@ -463,7 +463,7 @@ the usual codes mean:
 | --- | --- |
 | `auth_required`, `auth_expired` | Sign in again with `slopcop login`. |
 | `device_flow_disabled` | This deployment has no browser login; use `slopcop login --token`. |
-| `repo_not_indexed` | Analyze the repository on SlopCop first; a private one needs the SlopCop GitHub App. |
+| `repo_not_indexed` | This login cannot check the repository. Relay the remedy whole, not only its last clause. If the user says the SlopCop GitHub App is already installed on the repository's owner, the usual cause is a login approved before that: a login can use only the installations that existed when it was approved, so tell them to run `slopcop login` again. Otherwise a private repository needs the App installed on its owner with access to it, then a fresh `slopcop login`. A public one needs only the right remote URL. |
 | `gitlab_not_connected`, `bitbucket_not_connected` | The workspace has no connection that reaches this private repository. Tell the user; a workspace owner or manager connects GitLab or Bitbucket in SlopCop. |
 | `gitlab_login_required` | This private GitLab project needs a login approved with GitLab. Tell the user to run `slopcop login` and sign in with GitLab on the approval page. |
 | `bitbucket_not_added` | The workspace has not added this private Bitbucket repository. Tell the user to run `slopcop login`, sign in with Bitbucket on the approval page, and check once; that adds it. |
