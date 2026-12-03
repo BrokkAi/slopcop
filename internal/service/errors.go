@@ -39,6 +39,11 @@ var knownErrors = map[string]ErrorBody{
 		Message: "This repository was disabled in your SlopCop workspace, so the check did not run.",
 		Remedy:  RepositoryDisabledRemedy,
 	},
+	"repository_not_allowed": {
+		Message: "Your SlopCop workspace does not take repositories from this source, so the repository was not added and nothing was checked.",
+		Remedy: "Use another workspace for this repository (--workspace, or map this checkout to one), " +
+			"or ask an owner or manager of the workspace to add its source under Repository sources in the workspace's settings.",
+	},
 }
 
 // RepositoryDisabledRemedy is what to do about a repository the workspace has
@@ -67,6 +72,7 @@ var personCodes = map[string]bool{
 	"repository_disabled":                true,
 	"repository_not_enabled":             true,
 	"repository_add_unconfirmed":         true,
+	"repository_not_allowed":             true,
 	"workspace_repository_limit_reached": true,
 	"active_repository_limit_reached":    true,
 	"owner_required":                     true,

@@ -127,7 +127,8 @@ func remedyError(err error) error {
 // The account commands' failures get the command that lists what to choose
 // from in the same way. A disabled repository gets whoami: "your workspace"
 // is the one this login is bound to, which may not be the one the person
-// expects.
+// expects. A repository the workspace's sources leave out gets the list of
+// workspaces to check it in instead.
 var loginHints = map[string]string{
 	"auth_required":                  "Sign in with `slopcop login`.",
 	"auth_expired":                   "Sign in with `slopcop login`.",
@@ -137,6 +138,7 @@ var loginHints = map[string]string{
 	"workspace_repository_not_found": "List them with `slopcop repo list`.",
 	"owner_required":                 "Name a workspace you own with `--workspace <name>`.",
 	"repository_disabled":            "`slopcop whoami` shows which workspace this login checks in.",
+	"repository_not_allowed":         "`slopcop workspace list` shows the workspaces this login can check in; pass one with `--workspace <name>`.",
 }
 
 // remedyText is the service's message and remedy, verbatim, plus the slopcop

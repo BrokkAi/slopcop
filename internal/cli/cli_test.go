@@ -779,6 +779,43 @@ func TestCheckOfADisabledRepositoryPointsAtWhoami(t *testing.T) {
 	}
 }
 
+// A repository the workspace's sources leave out exits 4 with the service's
+// message and remedy as sent, and names the command that lists the other
+// workspaces to check it in. Nothing in it is retried.
+func TestCheckOfARepositoryTheWorkspaceDoesNotTakeExitsForAPerson(t *testing.T) {
+	isolateUserConfig(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "demo.go", "package demo\n")
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{
+			"code": "repository_not_allowed",
+			"message": "The SlopCop workspace \u201cTeam\u201d takes repositories only from github:Acme/*, and github:BrokkAi/slopcop is not one of them, so it was not added.",
+			"remedy": "Use another workspace for this repository, or ask an owner or manager of \u201cTeam\u201d to add its source under Repository sources in the workspace's settings, then retry.",
+			"retryable": false
+		}`))
+	}))
+	defer server.Close()
+
+	code, stdout, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL)
+	if code != service.ExitNeedsPerson || stdout != "" {
+		t.Fatalf("exit = %d, stdout = %q", code, stdout)
+	}
+	if requests != 1 {
+		t.Errorf("requests = %d, want 1", requests)
+	}
+	want := "slopcop: using service " + server.URL + "\n" +
+		"slopcop: repository_not_allowed: The SlopCop workspace \u201cTeam\u201d takes repositories only from github:Acme/*, and github:BrokkAi/slopcop is not one of them, so it was not added.\n" +
+		"Use another workspace for this repository, or ask an owner or manager of \u201cTeam\u201d to add its source under Repository sources in the workspace's settings, then retry.\n" +
+		"`slopcop workspace list` shows the workspaces this login can check in; pass one with `--workspace <name>`.\n"
+	if stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+}
+
 // A repo-state failure must not carry the login hint: the user is signed in,
 // and the service's remedy already names the real next step.
 func TestCheckPrintsRepoStateRemediesWithoutLoginHint(t *testing.T) {
