@@ -535,6 +535,11 @@ slopcop config set review.billing.claude subscription
 slopcop config set review.billing.codex metered
 ```
 
+Until you do, a check that ran such a reviewer ends its review with a line
+naming the adapters, `Billing unknown for claude, codex: ...`, and lists them in
+the JSON report's `review.cost.billingUnknown`. The SlopCop skill has an agent
+ask you once and set it.
+
 An adapter that ends a turn without a token report, as on a timeout, leaves
 that prompt out of the counts; the reviewer's `usage.unreported` says how many
 did, and its cost is marked `partial`. So is the cost of a reviewer that ran

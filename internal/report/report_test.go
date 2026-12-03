@@ -3022,6 +3022,19 @@ func TestReviewReportsUsageAndCost(t *testing.T) {
 	if err != nil || strings.Contains(out.String(), "Cost:") || strings.Contains(string(data), `"cost"`) {
 		t.Fatalf("%q %s %v", out.String(), data, err)
 	}
+	if strings.Contains(out.String(), "Billing unknown") {
+		t.Fatalf("a review with known billing asks for it: %q", out.String())
+	}
+	// A reviewer whose login may be a plan or an API key, with no
+	// review.billing set, is named so the user can say which.
+	unknown := review.Verdict{Status: review.StatusClean, Reviewers: []review.Reviewer{{Name: "1-sonnet", Adapter: "claude", Status: review.StatusClean,
+		Usage: &review.Usage{Prompts: 1, InputTokens: 5, OutputTokens: 1}, Cost: &review.Cost{USD: 0.01, Source: review.CostList, Price: "sonnet"}}}}
+	out.Reset()
+	writeReviewHuman(&out, unknown)
+	data, err = json.Marshal(reviewValue(&unknown))
+	if err != nil || !strings.Contains(out.String(), "  Billing unknown for claude: set how each login pays, slopcop config set review.billing.<adapter> subscription or metered\n") || !strings.Contains(string(data), `"billingUnknown":["claude"]`) {
+		t.Fatalf("%q %s %v", out.String(), data, err)
+	}
 	if got := usd(12.5) + " " + usd(0) + " " + thousands(1234567) + " " + thousands(999); got != "$12.50 $0.00 1,234,567 999" {
 		t.Fatal(got)
 	}

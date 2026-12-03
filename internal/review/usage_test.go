@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,27 @@ func TestUnpricedReviewerIsNamed(t *testing.T) {
 	}
 	// With no figure at all the sum covers no reviewer.
 	if sum = (Verdict{Reviewers: v.Reviewers[:1]}).Cost(); sum == nil || sum.Priced != 0 || len(sum.Unpriced) != 1 {
+		t.Fatalf("%+v", sum)
+	}
+}
+
+// TestUnknownBillingIsNamedOncePerAdapter checks that the adapters whose login
+// may be a plan or an API key, with no review.billing set, are named once
+// each, and that one whose billing is known or set is not.
+func TestUnknownBillingIsNamedOncePerAdapter(t *testing.T) {
+	v := Verdict{Reviewers: []Reviewer{
+		{Name: "1-sonnet", Adapter: "claude", Usage: &Usage{Prompts: 1}},
+		{Name: "2-terra", Adapter: codexAdapter, Usage: &Usage{Prompts: 1}},
+		{Name: "3-opus", Adapter: "claude", Usage: &Usage{Prompts: 1}},
+		{Name: "4-flash", Adapter: dshAdapter, Billing: BillingMetered, Usage: &Usage{Prompts: 1}},
+		{Name: "5-grok", Adapter: grokAdapter},
+	}}
+	sum := v.Cost()
+	if sum == nil || !slices.Equal(sum.BillingUnknown, []string{"claude", codexAdapter}) {
+		t.Fatalf("%+v", sum)
+	}
+	settle(v.Reviewers, Settings{Billing: map[string]string{"claude": BillingSubscription}})
+	if sum = v.Cost(); !slices.Equal(sum.BillingUnknown, []string{codexAdapter}) {
 		t.Fatalf("%+v", sum)
 	}
 }

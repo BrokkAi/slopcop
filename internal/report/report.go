@@ -2570,6 +2570,17 @@ func costLine(v review.Verdict) string {
 	return line
 }
 
+// billingHint asks for how a reviewer's login pays when slopcop cannot tell a
+// plan from an API key, so a list-price figure is read for what it is.
+func billingHint(v review.Verdict) string {
+	sum := v.Cost()
+	if sum == nil || len(sum.BillingUnknown) == 0 {
+		return ""
+	}
+	return "Billing unknown for " + strings.Join(sum.BillingUnknown, ", ") +
+		": set how each login pays, slopcop config set review.billing.<adapter> subscription or metered"
+}
+
 // failedReviewers counts reviewers without a verdict.
 func failedReviewers(v review.Verdict) int {
 	n := 0
@@ -2696,6 +2707,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 	}
 	if line := costLine(v); line != "" {
 		fmt.Fprintf(w, "  Cost: %s\n", printable(line))
+	}
+	if line := billingHint(v); line != "" {
+		fmt.Fprintf(w, "  %s\n", printable(line))
 	}
 	if failed := failedReviewers(v); failed > 0 && v.Status != review.StatusFailed {
 		fmt.Fprintf(w, "  %d of %d reviewers failed; the review stands on the reviewers that finished\n", failed, len(v.Reviewers))

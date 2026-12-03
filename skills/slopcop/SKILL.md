@@ -299,6 +299,16 @@ still approved for push, such as after asking the agent to amend a commit
 message or squash commits, nor a review that a finding override made since its
 last check leaves a finding out of.
 
+**What the review cost.** Each reviewer's `Usage:` line and the review's
+`Cost:` say what its model calls used and come to, mostly at API list prices.
+Claude Code, Codex, Grok and Antigravity logins can be a plan or an API key,
+and slopcop does not look at which. When the review names such an adapter
+with no `review.billing` set (`review.cost.billingUnknown`, or a `Billing
+unknown for ...` line), ask the user once how that login pays, then run
+`slopcop config set review.billing.<adapter> subscription` or `metered` with
+their answer. Do not guess, and do not ask again once it is set. Leave
+`review.prices` alone unless the user gives you their rates.
+
 ## Run a check
 
 ```console

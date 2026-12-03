@@ -451,6 +451,11 @@ type CostSummary struct {
 	// Partial is set when a figure leaves out a prompt that ended without a
 	// token report.
 	Partial bool `json:"partial,omitempty"`
+	// BillingUnknown names, sorted and once each, the adapters of prompted
+	// reviewers whose login may be a plan or an API key and whose
+	// review.billing.<adapter> is not set. Until it is, a list-price figure
+	// may not be what the user pays, so the user is asked to set it.
+	BillingUnknown []string `json:"billingUnknown,omitempty"`
 }
 
 // Cost adds up what the review's reviewers cost; nil when none was prompted,
@@ -463,6 +468,9 @@ func (v Verdict) Cost() *CostSummary {
 			continue
 		}
 		prompted = true
+		if r.Billing == "" && slices.Contains(BillingAdapters(), r.Adapter) && !slices.Contains(sum.BillingUnknown, r.Adapter) {
+			sum.BillingUnknown = append(sum.BillingUnknown, r.Adapter)
+		}
 		if r.Cost == nil {
 			sum.Unpriced = append(sum.Unpriced, r.Name)
 			continue
@@ -474,5 +482,6 @@ func (v Verdict) Cost() *CostSummary {
 	if !prompted {
 		return nil
 	}
+	sort.Strings(sum.BillingUnknown)
 	return &sum
 }
