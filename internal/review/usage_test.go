@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -147,6 +148,7 @@ func TestPriceUSD(t *testing.T) {
 }
 
 func TestReviewerPrice(t *testing.T) {
+	fixedListPrices(t)
 	reported := 0.5
 	usage := &Usage{Prompts: 1, InputTokens: 1_000_000, OutputTokens: 100_000}
 	sonnet := Reviewer{Name: "1-sonnet", Family: Sonnet, Adapter: "claude", Model: "claude-sonnet-5-5", Usage: usage}
@@ -236,6 +238,7 @@ func TestBillingFor(t *testing.T) {
 // TestReviewRecordsUsageAndCost runs reviewers that report their usage: the
 // tokens and the cost reach the verdict, and a reused review has none.
 func TestReviewRecordsUsageAndCost(t *testing.T) {
+	fixedListPrices(t)
 	root, c, store := reviewRepo(t)
 	o := Options{Root: root, Intent: "request", Settings: Settings{
 		Reviewers: []Family{Terra, Haiku},
@@ -382,6 +385,7 @@ func TestRetryThatCannotStartKeepsWhatRan(t *testing.T) {
 // generation, and one with no listed price has no figure rather than another
 // generation's.
 func TestListPriceIsOfTheModelThatRan(t *testing.T) {
+	fixedListPrices(t)
 	for model, want := range map[string]string{
 		"gpt-6.1-terra":              "6.1",
 		"gpt-6.10-terra":             "6.10",
@@ -434,5 +438,91 @@ func TestListPriceIsOfTheModelThatRan(t *testing.T) {
 	c := (Reviewer{Family: Haiku, Model: "claude-haiku-6", Usage: usage}).price(PriceTable{"haiku": {Input: 1}})
 	if c == nil || c.Source != CostConfigured || !near(c.USD, 1) {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// fixedListPrices swaps the built-in prices for a table that stays as it is.
+// The daily sync changes the real one, so a test of how a price is found and
+// applied names these prices instead.
+func fixedListPrices(t *testing.T) {
+	t.Helper()
+	live := listPrices
+	t.Cleanup(func() { listPrices = live })
+	listPrices = []ListedPrice{
+		{Terra, "6.1", Price{Input: 1, CachedRead: dollars(0.05), CachedWrite: dollars(1.25), Output: 5}},
+		{Terra, "5.6", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 12}},
+		{Sol, "6.2", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+		{Sol, "6.1", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+		{Flash, "4.1", Price{Input: 0.02, CachedRead: dollars(0.001), Output: 0.20}},
+		{Haiku, "5.5", Price{Input: 0.10, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.50}},
+		{Haiku, "4.5", Price{Input: 1, CachedRead: dollars(0.10), CachedWrite: dollars(1.25), Output: 5}},
+		{Sonnet, "5.5", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+		{Sonnet, "5", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
+		{Sonnet, "4.6", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
+		{Opus, "5.5", Price{Input: 4, CachedRead: dollars(0.20), CachedWrite: dollars(5), Output: 20}},
+		{Ollama, "", Price{}},
+	}
+}
+
+// TestListPrices holds the generated table to what a cost relies on. The
+// prices themselves are the daily sync's to change, so no test names one.
+func TestListPrices(t *testing.T) {
+	if _, err := time.Parse(time.DateOnly, ListPricesDate); err != nil {
+		t.Fatalf("ListPricesDate %q is not a day", ListPricesDate)
+	}
+	newest := map[Family]string{}
+	seen := map[string]bool{}
+	for _, l := range listPrices {
+		if seen[l.Name()] {
+			t.Errorf("%s is listed twice", l.Name())
+		}
+		seen[l.Name()] = true
+		if l.Family == Ollama {
+			if l.Version != "" || l.Price.String() != (Price{}).String() {
+				t.Errorf("a local model is not free: %+v", l)
+			}
+			continue
+		}
+		p := l.Price
+		if p.Check() != nil || p.Input <= 0 || p.Output <= 0 || p.Request != 0 {
+			t.Errorf("%s: %+v", l.Name(), p)
+		}
+		for _, cached := range []*float64{p.CachedRead, p.CachedWrite} {
+			if cached != nil && *cached <= 0 {
+				t.Errorf("%s: a cache price of %v", l.Name(), *cached)
+			}
+		}
+		// A reviewer finds the entry by the version in its model id, so the
+		// version is one modelVersion can give.
+		if l.Version == "" || modelVersion("model-"+l.Version) != l.Version {
+			t.Errorf("%s: no model id names version %q", l.Name(), l.Version)
+		}
+		// A family's first entry prices a model id that names no version, so
+		// it is the newest.
+		if first, ok := newest[l.Family]; !ok {
+			newest[l.Family] = l.Version
+		} else if compareVersions(l.Version, first) >= 0 {
+			t.Errorf("%s is listed after %s %s", l.Name(), l.Family, first)
+		}
+	}
+	for _, f := range Families {
+		if _, ok := newest[f]; !ok {
+			t.Errorf("%s has no list price", f)
+		}
+	}
+	// The Kimi reviewer runs one model, and its price is found by that id.
+	if l, ok := listPrice(Kimi, kimiModel); !ok || l.Version != modelVersion(kimiModel) {
+		t.Errorf("%s has no list price: %+v", kimiModel, l)
+	}
+	// The reviewers of these choose among models at different prices.
+	for _, f := range []Family{Gemini, Grok, OpenRouter} {
+		if _, ok := newest[f]; ok {
+			t.Errorf("%s has a list price", f)
+		}
+	}
+	// A caller cannot change the table.
+	ListPrices()[0] = ListedPrice{}
+	if listPrices[0].Family == "" {
+		t.Error("ListPrices returned the table itself")
 	}
 }
