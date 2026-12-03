@@ -1,0 +1,111 @@
+{
+ "modules": [
+  {
+   "name": "credentials",
+   "description": "API client, login/logout, token storage and account calls; a leak or a wrong host here exposes the user's credential.",
+   "paths": [
+    "internal/service/**",
+    "internal/cli/login*",
+    "internal/cli/logout*",
+    "internal/cli/account*",
+    "internal/cli/service*",
+    "internal/cli/settings*"
+   ]
+  },
+  {
+   "name": "release-and-update",
+   "description": "Self-update, installers, npm/PyPI launchers, release and CI workflows; a mistake ships or runs an unverified binary.",
+   "paths": [
+    "internal/update/**",
+    "internal/cli/update*",
+    "npm/**",
+    "packaging/**",
+    "install.sh",
+    "install.ps1",
+    ".goreleaser.yaml",
+    ".github/**",
+    ".githooks/**",
+    "Makefile",
+    "action.yml",
+    ".gitattributes",
+    ".gitignore"
+   ]
+  },
+  {
+   "name": "push-gate",
+   "description": "Push gate, overrides, agent hooks; a bug lets an unchecked or forged tree be approved for push.",
+   "paths": [
+    "internal/cli/gate*",
+    "internal/cli/override*",
+    "internal/cli/hook*",
+    "internal/hooks/**"
+   ]
+  },
+  {
+   "name": "local-review",
+   "description": "Spawns local LLM reviewer agents (codex, copilot, grok...) under directory confinement; process handling, sandbox escapes, hangs.",
+   "paths": [
+    "internal/review/**",
+    "internal/cli/review*"
+   ]
+  },
+  {
+   "name": "check-command",
+   "description": "check/audit commands, patch building, PR comments; wrong scope sends the wrong code or bills the wrong workspace.",
+   "paths": [
+    "internal/cli/check*",
+    "internal/cli/audit*",
+    "internal/cli/comment*",
+    "internal/cli/pull_request_workspace*",
+    "internal/prcomment/**"
+   ]
+  },
+  {
+   "name": "git",
+   "description": "git command wrappers and repository sizing; parsing git output and paths from a hostile repo.",
+   "paths": [
+    "internal/gitx/**",
+    "internal/reposize/**"
+   ]
+  },
+  {
+   "name": "report",
+   "description": "Human/JSON/SARIF rendering of findings; terminal escape injection from finding text.",
+   "paths": [
+    "internal/report/**"
+   ]
+  },
+  {
+   "name": "attribution",
+   "description": "Parses agent session logs to attribute edits; parsing untrusted local files.",
+   "paths": [
+    "internal/attribution/**"
+   ]
+  },
+  {
+   "name": "agent-instructions",
+   "description": "Review rubric and agent skills the CLI embeds and installs; a wrong instruction steers every reviewer or customer agent.",
+   "paths": [
+    "internal/review/rubric.md",
+    "skills/**"
+   ]
+  },
+  {
+   "name": "docs-site",
+   "description": "Astro docs site code, llms.txt generators, link checker and IndexNow script.",
+   "paths": [
+    "docs/**"
+   ]
+  },
+  {
+   "name": "cli-other",
+   "description": "Remaining commands: workspaces, enable, init, ignore, dictionary, status, doctor, config.",
+   "paths": [
+    "internal/cli/**",
+    "internal/config/**",
+    "internal/testshard/**",
+    "cmd/**"
+   ]
+  }
+ ]
+}
