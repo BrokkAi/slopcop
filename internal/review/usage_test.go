@@ -199,6 +199,21 @@ func TestReviewerPrice(t *testing.T) {
 	if c := (Reviewer{Family: Ollama, Adapter: ollamaAdapter, Model: "ollama/qwen", Usage: usage}).price(nil); c == nil || c.USD != 0 {
 		t.Fatalf("%+v", c)
 	}
+	// A token price has nothing to count when no prompt reported tokens, as
+	// on a timeout: the adapter's own figure stands, and without one there is
+	// no figure. A request price still counts the prompts.
+	timedOut := sonnet
+	timedOut.Usage = &Usage{Prompts: 1, Unreported: 1, ReportedUSD: &reported}
+	if c := timedOut.price(PriceTable{"sonnet": {Input: 1, Output: 1}}); c == nil || c.Source != CostReported || c.USD != reported || !c.Partial {
+		t.Fatalf("%+v", c)
+	}
+	timedOut.Usage = &Usage{Prompts: 1, Unreported: 1}
+	if c := timedOut.price(PriceTable{"sonnet": {Input: 1, Output: 1}}); c != nil {
+		t.Fatalf("%+v", c)
+	}
+	if c := timedOut.price(PriceTable{"sonnet": {Request: 0.5}}); c == nil || c.Source != CostConfigured || !near(c.USD, 0.5) {
+		t.Fatalf("%+v", c)
+	}
 	// A report that covers part of the usage makes a part of the cost.
 	short := sonnet
 	short.Usage = &Usage{Prompts: 2, InputTokens: 10, ReportedUSD: &reported, Partial: true}

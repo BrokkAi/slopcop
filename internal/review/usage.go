@@ -318,9 +318,10 @@ func (r Reviewer) price(configured PriceTable) *Cost {
 			continue
 		}
 		if p, ok := configured[key]; ok {
-			// Without a token report only a request price has anything to count.
+			// Without a token report only a request price has anything to
+			// count; the adapter's own figure, if it gave one, still stands.
 			if u.Unreported == u.Prompts && p.Request == 0 {
-				return nil
+				break
 			}
 			return &Cost{USD: p.usd(*u), Source: CostConfigured, Price: key, Partial: u.Unreported > 0 || u.Partial}
 		}
