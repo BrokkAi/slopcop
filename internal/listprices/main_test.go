@@ -98,7 +98,7 @@ func sameRows(t *testing.T, got, want []row) {
 // price for it is a cheaper host's, input=0.02 and output=0.2.
 func TestReadRecordedSample(t *testing.T) {
 	s := source{recorded(t), http.DefaultClient}
-	rows, err := read(context.Background(), s, nil, nil)
+	rows, err := read(context.Background(), s, nil, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,24 +110,61 @@ func TestReadRecordedSample(t *testing.T) {
 		listed(review.Flash, "4.1", review.Price{Input: 0.02, CachedRead: usd(0.001), Output: 0.2}),
 		listed(review.Sonnet, "5.5", review.Price{Input: 2, Output: 10}),
 	}
-	_, err = read(context.Background(), s, typed, nil)
+	_, err = read(context.Background(), s, typed, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "flash 4.1: the input price went from 0.02 to 0.3") || !strings.Contains(err.Error(), "-accept flash") || strings.Contains(err.Error(), "sonnet") {
 		t.Fatalf("%v", err)
 	}
-	if rows, err = read(context.Background(), s, typed, []string{"flash"}); err != nil {
+	if rows, err = read(context.Background(), s, typed, []string{"flash"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	sameRows(t, rows, sample)
 
+	// The accepted run's table waits in a pull request. A later run has no
+	// acceptance, and must not refuse the price that pull request holds; a
+	// price that moved again is held to the bound as before.
+	file, err := render("2026-12-03", tableOf(sample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows, err = read(context.Background(), s, typed, nil, proposal(file)); err != nil {
+		t.Fatalf("a price an open proposal holds was refused: %v", err)
+	}
+	sameRows(t, rows, sample)
+	other := strings.Replace(string(file), "Input: 0.3, CachedRead: dollars(0.006)", "Input: 0.6, CachedRead: dollars(0.006)", 1)
+	if other == string(file) {
+		t.Fatal("the sample table has no flash line to change")
+	}
+	if _, err = read(context.Background(), s, typed, nil, proposal(other)); err == nil || !strings.Contains(err.Error(), "flash 4.1: the input price went from 0.02 to 0.3") {
+		t.Fatalf("%v", err)
+	}
+
+	// A generation the last table lacks is held to the family's newest in
+	// it, so a new model's price cannot come in unseen at any size.
+	// Here 4.5 is within the bound of its own last price and 5.5 is not
+	// within it of 4.5's.
+	far := []review.ListedPrice{listed(review.Haiku, "4.5", review.Price{Input: 1, Output: 40})}
+	_, err = read(context.Background(), s, far, nil, "")
+	if err == nil || !strings.Contains(err.Error(), "haiku 5.5: the output price went from 40 of haiku 4.5 to 0.5") || strings.Contains(err.Error(), "haiku 4.5:") {
+		t.Fatalf("%v", err)
+	}
+	if _, err = read(context.Background(), s, far, []string{"haiku"}, ""); err != nil {
+		t.Fatalf("an accepted family was still held to the bound: %v", err)
+	}
+
 	// The source's newest must not be older than the one priced before: a
 	// reviewer on the family's current model is priced as the first entry.
 	ahead := []review.ListedPrice{listed(review.Sonnet, "6", review.Price{Input: 2, Output: 10})}
-	_, err = read(context.Background(), s, ahead, nil)
+	_, err = read(context.Background(), s, ahead, nil, "")
 	if err == nil || !strings.Contains(err.Error(), "sonnet: the source's newest is claude-sonnet-5.5, older than sonnet 6 priced before") {
 		t.Fatalf("%v", err)
 	}
-	if _, err = read(context.Background(), s, ahead, []string{"sonnet"}); err != nil {
+	if _, err = read(context.Background(), s, ahead, []string{"sonnet"}, ""); err != nil {
 		t.Fatal(err)
+	}
+	// So is a withdrawal: the proposal has the family from the source's
+	// newest on, without the version priced before.
+	if _, err = read(context.Background(), s, ahead, nil, proposal(file)); err != nil {
+		t.Fatalf("a withdrawal an open proposal holds was refused: %v", err)
 	}
 }
 
@@ -199,23 +236,27 @@ func TestPriceOf(t *testing.T) {
 	p, err := priceOf(flash, "m", parse(t, `[
 		{"tag": "deepseek/fast", "pricing": {"prompt": "0.000009", "completion": "0.000009"}},
 		{"tag": "cheap/fp4", "pricing": {"prompt": "0.00000002", "completion": "0.0000002"}},
-		{"tag": "deepseek", "pricing": {"prompt": "0.0000003", "completion": 0.0000012, "input_cache_read": "0.000000006", "discount": 0}}]`))
+		{"tag": "deepseek", "pricing": {"prompt": "0.0000003", "completion": 0.0000012, "input_cache_read": "0.000000006", "discount": 0}}]`), true)
 	if err != nil || p.String() != "input=0.3,cachedRead=0.006,output=1.2" || p.CachedWrite != nil {
 		t.Fatalf("%s %v", p, err)
 	}
 	// A model the vendor retired keeps its list price while every host left
 	// charges the same, and has none once they differ.
-	p, err = priceOf(flash, "m", parse(t, `[
+	agreed := parse(t, `[
 		{"tag": "cloud-a/global", "pricing": {"prompt": "0.000003", "completion": "0.000015"}},
-		{"tag": "cloud-b", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}]`))
-	if err != nil || p.String() != "input=3,output=15" {
+		{"tag": "cloud-b", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}]`)
+	if p, err = priceOf(flash, "m", agreed, false); err != nil || p.String() != "input=3,output=15" {
 		t.Fatalf("%s %v", p, err)
+	}
+	// The family's current model takes the vendor's price or none.
+	if _, err = priceOf(flash, "m", agreed, true); !errors.Is(err, errNotSold) {
+		t.Fatalf("another host's price stood in for the current model's: %v", err)
 	}
 	for name, text := range map[string]string{
 		"hosts that differ": `[{"tag": "cloud-a", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}, {"tag": "cloud-b", "pricing": {"prompt": "0.000001", "completion": "0.000015"}}]`,
 		"no host":           `[]`,
 	} {
-		if _, err := priceOf(flash, "m", parse(t, text)); !errors.Is(err, errNotSold) {
+		if _, err := priceOf(flash, "m", parse(t, text), false); !errors.Is(err, errNotSold) {
 			t.Errorf("%s: %v, want errNotSold", name, err)
 		}
 	}
@@ -227,13 +268,56 @@ func TestPriceOf(t *testing.T) {
 		"a free cache read":           {`[{"tag": "deepseek", "pricing": {"prompt": "0.000001", "completion": "0.000001", "input_cache_read": "0"}}]`, `cachedRead price: "0" is not a positive price`},
 		"a cache write in words":      {`[{"tag": "deepseek", "pricing": {"prompt": "0.000001", "completion": "0.000001", "input_cache_write": "free"}}]`, `cachedWrite price: "free" is not a number`},
 	} {
-		if _, err := priceOf(flash, "m", parse(t, tc.endpoints)); err == nil || errors.Is(err, errNotSold) || !strings.Contains(err.Error(), tc.err) {
+		if _, err := priceOf(flash, "m", parse(t, tc.endpoints), false); err == nil || errors.Is(err, errNotSold) || !strings.Contains(err.Error(), tc.err) {
 			t.Errorf("%s: %v, want an error with %q", name, err, tc.err)
 		}
 	}
 	var bad []endpoint
 	if err := json.Unmarshal([]byte(`[{"tag": "deepseek", "pricing": {"prompt": {"usd": 1}}}]`), &bad); err == nil {
 		t.Error("a price that is an object was read")
+	}
+}
+
+// A host that charges by the hour reports whichever rate applies when it is
+// read. The price taken must be the same at any hour: the highest.
+func TestStandardRateIsNotTheHoursRate(t *testing.T) {
+	flash := families[slices.IndexFunc(families, func(f family) bool { return f.name == review.Flash })]
+	parse := func(pricing string) []endpoint {
+		t.Helper()
+		var out []endpoint
+		if err := json.Unmarshal([]byte(`[{"tag": "deepseek", "pricing": `+pricing+`}]`), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	const peak = `"prompt": "0.0000003", "completion": "0.0000012", "input_cache_read": "0.000000006"`
+	const offPeak = `"prompt": "0.00000015", "completion": "0.0000006", "input_cache_read": "0.000000003"`
+	schedule := `"overrides": [
+		{"utc_days": ["saturday", "sunday"], ` + offPeak + `},
+		{"utc_start": 100, "utc_end": 400, "utc_days": ["monday"], ` + peak + `},
+		{"utc_start": 400, "utc_end": 100, "utc_days": ["monday"], ` + offPeak + `}]`
+	for name, pricing := range map[string]string{
+		"read off-peak": `{` + offPeak + `, ` + schedule + `}`,
+		"read at peak":  `{` + peak + `, ` + schedule + `}`,
+		// A long prompt's rate is not the list rate, and an override
+		// that names only what changes keeps the rest.
+		"a long prompt's rate": `{` + peak + `, "overrides": [{"min_prompt_tokens": 272000, "prompt": "0.0000006", "completion": "0.0000018"}]}`,
+		"a partial override":   `{` + offPeak + `, "overrides": [{"utc_start": 0, "utc_end": 100, "prompt": "0.0000003", "completion": "0.0000012", "input_cache_read": "0.000000006"}, {"utc_start": 100, "utc_end": 0, "prompt": "0.00000015"}]}`,
+	} {
+		p, err := priceOf(flash, "m", parse(pricing), true)
+		if err != nil || p.String() != "input=0.3,cachedRead=0.006,output=1.2" {
+			t.Errorf("%s: %s %v", name, p, err)
+		}
+	}
+	for name, tc := range map[string]struct{ pricing, err string }{
+		"no highest rate":       {`{` + offPeak + `, "overrides": [{"utc_start": 0, "utc_end": 100, "prompt": "0.0000003", "completion": "0.0000001"}]}`, "have no highest"},
+		"an override by both":   {`{` + peak + `, "overrides": [{"utc_start": 0, "utc_end": 100, "min_prompt_tokens": 5, "prompt": "0.0000003"}]}`, "not by time of day alone or by prompt size alone"},
+		"an unknown override":   {`{` + peak + `, "overrides": [{"region": "eu", "prompt": "0.0000009"}]}`, "not by time of day alone or by prompt size alone"},
+		"an hour's price wrong": {`{` + offPeak + `, "overrides": [{"utc_start": 0, "utc_end": 100, "prompt": "soon"}]}`, "is not a number"},
+	} {
+		if _, err := priceOf(flash, "m", parse(tc.pricing), true); err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "flash: m at deepseek") {
+			t.Errorf("%s: %v, want an error with %q", name, err, tc.err)
+		}
 	}
 }
 
@@ -260,10 +344,15 @@ func TestBounded(t *testing.T) {
 		"a new cache price":     {review.Price{Input: 1, CachedRead: usd(0.1), CachedWrite: usd(100), Output: 5}, ""},
 		"a cache price dropped": {review.Price{Input: 1, Output: 5}, ""},
 	} {
-		err := bounded(listed(review.Sol, "6.2", tc.now), was)
+		err := bounded(listed(review.Sol, "6.2", tc.now), listed(review.Sol, "6.2", was))
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "-accept sol")) {
 			t.Errorf("%s: %v, want %q", name, err, tc.err)
 		}
+	}
+	// A new generation is held to the family's newest before it.
+	err := bounded(listed(review.Sol, "7", review.Price{Input: 50, Output: 5}), listed(review.Sol, "6.2", was))
+	if err == nil || !strings.Contains(err.Error(), "sol 7: the input price went from 1 of sol 6.2 to 50") {
+		t.Errorf("%v", err)
 	}
 }
 
@@ -345,6 +434,29 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 	if _, err := os.Stat(o.out); !os.IsNotExist(err) {
 		t.Fatalf("a refused table was written: %v", err)
 	}
+
+	// The table of an open pull request lets its own prices through: an
+	// empty file, which is how the job says there is none, lets nothing.
+	o.proposed = filepath.Join(dir, "proposed.go")
+	if err := sync(context.Background(), o, table{"2026-12-03", high}, &stdout); err == nil {
+		t.Fatal("a proposal file that does not exist was not an error")
+	}
+	if err := os.WriteFile(o.proposed, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := sync(context.Background(), o, table{"2026-12-03", high}, &stdout); err == nil || !strings.Contains(err.Error(), "opus 5.5: the input price went from 400 to 4") {
+		t.Fatalf("%v", err)
+	}
+	if err := os.WriteFile(o.proposed, written, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := sync(context.Background(), o, table{"2026-12-03", high}, &stdout); err != nil {
+		t.Fatalf("a price the open proposal holds was refused: %v", err)
+	}
+	again, err := os.ReadFile(o.out)
+	if err != nil || string(again) != string(written) {
+		t.Fatalf("the table written is not the proposal's: %v\n%s", err, again)
+	}
 }
 
 // TestSourceFailures covers a source that is down or answers with something
@@ -377,7 +489,7 @@ func TestSourceFailures(t *testing.T) {
 		}, "flash 4.1 (deepseek-v4.1-flash-1017, deepseek-v4.1-flash): the vendor has no endpoint for it"},
 	} {
 		server := httptest.NewServer(tc.handler)
-		_, err := read(context.Background(), source{server.URL, http.DefaultClient}, nil, nil)
+		_, err := read(context.Background(), source{server.URL, http.DefaultClient}, nil, nil, "")
 		server.Close()
 		if err == nil || !strings.Contains(err.Error(), tc.err) {
 			t.Errorf("%s: %v, want an error with %q", name, err, tc.err)

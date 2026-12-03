@@ -444,8 +444,10 @@ The cost of a reviewer is, in this order:
 The built-in prices are the vendors' published API prices for the models of
 the default families (`terra`, `sol`, `flash`, `haiku`, `sonnet`, `opus`) and
 for Kimi's one model (`kimi`); `ollama` is free. Each is the standard rate at
-the vendor's own API, not a batch rate or an off-peak discount such as
-DeepSeek's. Each generation of a family has its own price, such as `haiku 5.5`
+the vendor's own API, not a batch rate. Where a vendor charges less at some
+hours, as DeepSeek does off-peak, it is the highest rate of the day, and a
+vendor's higher rate for a very long prompt is not applied; set your own price
+if either matters to you. Each generation of a family has its own price, such as `haiku 5.5`
 and `haiku 4.5`, because generations differ: a reviewer is priced as the
 version its model id names, which matters when Copilot offers an older model
 than the family's own adapter runs. A model with no listed price has no

@@ -15,9 +15,11 @@
 // The file is written only when a price or a generation changed, so its date
 // is the day of the last change. Nothing is written, and the command fails,
 // when a family's newest model or its vendor's endpoint is missing, a price
-// is not a positive number, or a price moved by more than maxFactor since the
-// last run. A person who has checked such a change lets it through with
-// -accept.
+// is not a positive number, or a price is more than maxFactor from the last
+// run's, a new generation's from the family's newest before. A person who has
+// checked such a change lets it through with -accept, for that run. The
+// table it writes then waits in a pull request, and -proposed gives later
+// runs that table so they do not refuse the same price again.
 //
 // .github/workflows/list-prices.yml runs it every day and opens a pull
 // request when the file changed.
@@ -97,12 +99,98 @@ type endpoint struct {
 	Pricing pricing `json:"pricing"`
 }
 
-// pricing is a host's price of a model, in US dollars per token.
+// pricing is a host's price of a model: the rate in effect when it was read,
+// and the other rates the host charges.
 type pricing struct {
+	rate
+	Overrides []override `json:"overrides"`
+}
+
+// rate is one set of prices, in US dollars per token.
+type rate struct {
 	Prompt          decimal `json:"prompt"`
 	Completion      decimal `json:"completion"`
 	InputCacheRead  decimal `json:"input_cache_read"`
 	InputCacheWrite decimal `json:"input_cache_write"`
+}
+
+// override is a rate a host charges instead of its headline one: at some
+// hours or days (a vendor's off-peak discount), or for a prompt of at least
+// some size.
+type override struct {
+	rate
+	UTCDays         []string `json:"utc_days"`
+	UTCStart        *int     `json:"utc_start"`
+	UTCEnd          *int     `json:"utc_end"`
+	MinPromptTokens *int     `json:"min_prompt_tokens"`
+}
+
+// standard is the host's list rate: the one for a prompt of ordinary size at
+// the hours it charges most. The headline rate of a host that charges by the
+// hour is whichever applied when the source was read, so it is not used as
+// it is: a run at another hour would read another price. The rate for a long
+// prompt is left out, so such a request is costed at the ordinary rate. An
+// override of any other kind is refused: what it changes is not known.
+func (p pricing) standard() (rate, error) {
+	top := p.rate
+	for _, o := range p.Overrides {
+		timed := o.UTCDays != nil || o.UTCStart != nil || o.UTCEnd != nil
+		sized := o.MinPromptTokens != nil
+		switch {
+		case timed == sized:
+			return rate{}, errors.New("it has a price override that is not by time of day alone or by prompt size alone")
+		case sized:
+			continue
+		}
+		// A field the override leaves out keeps the headline's.
+		at := o.rate
+		for _, f := range []struct{ to, from *decimal }{
+			{&at.Prompt, &p.Prompt}, {&at.Completion, &p.Completion},
+			{&at.InputCacheRead, &p.InputCacheRead}, {&at.InputCacheWrite, &p.InputCacheWrite},
+		} {
+			if *f.to == "" {
+				*f.to = *f.from
+			}
+		}
+		above, below, err := compare(at, top)
+		if err != nil {
+			return rate{}, err
+		}
+		// Dearer in one price and cheaper in another: neither is the
+		// standard one.
+		if above && below {
+			return rate{}, errors.New("its prices by time of day have no highest: one is dearer for input and cheaper for output or cache")
+		}
+		if above {
+			top = at
+		}
+	}
+	return top, nil
+}
+
+// compare says whether any price of a is above b's, and whether any is below.
+// A price only one of them has is not compared.
+func compare(a, b rate) (above, below bool, err error) {
+	for _, pair := range [][2]decimal{
+		{a.Prompt, b.Prompt}, {a.Completion, b.Completion},
+		{a.InputCacheRead, b.InputCacheRead}, {a.InputCacheWrite, b.InputCacheWrite},
+	} {
+		if pair[0] == "" || pair[1] == "" {
+			continue
+		}
+		x, ok := new(big.Rat).SetString(strings.TrimSpace(string(pair[0])))
+		y, ok2 := new(big.Rat).SetString(strings.TrimSpace(string(pair[1])))
+		if !ok || !ok2 {
+			return false, false, fmt.Errorf("a price by time of day is not a number: %q, %q", string(pair[0]), string(pair[1]))
+		}
+		switch x.Cmp(y) {
+		case 1:
+			above = true
+		case -1:
+			below = true
+		}
+	}
+	return above, below, nil
 }
 
 // decimal is a price as the source writes it: a string, though a number is
@@ -226,26 +314,44 @@ func generations(f family, models []model) ([]generation, error) {
 	return out, nil
 }
 
-// errNotSold marks a model the vendor no longer sells and other hosts price
-// differently, so it has no list price.
-var errNotSold = errors.New("the vendor has no endpoint for it and the other hosts' prices differ")
+// errNotSold marks a model with no list price: the vendor has no endpoint for
+// it, and no price of the other hosts stands in.
+var errNotSold = errors.New("the vendor has no endpoint for it, and no other price is its list price")
 
-// priceOf reads a model's price from its hosts: the vendor's own endpoint.
-// When the vendor has retired the model and every remaining host charges the
-// same, that is the vendor's last list price and is taken; hosts that differ
-// give errNotSold. A cache price the host does not publish stays unset, which
-// costs cached tokens at the input price.
-func priceOf(f family, id string, endpoints []endpoint) (review.Price, error) {
-	var own, rest []pricing
+// priceOf reads a model's price from its hosts: the standard rate of the
+// vendor's own endpoint. An older generation the vendor has retired keeps its last list price while
+// every remaining host charges the same; hosts that differ give errNotSold.
+// The family's current model gets no such stand-in: another host's price is
+// not the vendor's, and without the vendor's endpoint it is errNotSold too. A
+// cache price the host does not publish stays unset, which costs cached
+// tokens at the input price.
+func priceOf(f family, id string, endpoints []endpoint, current bool) (review.Price, error) {
+	var own, rest []rate
+	vendors := 0
 	for _, e := range endpoints {
 		if e.Tag == f.vendor {
-			own = append(own, e.Pricing)
-		} else if !slices.Contains(rest, e.Pricing) {
-			rest = append(rest, e.Pricing)
+			vendors++
 		}
 	}
-	if len(own) > 1 {
-		return review.Price{}, fmt.Errorf("%s: %s has %d endpoints tagged %s, want the vendor's one", f.name, id, len(own), f.vendor)
+	if vendors > 1 {
+		return review.Price{}, fmt.Errorf("%s: %s has %d endpoints tagged %s, want the vendor's one", f.name, id, vendors, f.vendor)
+	}
+	if vendors == 0 && current {
+		return review.Price{}, fmt.Errorf("%s: %s: %w", f.name, id, errNotSold)
+	}
+	for _, e := range endpoints {
+		if vendors == 1 && e.Tag != f.vendor {
+			continue
+		}
+		r, err := e.Pricing.standard()
+		if err != nil {
+			return review.Price{}, fmt.Errorf("%s: %s at %s: %w", f.name, id, e.Tag, err)
+		}
+		if e.Tag == f.vendor {
+			own = append(own, r)
+		} else if !slices.Contains(rest, r) {
+			rest = append(rest, r)
+		}
 	}
 	if len(own) == 0 {
 		if len(rest) != 1 {
@@ -277,20 +383,25 @@ func priceOf(f family, id string, endpoints []endpoint) (review.Price, error) {
 	return p, errors.Join(errs...)
 }
 
-// bounded refuses a price that moved by more than maxFactor since the last
-// run: a slip at the source, or a model that is not the one priced before.
-func bounded(l review.ListedPrice, was review.Price) error {
+// bounded refuses a price more than maxFactor from the one before: a slip at
+// the source, or a model that is not the one priced before. before is the
+// generation's own last price, or for a new generation the family's newest.
+func bounded(l review.ListedPrice, before review.ListedPrice) error {
 	parts := func(p review.Price) []*float64 { return []*float64{&p.Input, p.CachedRead, p.CachedWrite, &p.Output} }
+	since := ""
+	if before.Version != l.Version {
+		since = " of " + before.Name()
+	}
 	var errs []error
-	old := parts(was)
+	old := parts(before.Price)
 	for i, value := range parts(l.Price) {
 		// A price that was unset, or is now, has nothing to compare with.
 		if value == nil || old[i] == nil || *old[i] <= 0 {
 			continue
 		}
 		if now, was := *value, *old[i]; now > was*maxFactor || now*maxFactor < was {
-			errs = append(errs, fmt.Errorf("%s: the %s price went from %s to %s, more than %dx; check it at the vendor, then run again with -accept %s",
-				l.Name(), []string{"input", "cachedRead", "cachedWrite", "output"}[i], number(was), number(now), maxFactor, l.Family))
+			errs = append(errs, fmt.Errorf("%s: the %s price went from %s%s to %s, more than %dx; check it at the vendor, then run again with -accept %s",
+				l.Name(), []string{"input", "cachedRead", "cachedWrite", "output"}[i], number(was), since, number(now), maxFactor, l.Family))
 		}
 	}
 	return errors.Join(errs...)
@@ -341,8 +452,9 @@ func (s source) get(ctx context.Context, path string, into any) error {
 var modelID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // price reads the price of one generation: that of the first of its models
-// with one. errNotSold means none has.
-func (s source) price(ctx context.Context, f family, g generation) (row, error) {
+// with one. errNotSold means none has. current says the generation is the
+// family's newest.
+func (s source) price(ctx context.Context, f family, g generation, current bool) (row, error) {
 	for _, id := range g.ids {
 		if !modelID.MatchString(id) {
 			return row{}, fmt.Errorf("%s: %q is not a model id", f.name, id)
@@ -355,7 +467,7 @@ func (s source) price(ctx context.Context, f family, g generation) (row, error) 
 		if err := s.get(ctx, "/models/"+f.vendor+"/"+id+"/endpoints", &detail); err != nil {
 			return row{}, fmt.Errorf("%s: %w", f.name, err)
 		}
-		price, err := priceOf(f, id, detail.Data.Endpoints)
+		price, err := priceOf(f, id, detail.Data.Endpoints, current)
 		if errors.Is(err, errNotSold) {
 			continue
 		}
@@ -373,9 +485,27 @@ func find(table []review.ListedPrice, f review.Family, version string) (review.L
 	return table[i], true
 }
 
+// proposal is the text of a table this command wrote that is waiting to be
+// read: the file of the daily job's open pull request, or empty. What it
+// already holds has passed the bound or been accepted by a person, and that
+// person reads it before it merges. So a later run does not refuse it again,
+// which without this every run would until the pull request merged: an
+// acceptance is given to one run. The text is only searched, never compiled.
+type proposal string
+
+// prices says whether the proposal gives a generation exactly this price.
+func (p proposal) prices(l review.ListedPrice) bool {
+	return strings.Contains(string(p), "\n\t"+entry(l)+"\n")
+}
+
+// lists says whether the proposal has a generation at all.
+func (p proposal) lists(f review.Family, version string) bool {
+	return strings.Contains(string(p), fmt.Sprintf("\n\t{%q, %q, ", string(f), version))
+}
+
 // read builds the table from the source. It reports every family that
 // cannot be priced, not only the first.
-func read(ctx context.Context, s source, last []review.ListedPrice, accept []string) ([]row, error) {
+func read(ctx context.Context, s source, last []review.ListedPrice, accept []string, open proposal) ([]row, error) {
 	var list struct {
 		Data []model `json:"data"`
 	}
@@ -395,19 +525,30 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 		// entry, so the family's current model must not fall back a version
 		// because the source stopped listing the newest.
 		was := slices.IndexFunc(last, func(l review.ListedPrice) bool { return l.Family == f.name })
-		if was >= 0 && !accepted && newer(all[0].version, last[was].Version) < 0 {
+		// An open proposal that already leaves the old newest out, for the
+		// source's newest, came from a run a person accepted.
+		withdrawn := was >= 0 && open.lists(f.name, all[0].version) && !open.lists(f.name, last[was].Version)
+		if was >= 0 && !accepted && !withdrawn && newer(all[0].version, last[was].Version) < 0 {
 			errs = append(errs, fmt.Errorf("%s: the source's newest is %s, older than %s priced before; if the vendor withdrew it, run again with -accept %s", f.name, all[0].ids[0], last[was].Name(), f.name))
 			continue
 		}
 		for i, g := range all {
-			r, err := s.price(ctx, f, g)
+			r, err := s.price(ctx, f, g, i == 0)
 			// A vendor stops selling an old generation; the newest it must sell.
 			if errors.Is(err, errNotSold) && i > 0 {
 				continue
 			}
-			if err == nil && !accepted {
-				if before, ok := find(last, f.name, g.version); ok {
-					err = bounded(r.ListedPrice, before.Price)
+			if err == nil && !accepted && !open.prices(r.ListedPrice) {
+				// A generation priced before is held to its own last price. A
+				// new one has none, so it is held to the family's newest
+				// before: generations differ, but not by more than the bound
+				// without a person looking.
+				before, ok := find(last, f.name, g.version)
+				if !ok && was >= 0 {
+					before, ok = last[was], true
+				}
+				if ok {
+					err = bounded(r.ListedPrice, before)
 				}
 			}
 			if err != nil {
@@ -442,21 +583,27 @@ func render(date string, table []review.ListedPrice) ([]byte, error) {
 `)
 	b.WriteString("var listPrices = []ListedPrice{\n")
 	for _, l := range table {
-		var parts []string
-		if l.Price.String() != (review.Price{}).String() {
-			parts = append(parts, "Input: "+number(l.Price.Input))
-			if l.Price.CachedRead != nil {
-				parts = append(parts, "CachedRead: dollars("+number(*l.Price.CachedRead)+")")
-			}
-			if l.Price.CachedWrite != nil {
-				parts = append(parts, "CachedWrite: dollars("+number(*l.Price.CachedWrite)+")")
-			}
-			parts = append(parts, "Output: "+number(l.Price.Output))
-		}
-		fmt.Fprintf(&b, "{%q, %q, Price{%s}},\n", string(l.Family), l.Version, strings.Join(parts, ", "))
+		b.WriteString(entry(l) + "\n")
 	}
 	b.WriteString("}\n")
 	return format.Source([]byte(b.String()))
+}
+
+// entry is a generation's line of the table, as gofmt leaves it but for the
+// indent.
+func entry(l review.ListedPrice) string {
+	var parts []string
+	if l.Price.String() != (review.Price{}).String() {
+		parts = append(parts, "Input: "+number(l.Price.Input))
+		if l.Price.CachedRead != nil {
+			parts = append(parts, "CachedRead: dollars("+number(*l.Price.CachedRead)+")")
+		}
+		if l.Price.CachedWrite != nil {
+			parts = append(parts, "CachedWrite: dollars("+number(*l.Price.CachedWrite)+")")
+		}
+		parts = append(parts, "Output: "+number(l.Price.Output))
+	}
+	return fmt.Sprintf("{%q, %q, Price{%s}},", string(l.Family), l.Version, strings.Join(parts, ", "))
 }
 
 // changes lists what differs from the last table, as Markdown for a pull
@@ -487,6 +634,8 @@ type options struct {
 	date    string
 	accept  []string
 	summary string
+	// proposed is the file of a table already waiting in a pull request.
+	proposed string
 }
 
 // table is the price table of the last run.
@@ -503,6 +652,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.StringVar(&o.date, "date", time.Now().UTC().Format(time.DateOnly), "the day to record when a price changed")
 	accepted := flags.String("accept", "", "families whose prices may move by more than the bound, or whose newest model may be withdrawn, in this run, comma separated")
 	flags.StringVar(&o.summary, "summary", "", "also write the list of changes, as Markdown, to this file")
+	flags.StringVar(&o.proposed, "proposed", "", "a table this command wrote that waits in an open pull request: a price it already holds is not held to the bound again")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -525,7 +675,15 @@ func sync(ctx context.Context, o options, last table, stdout io.Writer) error {
 			return fmt.Errorf("-accept %q is not a family with list prices to read", name)
 		}
 	}
-	rows, err := read(ctx, source{strings.TrimRight(o.source, "/"), &http.Client{Timeout: time.Minute}}, last.prices, o.accept)
+	var open proposal
+	if o.proposed != "" {
+		text, err := os.ReadFile(o.proposed)
+		if err != nil {
+			return err
+		}
+		open = proposal(text)
+	}
+	rows, err := read(ctx, source{strings.TrimRight(o.source, "/"), &http.Client{Timeout: time.Minute}}, last.prices, o.accept, open)
 	if err != nil {
 		return err
 	}

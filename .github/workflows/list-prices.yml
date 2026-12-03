@@ -8,12 +8,17 @@ name: List prices
 # open one. Nothing here pushes to master or merges, so a person reads every
 # price before it ships, and a release carries the prices of its day.
 #
-# The run fails, and proposes nothing, when a family's newest model or its
-# vendor's endpoint is missing at the source, a price is not a positive
-# number, or a price moved by more than 10x. A failure opens an issue, or
-# comments on the open one, and the next good run closes it. To let a checked
+# The run fails, and proposes nothing, when the source's answer cannot be
+# read, a family's newest model or its vendor's endpoint is missing at the
+# source, a price is not a positive number, or a price moved by more than
+# 10x. It never skips such a day quietly: a failed scheduled run is the
+# signal that the table may be going stale. The failure's reason goes into
+# the run's summary and into an issue, opened or commented on, which the next
+# good run closes. A newer generation at the source is not a failure: it is
+# the ordinary case, and is proposed like a changed price. To let a checked
 # 10x move or a withdrawn model through, dispatch the workflow by hand with
-# the family in `accept`.
+# the family in `accept`. That run's pull request then holds the price, and
+# the daily runs that follow do not refuse what it holds.
 #
 # GitHub starts no workflows for a pull request that a workflow opened, so
 # its checks run once someone closes and reopens it. The pull request says so.
@@ -50,9 +55,12 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    outputs:
+      reason: ${{ steps.read.outputs.reason }}
     steps:
-      # The token is not left in the checkout: only the last step, which
-      # pushes the branch, is given it.
+      # The token is not left in the checkout: only the steps that ask
+      # GitHub about the pull request or push the branch are given it, and
+      # the step that runs the repository's code is not.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -60,13 +68,44 @@ jobs:
         with:
           go-version: '1.26.x'
           cache: true
+      # A proposal is a pull request from this repository's own branch: a
+      # fork can name a branch the same, and its file counts for nothing.
+      - name: Find the open proposal
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base master --state open \
+            --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].number // ""')"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          : > "$RUNNER_TEMP/proposed.go"
+          if [ -n "$number" ]; then
+            git fetch --quiet origin "refs/heads/$BRANCH"
+            git show "FETCH_HEAD:$TABLE" > "$RUNNER_TEMP/proposed.go"
+          fi
+      # A price the open proposal already holds passed the bound, or a person
+      # accepted it, in the run that proposed it, and is not refused again.
       - name: Read the prices
         id: read
         env:
           ACCEPT: ${{ inputs.accept }}
         run: |
           set -euo pipefail
-          go run ./internal/listprices -accept "$ACCEPT" -summary "$RUNNER_TEMP/changes.md"
+          if ! go run ./internal/listprices -accept "$ACCEPT" -proposed "$RUNNER_TEMP/proposed.go" \
+            -summary "$RUNNER_TEMP/changes.md" 2> "$RUNNER_TEMP/failure.txt"; then
+            cat "$RUNNER_TEMP/failure.txt" >&2
+            # The reason names models and prices as the source wrote them, so
+            # it is cut to plain characters without a backquote and only ever
+            # shown inside a code block, where it cannot mention anyone or
+            # be read as Markdown.
+            reason="$(LC_ALL=C tr -cd '[:print:]\n' < "$RUNNER_TEMP/failure.txt" | tr -d '`')"
+            reason="${reason:0:6000}"
+            { echo "### The list price sync failed"; echo; echo '```text'; echo "$reason"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            end="reason-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+            { echo "reason<<$end"; echo "$reason"; echo "$end"; } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
           if git diff --quiet -- "$TABLE"; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "The list prices are current." >> "$GITHUB_STEP_SUMMARY"
@@ -88,10 +127,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHANGED: ${{ steps.read.outputs.changed }}
+          OPEN: ${{ steps.open.outputs.number }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base master --state open --json number --jq '.[0].number // ""')"
+          open="$OPEN"
           if [ "$CHANGED" != true ]; then
             # The prices went back to master's while a proposal was open.
             if [ -n "$open" ]; then
@@ -103,8 +143,7 @@ jobs:
           # The date is the day of the run, so a proposal that is already open
           # with these prices would differ by its date alone. Leave it as it is.
           undated() { grep -v '^const ListPricesDate = ' "$@"; }
-          if [ -n "$open" ] && git fetch --quiet origin "refs/heads/$BRANCH" \
-            && diff <(git show "FETCH_HEAD:$TABLE" | undated) <(undated "$TABLE") > /dev/null; then
+          if [ -n "$open" ] && diff <(undated "$RUNNER_TEMP/proposed.go") <(undated "$TABLE") > /dev/null; then
             echo "Pull request #$open already proposes these prices." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -147,6 +186,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESULT: ${{ needs.sync.result }}
+          REASON: ${{ needs.sync.outputs.reason }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -159,9 +199,30 @@ jobs:
             fi
             exit 0
           fi
-          body="$(printf 'The daily list price sync failed, so the built-in reviewer prices were not checked today: %s\n\nThe log of the failed step names the family and the reason. A price that really moved by more than 10x, or a newest model its vendor withdrew, goes through when the workflow is dispatched by hand with the family in its accept input; a model under a new kind of name needs a change to internal/listprices.\n' "$RUN_URL")"
+          {
+            echo "The daily list price sync failed, so the built-in reviewer prices were not checked today: $RUN_URL"
+            echo
+            if [ -n "$REASON" ]; then
+              echo "What the price reader said:"
+              echo
+              echo '```text'
+              echo "$REASON"
+              echo '```'
+            else
+              echo "The prices were read; a later step failed. Its log in the run says which."
+            fi
+            echo
+            echo "How to read it:"
+            echo
+            echo "- A price that went from one figure to another, more than 10x: a suspicious price. Check it at the vendor. If it is right, dispatch the workflow by hand with the family in its accept input."
+            echo "- The newest model older than the one priced before, or no endpoint of the vendor: the vendor withdrew a model, or the source dropped it. The same accept input lets a real withdrawal through."
+            echo "- No model named like a pattern, or a newer model that is not named like it: a new naming scheme. It needs a change to the families in internal/listprices."
+            echo "- A response that cannot be read, a price that is not a number, or a price override of an unknown kind: the source's API changed. It needs a change to internal/listprices."
+            echo
+            echo "Until this is fixed the table keeps its last prices, and a reviewer on a model it lacks is reported as unpriced."
+          } > "$RUNNER_TEMP/issue.md"
           if [ -n "$open" ]; then
-            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/issue.md"
           else
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/issue.md"
           fi
