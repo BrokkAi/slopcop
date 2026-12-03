@@ -382,7 +382,9 @@ func TestGateHookJudgesTheRepositoryThePushTargets(t *testing.T) {
 		{checked, "cd $REPO && git push", true},
 		{unguarded, "cd $REPO && git push", false},
 		{unguarded, "cd $REPO && git -C " + unchecked + " push", true},
-		{unchecked, "cd " + checked + ` && git commit -m "a; b" && git push`, false},
+		{unchecked, "cd " + checked + ` && git log -1 --format="a; b" && git push`, false},
+		// A commit before the push is refused wherever the push goes.
+		{unchecked, "cd " + checked + ` && git commit -m "a; b" && git push`, true},
 		{unguarded, `echo "$(git -C ` + unchecked + ` push)"`, true},
 		// Pushes in shell code, followed or not, are judged where they run.
 		{unguarded, `bash -c "git -C ` + unchecked + ` push"`, true},

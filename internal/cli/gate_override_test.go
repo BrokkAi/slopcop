@@ -126,7 +126,7 @@ func TestGateLetsOverrideThenPushThrough(t *testing.T) {
 		{`git push && slopcop override --reason x`, true, []string{"the push runs before the override", overrideOwnCommand}},
 		{`slopcop override --reason "$(cat reason.txt)" && git push`, true, []string{"does not count", overrideOwnCommand}},
 		{`slopcop override --reason x | tee log && git push`, true, []string{"joined to the push by &&"}},
-		{`slopcop override --reason x && git commit -qam y && git push`, true, []string{"could change what is pushed"}},
+		{`slopcop override --reason x && git commit -qam y && git push`, true, []string{"runs `git commit` before it pushes", "Run the push as its own command"}},
 		{`slopcop override rv-1234abcd --reason x && git push`, true, []string{"without a finding id"}},
 		{`slopcop override --reason x && git -C ` + other + ` push`, true, []string{"where the push runs"}},
 	} {

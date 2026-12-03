@@ -260,6 +260,15 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		mode = modeStatic
 		reportOptions.OmittedFiles = prepared.omittedFor(mode)
 	}
+	// Whether the tree was approved before this check started tells, at its
+	// end, whether a standing approval is one this check may withdraw, or
+	// one another check gave while this one ran. A static-only check that
+	// approves a tree notes when, so one that renews an approval the tree
+	// already had counts as given while this one ran.
+	approvedBefore, checkStarted := true, time.Now()
+	if mode != modeStatic {
+		approvedBefore, _ = review.Reviewed(prepared.repoRoot, prepared.snapshot.Tree)
+	}
 	var verdict review.Verdict
 	var reviewDone chan review.Verdict
 	if mode != modeStatic {
@@ -489,6 +498,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		}
 	}
 	reviewOnlyRefused := staticRequired && reviewPassed && nonempty
+	keptApproval := false
 	reportOptions.Approved = reviewPassed && staticPassed && nonempty && !staticRequired
 	if reportOptions.Approved {
 		mark := review.MarkReviewed
@@ -496,6 +506,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			// The push gate refuses this approval once the static half
 			// can run, as after logging in again or the first push.
 			mark = review.MarkReviewedWithoutStatic
+		}
+		if mode == modeStatic {
+			if err := review.NoteStaticApproval(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+				return err
+			}
 		}
 		if err := mark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
 			return err
@@ -527,9 +542,34 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			}
 		}
 	} else if prepared.bytes > 0 || len(prepared.omittedFiles) > 0 {
-		// A later failed decision also withdraws an override for this tree.
-		if err := review.Unmark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+		// A later failed decision also withdraws an override for this tree,
+		// unless this check found nothing against the tree and the approval
+		// came from another check while this one ran: a static-only check
+		// run because the reviewers hung, which this check's late end must
+		// not undo.
+		keptApproval, err = keepsLaterApproval(prepared, approvedBefore, checkStarted, mode, verdict, static, blockLevel)
+		if err != nil {
 			return err
+		}
+		if !keptApproval {
+			// A static-only check that does not approve the tree also
+			// withdraws a static approval noted for it, so no hung check
+			// restores that one later.
+			if mode == modeStatic {
+				if err := review.ForgetStaticApproval(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+					return err
+				}
+			}
+			if err := review.Unmark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+				return err
+			}
+			// A static-only check may have noted and marked its approval
+			// between the decision above and the withdrawal. It notes
+			// before it marks, so a note seen now restores the approval,
+			// and one not seen yet comes with a mark written after this.
+			if keptApproval, err = keepsLaterApproval(prepared, true, checkStarted, mode, verdict, static, blockLevel); err != nil {
+				return err
+			}
 		}
 	}
 	advisory := 0
@@ -592,6 +632,8 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		tree := shortSHA(prepared.snapshot.Tree)
 		if reportOptions.Approved {
 			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: it passed the check.\n", tree)
+		} else if keptApproval {
+			fmt.Fprintf(cmd.ErrOrStderr(), keptApprovalNotice+"\n", tree)
 		} else {
 			reason := approvalReason(prepared.bytes == 0 && !excludedOnly, reviewPassed, verdict, static, mode, blockLevel)
 			if reviewOnlyRefused {
@@ -606,6 +648,42 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	reportReview(cmd, checkRef, prepared.client, prepared.repoRoot, verdict, settings, version, opts.verbose)
 	return silentExit{exit}
+}
+
+// keptApprovalNotice says a check left in place an approval another check
+// gave the tree while it ran.
+const keptApprovalNotice = "slopcop: tree %s may be pushed: another check approved it while this one ran, and this check found nothing against it, as its review did not finish. Its approval stands"
+
+// keepsLaterApproval says whether a check that did not approve its tree
+// leaves the tree's approval standing: the review did not finish (it failed,
+// timed out or was stopped, with no findings), the static half reported
+// nothing at or above the push level, and the approval was given after this
+// check started, as by a `slopcop check --mode static` run while this
+// check's reviewers hung, including one that renewed an earlier approval. A check that found something, or one that started
+// after the approval, withdraws it as before.
+func keepsLaterApproval(prepared preparedCheck, approvedBefore bool, started time.Time, mode string, verdict review.Verdict, static staticOutcome, level string) (bool, error) {
+	if mode == modeStatic || verdict.Status != review.StatusFailed {
+		return false, nil
+	}
+	// A review can fail after a reviewer found something, as when its state
+	// cannot be saved; those findings count against the tree all the same.
+	if slices.ContainsFunc(verdict.Reviewers, func(r review.Reviewer) bool { return r.Status == review.StatusFindings }) {
+		return false, nil
+	}
+	if !staticPasses(static, mode, level) && staticNotRun(static, mode, level) == review.StaticRan {
+		return false, nil
+	}
+	// A static-only check notes its approval before it marks the tree, so
+	// one that approved it since this check started stands even if its mark
+	// is not written yet, or lands just as this check would withdraw it: the
+	// mark is written here too, and the two writes agree.
+	if review.StaticApprovedSince(prepared.repoRoot, prepared.snapshot.Tree, started) {
+		return true, review.MarkReviewed(prepared.repoRoot, prepared.snapshot.Tree)
+	}
+	if approvedBefore {
+		return false, nil
+	}
+	return review.Reviewed(prepared.repoRoot, prepared.snapshot.Tree)
 }
 
 // staticFailure prints a refused or locally failed static check's code,

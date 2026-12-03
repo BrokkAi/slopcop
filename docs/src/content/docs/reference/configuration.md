@@ -68,7 +68,13 @@ The review needs no supported origin.
 The config's `mode` is `both`, `static`, or `ai`. `review.reviewers` is an
 ordered list of 1–4 family names; duplicates are allowed. Set it with
 `slopcop config set review.reviewers terra,sol`, or inspect and remove it with
-`get` and `unset`. `review.timeout` defaults to `20m`.
+`get` and `unset`. `review.timeout` defaults to `20m`, measured by the wall
+clock, so time the computer spends asleep counts. A reviewer whose adapter
+sends no review output for 10 minutes after its prompt goes out (or for
+`review.timeout`, if that is shorter) is stopped, and isn't retried. This covers an adapter that sends
+nothing at all, or only status notices such as Codex's "Reconnecting...
+waiting for network". Its error names the adapter's last notice, and any
+fallbacks stand in for it.
 
 A reviewer that cannot start does not stop the others, and one that ends
 without a verdict is retried once in a fresh session (not after a timeout, a

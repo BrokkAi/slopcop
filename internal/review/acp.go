@@ -302,6 +302,10 @@ type runner struct {
 	sessionMu sync.Mutex
 	session   acp.SessionId
 	cleanOnce sync.Once
+	// stopWith cancels the reviewer with a cause, for its watchdog.
+	stopWith context.CancelCauseFunc
+	// meter tells the watchdog when the adapter last did review work.
+	meter *progressMeter
 }
 
 // cleanupTimeout bounds deleting a reviewer's session, so cleanup never
@@ -358,7 +362,7 @@ func (s *runner) deleteSession() {
 // startError keeps a setup timeout recognizable as one: the ACP SDK reports
 // a canceled request as its own error, which does not wrap the context's.
 func startError(ctx context.Context, err error) error {
-	if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+	if ctxErr := context.Cause(ctx); ctxErr != nil && !errors.Is(err, ctxErr) {
 		return fmt.Errorf("%w: %v", ctxErr, err)
 	}
 	return err
@@ -401,7 +405,13 @@ func startRunner(ctx context.Context, root string, argv []string, f Family, name
 // startRunnerWith is startRunner with extra restrictions on the reviewer.
 func startRunnerWith(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration, opts runnerOptions) (*runner, error) {
 	s := &runner{result: Reviewer{Name: name, Family: f, Log: filepath.Join(dir, name+".jsonl")}, exited: make(chan struct{}), verify: opts.verify}
-	s.ctx, s.cancel = context.WithTimeout(ctx, timeout)
+	// The watchdog stops the reviewer with its reason as the cause, which a
+	// setup step that fails on the cancellation reports.
+	stopped, stop := context.WithCancelCause(ctx)
+	timed, cancelTimed := context.WithTimeout(stopped, timeout)
+	s.ctx, s.stopWith = timed, stop
+	s.cancel = func() { cancelTimed(); stop(nil) }
+	started := wallNow()
 	var err error
 	s.updates, err = os.OpenFile(s.result.Log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -475,6 +485,12 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	// The guard sees each message before the connection handles it, so a
 	// violation is recorded before the turn can be reported as finished.
 	var incoming io.Reader = io.TeeReader(stdout, s.updates)
+	// The watchdog reads the clock by the wall, so a reviewer stuck in its
+	// adapter's reconnect loop, or one the computer slept through, is
+	// stopped with a reason instead of holding the check for hours.
+	meter := newProgressMeter(started)
+	s.meter = meter
+	incoming = io.TeeReader(incoming, meter)
 	if opts.guard != nil {
 		opts.guard.trip = s.violate
 		incoming = io.TeeReader(incoming, opts.guard)
@@ -493,6 +509,7 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 		s.cleanup()
 		killProcessTree(s.cmd)
 	})
+	go s.watchProgress(meter, started, timeout)
 	capabilities := acp.ClientCapabilities{}
 	if opts.readRoot != "" {
 		capabilities.Fs = acp.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true}
@@ -819,6 +836,11 @@ func (s *runner) prepare(root string, efforts ...string) error {
 }
 func (s *runner) prompt(prompt string) (Reviewer, error) {
 	defer s.stop()
+	// Inactivity counts from the prompt: a prepared reviewer may have waited
+	// for other reviewers' adapters to start, which is not its own.
+	if s.meter != nil {
+		s.meter.arm()
+	}
 	r, err := s.conn.Prompt(s.ctx, acp.PromptRequest{SessionId: s.session, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	if err == nil && r.StopReason != acp.StopReasonEndTurn {
 		err = fmt.Errorf("incomplete turn: %s", r.StopReason)
