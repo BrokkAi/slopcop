@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -29,7 +30,7 @@ type auditLedger struct {
 }
 
 type auditLedgerEntry struct {
-	// Files is a digest of the slice's paths.
+	// Files is a digest of the slice's paths and contents.
 	Files string `json:"files"`
 	auditSent
 }
@@ -63,16 +64,22 @@ func readAuditLedger(name string) map[string]auditLedgerEntry {
 	return map[string]auditLedgerEntry{}
 }
 
-// auditFilesDigest names a slice's files in the ledger.
-func auditFilesDigest(paths []string) string {
-	digest := sha256.Sum256([]byte(strings.Join(paths, "\x00")))
+// auditContentsDigest names a slice's files and their contents in the
+// ledger, so editing a file starts its slice over.
+func auditContentsDigest(files []auditFile) string {
+	entries := make([]string, len(files))
+	for i, file := range files {
+		entries[i] = file.path + "\x00" + file.blob
+	}
+	sort.Strings(entries)
+	digest := sha256.Sum256([]byte(strings.Join(entries, "\x00")))
 	return hex.EncodeToString(digest[:])
 }
 
 // sent is when an earlier run sent this slice, or nil.
 func (l *auditLedger) sent(slice auditSlice, now time.Time) *auditSent {
 	entry, ok := l.Slices[slice.Name]
-	if !ok || entry.Files != auditFilesDigest(slice.paths) || now.Sub(entry.At) > auditLedgerRetention {
+	if !ok || slice.contents == "" || entry.Files != slice.contents || now.Sub(entry.At) > auditLedgerRetention {
 		return nil
 	}
 	sent := entry.auditSent
@@ -81,7 +88,7 @@ func (l *auditLedger) sent(slice auditSlice, now time.Time) *auditSent {
 
 // record notes that this run sent slice and the service answered status.
 func (l *auditLedger) record(slice auditSlice, status string, now time.Time) {
-	entry := auditLedgerEntry{Files: auditFilesDigest(slice.paths), auditSent: auditSent{At: now.UTC(), Status: status}}
+	entry := auditLedgerEntry{Files: slice.contents, auditSent: auditSent{At: now.UTC(), Status: status}}
 	l.Slices[slice.Name] = entry
 	l.recorded[slice.Name] = entry
 }
@@ -92,6 +99,16 @@ func (l *auditLedger) save() {
 	if l.path == "" || len(l.recorded) == 0 {
 		return
 	}
+	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
+		return
+	}
+	// Audits of the same repository run at once each read, merge and write
+	// the ledger; the lock keeps one from writing over the other's sends.
+	unlock, ok := lockAuditLedger(l.path + ".lock")
+	if !ok {
+		return
+	}
+	defer unlock()
 	slices := readAuditLedger(l.path)
 	now := time.Now()
 	for name, entry := range slices {
@@ -106,9 +123,6 @@ func (l *auditLedger) save() {
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
-		return
-	}
 	// A temporary file of its own, so two audits saving at once never write
 	// one file between them.
 	temp, err := os.CreateTemp(filepath.Dir(l.path), "audit-*.tmp")
@@ -119,5 +133,33 @@ func (l *auditLedger) save() {
 	closeErr := temp.Close()
 	if writeErr != nil || closeErr != nil || os.Rename(temp.Name(), l.path) != nil {
 		_ = os.Remove(temp.Name())
+	}
+}
+
+// Holding the ledger's lock: how long to wait for it, and how old a lock
+// file is before it counts as left behind by an audit that died.
+const (
+	auditLedgerLockWait  = 10 * time.Second
+	auditLedgerLockStale = time.Minute
+)
+
+// lockAuditLedger takes the ledger's lock file, and returns what releases
+// it. It gives up after auditLedgerLockWait, and then the save is skipped.
+func lockAuditLedger(name string) (func(), bool) {
+	deadline := time.Now().Add(auditLedgerLockWait)
+	for {
+		file, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_ = file.Close()
+			return func() { _ = os.Remove(name) }, true
+		}
+		if info, statErr := os.Stat(name); statErr == nil && time.Since(info.ModTime()) > auditLedgerLockStale {
+			_ = os.Remove(name)
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

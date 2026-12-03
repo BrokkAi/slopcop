@@ -57,6 +57,9 @@ type auditFile struct {
 	path  string
 	bytes int64
 	lines int
+	// blob is the file's git object id, so a slice can tell its contents
+	// changed.
+	blob string
 }
 
 // auditModule is one entry of a module map: a named part of the codebase,
@@ -105,6 +108,9 @@ type auditSlice struct {
 	// Sent says when an earlier audit run sent this same slice, if one did.
 	Sent  *auditSent `json:"sent,omitempty"`
 	paths []string
+	// contents is a digest of the slice's paths and their blobs: the same
+	// slice, in the ledger, is the same files with the same contents.
+	contents string
 }
 
 // auditPlan is what an audit would send: the files in scope, split into
@@ -344,7 +350,7 @@ func auditTreeFiles(root, tree string, pathspecs []string) ([]auditFile, error) 
 		if err != nil {
 			continue
 		}
-		files = append(files, auditFile{path: name, bytes: size})
+		files = append(files, auditFile{path: name, bytes: size, blob: fields[2]})
 	}
 	return files, nil
 }
@@ -796,6 +802,7 @@ func newAuditSlice(number int, pieces []auditPiece, verbose bool) auditSlice {
 		slice.paths = append(slice.paths, file.path)
 	}
 	sort.Strings(slice.paths)
+	slice.contents = auditContentsDigest(files)
 	slice.Directories = auditBreakdown(files, func(file auditFile) string {
 		parts := strings.Split(path.Dir(file.path), "/")
 		if len(parts) > 2 {

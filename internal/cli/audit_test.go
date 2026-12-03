@@ -915,3 +915,35 @@ func TestAuditRestSendsOnlyWhatIsLeft(t *testing.T) {
 		t.Errorf("--rest with --slice exited %d: %s", code, stderr)
 	}
 }
+
+// Editing a file starts its slice over: a send of the old contents does not
+// cover the new ones.
+func TestAuditLedgerForgetsASliceWhoseFilesChanged(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, cleanAudit)
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json"}
+	if code, out, stderr := runCLI(t, base...); code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL)
+	if plan.Slices[0].Sent == nil {
+		t.Fatalf("the sent slice is not marked: %+v", plan.Slices[0])
+	}
+	// Same size, same path, new contents.
+	writeFile(t, repo, "server/auth/login.go", "package auth\n\nfunc Logon() {}\n")
+	runGit(t, repo, "commit", "-qam", "edit")
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL); plan.Slices[0].Sent != nil {
+		t.Errorf("a slice whose file changed is still marked sent: %+v", plan.Slices[0].Sent)
+	}
+}
+
+// A plan of a checkout with no origin still prints, with no service.
+func TestAuditPlanWithoutAnOrigin(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	runGit(t, repo, "remote", "remove", "origin")
+	if code, out, stderr := runCLI(t, "audit", "--plan", "--root", repo, "--base-exact", "HEAD"); code != 0 || !strings.Contains(out, "Audit plan at") {
+		t.Errorf("exit %d: %s\n%s", code, out, stderr)
+	}
+}

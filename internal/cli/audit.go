@@ -177,7 +177,7 @@ const auditWhoamiTimeout = 10 * time.Second
 func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice workspaceChoice, ask bool) *auditWorkspace {
 	workspace := &auditWorkspace{Name: choice.Name, Source: choice.Source}
 	switch {
-	case client.Workspace != "":
+	case client != nil && client.Workspace != "":
 		workspace.ID = client.Workspace
 	case choice.Source == sourceMapping || uuidPattern.MatchString(choice.Value):
 		workspace.ID = choice.Value
@@ -185,7 +185,7 @@ func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice w
 		// A name given by --workspace or $SLOPCOP_WORKSPACE.
 		workspace.Name = choice.Value
 	}
-	if !ask || client.Token == "" {
+	if !ask || client == nil || client.Token == "" {
 		return workspace
 	}
 	whoami, err := client.BestEffort(auditWhoamiTimeout).Whoami(ctx)
@@ -286,7 +286,12 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		// A plan sends no check. With a login it asks the service the
 		// workspace's name, which bills nothing.
 		plan.Workspace = resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
-		ledger := loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL)
+		// Without a client (no origin, or a bad service URL) the plan still
+		// prints; it only cannot say which slices were sent.
+		ledger := &auditLedger{}
+		if prepared.client != nil {
+			ledger = loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL)
+		}
 		now := time.Now()
 		for i := range plan.Slices {
 			plan.Slices[i].Sent = ledger.sent(plan.Slices[i], now)
@@ -396,6 +401,14 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	}
 	close(work)
 	workers.Wait()
+	// Record what the service answered before anything else, an interrupt
+	// included: those checks were billed, and a later run must know.
+	for i, slice := range selected {
+		if response := outcomes[i].response; response != nil && response.Summary.AuditedFiles == len(slice.paths) {
+			ledger.record(slice, outcomes[i].status, time.Now())
+		}
+	}
+	ledger.save()
 	if cmd.Context().Err() != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), interruptedText)
 		return silentExit{interruptCode(cmd.Context())}
@@ -449,14 +462,16 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			result.Summary.Failed++
 		}
 		exit = auditExit(exit, outcome.exit)
-		if outcome.response != nil {
-			ledger.record(slice, outcome.status, time.Now())
+		if outcome.response == nil || unaudited {
+			// It failed, never answered or checked other files, so it is
+			// still to send.
+			result.Remaining = append(result.Remaining, slice.Name)
 		}
 		result.Slices = append(result.Slices, auditSliceResult{Name: slice.Name, Modules: slice.Modules,
 			Files: slice.Files, Bytes: slice.Bytes, Exit: outcome.exit, Status: outcome.status, Report: bytes.TrimSpace(machine.Bytes())})
 	}
 	result.Status = auditStatus(result.Summary)
-	ledger.save()
+	remaining = result.Remaining
 	if err := writeAuditReport(cmd.OutOrStdout(), result, human, format); err != nil {
 		return err
 	}
