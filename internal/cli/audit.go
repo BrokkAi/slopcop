@@ -207,17 +207,6 @@ func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice w
 	return workspace
 }
 
-// sentSlices counts the slices of a plan an earlier run sent.
-func sentSlices(plan *auditPlan) int {
-	sent := 0
-	for _, slice := range plan.Slices {
-		if slice.Sent != nil {
-			sent++
-		}
-	}
-	return sent
-}
-
 // auditCostText says what checks of an audit cost the workspace, after a
 // space: free checks come first and an audit usually fits in them, so it
 // costs nothing. Empty when the service did not say.
@@ -737,7 +726,7 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 		shortSHA(plan.Base), plural(plan.Files, "file"), auditSize(plan.Bytes), plural(plan.Checks, "check"))
 	if plan.Workspace != nil {
 		fmt.Fprintf(w, "Workspace: %s, chosen by %s. Each slice is one check.%s\n", auditWorkspaceText(plan.Workspace), sourceText(plan.Workspace.Source),
-			auditCostText(len(plan.Slices)-sentSlices(plan), plan.Workspace))
+			auditCostText(len(plan.Slices), plan.Workspace))
 	}
 	sent := 0
 	for _, slice := range plan.Slices {
