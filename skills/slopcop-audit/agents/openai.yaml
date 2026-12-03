@@ -1,4 +1,4 @@
 interface:
   display_name: "SlopCop audit"
   short_description: "Audit existing code when a repository joins SlopCop"
-  default_prompt: "Use $slopcop-audit to audit the code already in this repository: write a .slopcop/config.toml that keeps out everything but production code and its tests, run the audit, and triage the findings into a fix plan."
+  default_prompt: "Use $slopcop-audit to audit the code already in this repository: write a .slopcop/config.toml that sorts it into code review, non-code review and ignore-always scopes, run the audit, and triage the findings into a fix plan."

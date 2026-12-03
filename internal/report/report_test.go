@@ -2603,6 +2603,46 @@ func TestHumanReportNamesExcludedFilesTheReviewRead(t *testing.T) {
 	}
 }
 
+// Each scope an excluded file can be in is named apart in the human report,
+// and a non-code file no review read is not listed with the ones one read.
+// The machine formats carry the scope on each file.
+func TestReportNamesEachExcludedFilesScope(t *testing.T) {
+	options := Options{OmittedFiles: []OmittedFile{
+		{Path: "docs/guide.md", Bytes: 40, Reason: gitx.OmittedExcluded, Scope: ScopeNonCode, Reviewed: true},
+		{Path: "docs/big.md", Bytes: 70, Reason: gitx.OmittedExcluded, Scope: ScopeNonCode},
+		{Path: "research/run.py", Bytes: 30, Reason: gitx.OmittedExcluded, Scope: ScopeReviewOnly, Reviewed: true},
+		{Path: "data/run.csv", Bytes: 9, Reason: gitx.OmittedExcluded, Scope: ScopeIgnored},
+		{Path: "big.json", Bytes: 600000, Reason: "large-json"},
+	}}
+	got := omittedFilesHuman(options)
+	for _, want := range []string{
+		"Non-code files the local review read as documentation because [review] non_code names them: 1 file(s), 40 bytes total. No hosted policy checked them.\n  docs/guide.md (40 bytes)\n",
+		"Non-code files nothing read in this check: 1 file(s), 70 bytes total. [review] non_code names them for the local review, which this check did not run or which left them out as too large to read, and no hosted policy checks them.\n  docs/big.md (70 bytes)\n",
+		"--include or [review] include had the local review read: 1 file(s), 30 bytes total. No hosted policy checked them.\n  research/run.py (30 bytes)\n",
+		"[check] exclude keeps them out of checks: 1 file(s), 9 bytes total.\n  data/run.csv (9 bytes)\n",
+		"due to size: 1 file(s), 600000 bytes total.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("human report missing %q:\n%s", want, got)
+		}
+	}
+	for _, format := range []string{FormatJSON, FormatSARIF} {
+		var out bytes.Buffer
+		if err := WriteAI(&out, format, options); err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"scope": "non-code"`, `"scope": "review-only"`, `"scope": "ignored"`} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%s report missing %s:\n%s", format, want, out.String())
+			}
+		}
+		// A file the size filter left out is in no scope.
+		if strings.Count(out.String(), `"scope"`) != 4 {
+			t.Errorf("%s report gives a scope to a file the size filter left out:\n%s", format, out.String())
+		}
+	}
+}
+
 // TestReviewMarksUnparsedReply checks that a reply with no `- [Pn]` finding
 // is reported as malformed in every format, not as a finding that only lacks
 // a location (issue 177).

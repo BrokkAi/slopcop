@@ -1,6 +1,6 @@
 ---
 name: slopcop-audit
-description: Audit the code already in a repository when it starts using SlopCop. First write a `.slopcop/config.toml` that keeps everything but production code and its tests out (examples, demos, benchmarks, experiments, docs, fixtures, generated and vendored code, large data), run `slopcop audit`, which splits the code into check-sized slices, then triage every finding into a fix plan or a verified ignore. Use once, when an existing codebase is added to SlopCop, or when the user asks to audit or baseline existing code or one module. Not for a change (use the slopcop skill), and not a recurring job.
+description: Audit the code already in a repository when it starts using SlopCop. First write a `.slopcop/config.toml` that sorts the codebase into three scopes, code review (production code and its tests), non-code review (documentation, which the reviewers read as prose and no static policy checks) and ignore always (examples, demos, benchmarks, experiments and their output, fixtures, binaries, generated and vendored code, large data), run `slopcop audit`, which splits the code review scope into check-sized slices, then triage every finding into a fix plan or a verified ignore. Use once, when an existing codebase is added to SlopCop, or when the user asks to audit or baseline existing code or one module. Not for a change (use the slopcop skill), and not a recurring job.
 ---
 
 # SlopCop audit
@@ -62,12 +62,36 @@ change, and the change rides with every slice.
 
 ## Step 2: Write `.slopcop/config.toml` first
 
-Do this before anything is sent. An audit, and every check after it, should
-see production code and the tests for that code, and nothing else. Toy code
-is the noisiest input there is: examples, demos and tutorials are short,
-skip error handling on purpose, and hardcode keys and URLs to keep the point
-clear. Every finding in them is noise the user has to read, and every byte of
-them is a check the workspace pays for.
+Do this before anything is sent. A check has two halves, the hosted static
+check and the local review, and the config sorts every path into one of
+three scopes by which halves read it:
+
+| Scope | Static check | Local review | What belongs there |
+| --- | --- | --- | --- |
+| Code review | runs | reads it as code | production code and the tests for that code |
+| Non-code review | skipped | reads it as documentation | documentation: prose that describes the code |
+| Ignore always | skipped | skipped | everything else: toy code, data, binaries, generated and vendored code |
+
+The static check, and so this audit, should see production code and the
+tests for that code, and nothing else. Toy code is the noisiest input there
+is: examples, demos and tutorials are short, skip error handling on purpose,
+and hardcode keys and URLs to keep the point clear. Every finding in them is
+noise the user has to read, and every byte of them is a check the workspace
+pays for.
+
+Documentation is different. A rule written for code has nothing to say about
+a guide, so it leaves the static check too. But a guide can describe a flag a
+change just renamed, so the reviewers should still read it when a change
+touches it, as prose: is it accurate against the code, do its links and
+paths resolve, can a reader follow it. That is the non-code review scope.
+A path in the ignore-always scope is not uploaded and not reviewed. That is
+a choice of what a check covers, not an access control: a reviewer reads
+files from the checkout, or a copy of it, and may open an ignored one for
+context.
+
+The audit itself runs the static check only, so it treats both of the last
+two scopes alike: no slice holds them. The difference shows in every check
+after it.
 
 ```bash
 slopcop audit --plan --format json > <run>/plan.json
@@ -84,7 +108,7 @@ slopcop audit --plan --format json > <run>/plan.json
 | `embeddedExcluded` | Excluded files that code the audit keeps embeds (`//go:embed`, `include_str!`, a `?raw` import), with where. These ship, so they must stay |
 | `skipped` | Files left out as `binary`, `generated`, `large` or `config` |
 
-### What stays
+### Code review: what stays
 
 - Source that ships: the library, service, CLI or app the repository exists
   to build, and the build and CI scripts that produce or deploy it.
@@ -118,26 +142,46 @@ unreviewed.
   Look at what installers, `package.json` `files`, `MANIFEST.in` and
   `Cargo.toml` `include` ship.
 
-Keep every file you find in scope. Write the exclusion narrowly enough to
-leave them out of it (`docs/src/content/**` rather than `docs/**`, and
-`/README.md` rather than `*.md`), and say in a comment which shipped files
-stay and why. After writing the config, `embeddedExcluded` must be empty.
+Keep every file you find in the code review scope. Write the exclusion
+narrowly enough to leave them out of it (`docs/src/content/**` rather than
+`docs/**`, and `/README.md` rather than `*.md`), and say in a comment which
+shipped files stay and why. After writing the config, `embeddedExcluded` must be empty.
 
-### What goes
+### What leaves the static check, and into which scope
 
-Go through `byDirectory` from the largest entry down, and leave out every
-directory that is one of these:
+Go through `byDirectory` from the largest entry down, and take every
+directory that is one of these out of the static check. The first table is
+the non-code review scope, the second the ignore-always scope.
+
+**Non-code review.** Documentation a person reads to learn what the code
+does, which can go out of date when the code changes:
+
+| Kind | Typical paths |
+| --- | --- |
+| Documentation pages, but not prose that ships (see above) nor a docs site's own code | `docs/content/`, `doc/`, `book/`, `*.rst`, `*.mdx`; `*.md` only when no Markdown ships |
+| READMEs, guides and design notes kept with the code | `README*`, `CONTRIBUTING*`, `docs/adr/`, `ARCHITECTURE.md` |
+| Changelogs and release notes written by hand | `CHANGELOG*`, `ChangeLog`, `NEWS`; look in the `(none)` row of `byExtension` |
+
+**Ignore always.** Files nobody gains from a review of:
 
 | Kind | Typical paths |
 | --- | --- |
 | Examples, demos, samples, tutorials, playgrounds, starters | `examples/`, `example/`, `demo/`, `demos/`, `samples/`, `tutorial/`, `playground/`, `starter*/`, `cookbook/` |
-| Benchmarks, experiments, prototypes, notebooks | `bench/`, `benchmarks/`, `experiments/`, `prototype/`, `sandbox/`, `notebooks/`, `*.ipynb` |
-| Documentation content and its snippets, but not prose that ships (see above) nor a docs site's own code | `docs/content/`, `doc/`, `book/`, READMEs, `*.rst`, `*.mdx`; `*.md` only when no Markdown ships |
+| Benchmarks, experiments, prototypes, notebooks, and what they output | `bench/`, `benchmarks/`, `experiments/`, `results/`, `prototype/`, `sandbox/`, `notebooks/`, `*.ipynb` |
 | Fixtures, test data, snapshots, recorded inputs | `fixtures/`, `testdata/`, `test-data/`, `__snapshots__/`, `cassettes/`, `golden/`, `*.snap` |
 | Generated, vendored or third-party code | `vendor/`, `third_party/`, `node_modules/`, `dist/`, `build/`, generated clients, lockfiles, `*.min.js` |
+| Binaries and media | images, fonts, archives, compiled artifacts, model weights: `assets/`, `static/`, `public/`, `*.png`, `*.woff2`, `*.zip` |
 | Scratch, notes, agent plans and records of past runs | `scratch/`, `tmp/`, `.agents/`, `notes/` |
-| Prose without an extension | `ChangeLog`, `AUTHORS`, `LICENSE*`, `NEWS`; look in the `(none)` row of `byExtension` |
+| Legal and attribution text | `LICENSE*`, `NOTICE`, `AUTHORS`, `COPYING` |
 | Large data | any file over about 256 KiB that is data, a dump, a bundle or generated, not hand-written source |
+
+When a folder mixes the two, split it: a docs folder's pages are non-code,
+and its images, fonts and generated API reference are ignored. Code samples
+kept as files beside the documentation (`docs_src/`, `docs/snippets/`) are
+examples, so they are ignored; a code block inside a page is part of the
+page. When you cannot tell whether prose describes the code or is a record
+of something else (meeting notes, a postmortem, a research write-up), ask
+the person; unattended, ignore it and say so in the report.
 
 Also look past the top level: `packages/*/examples/`, `src/test/resources/`
 and `crates/*/benches/` are the same kinds of thing. `byDirectory` lists only
@@ -162,32 +206,68 @@ When production code is too much for one audit, audit it in stages (Step 4).
 
 Put every one of these in `.slopcop/config.toml`, not on the command line.
 They are noise in every later check and pull request check too, not only in
-this audit. Patterns use gitignore syntax from the repository root: a
-pattern with a `/` is anchored there, and one without, such as `*.md`,
-matches at any depth:
+this audit. The file has two lists:
+
+- `[check] exclude` holds every path that leaves the static check, from both
+  tables above.
+- `[review] non_code` holds the non-code ones again. A path in both lists is
+  in the non-code review scope. A path only in `exclude` is ignored always.
+
+Both lists use gitignore syntax from the repository root, so a line means the
+same paths in each: a pattern with a `/` is anchored there, and one without,
+such as `*.md`, matches at any depth:
 
 ```toml
 [check]
-# Only production code and its tests are checked.
+# Out of the static check: only production code and its tests are checked.
+# A path here is ignored always, unless [review] non_code names it too.
 exclude = [
-  "examples/**",           # toy usage, not shipped
-  "benchmarks/**",         # performance harness, not shipped
+  # Non-code review (also listed under [review] non_code below).
   # The docs site's own code (config, components, scripts) ships and stays.
-  "docs/src/content/**",   # documentation pages and their snippets
+  "docs/src/content/**",   # documentation pages
+  "/README.md",            # project README; src/prompts/*.md ship and stay
+  "/CHANGELOG.md",         # release notes written by hand
+  # Ignore always.
+  "examples/**",           # toy usage, not shipped
+  "benchmarks/**",         # performance harness and its results, not shipped
+  "docs/public/**",        # the docs site's images and fonts
   "tests/fixtures/**",     # recorded inputs; the tests themselves stay
   "third_party/**",        # vendored code we do not maintain
-  "/README.md",            # project README; src/prompts/*.md ship and stay
   "uv.lock",               # generated lockfile
+]
+
+[review]
+# Non-code review: the reviewers read these as documentation.
+non_code = [
+  "docs/src/content/**",
+  "/README.md",
+  "/CHANGELOG.md",
 ]
 ```
 
-Give each line a comment saying what it leaves out and why. Keep `[check]`
-to the keys the service reads: `exclude`, `exclude_rules` and `fail_on`.
-When the file already exists, add to its `exclude` list and leave everything
-else as it is.
+Give each `exclude` line a comment saying what it leaves out and why. Keep
+`[check]` to the keys the service reads: `exclude`, `exclude_rules` and
+`fail_on`. The service refuses a `[check]` with any other key, which is why
+the non-code list is under `[review]`. Keep `[review]` to `non_code` and
+`include`. When the file already exists, add to its lists and leave
+everything else as it is. A `[check] exclude` line someone wrote before the
+scopes existed is ignored always; move a documentation path into the
+non-code scope by adding it to `[review] non_code`, and say that you did.
+
+`[review] non_code` only picks among the paths `[check] exclude` or a
+`.bifrostignore` already leaves out. A line there that matches a path still
+in the static check does nothing to that path, so every `non_code` line
+needs its `exclude` line.
+
+A slopcop from before `[review] non_code` stops a check that reviews with
+`[review] has unknown key "non_code"`. Tell the user that everyone who checks
+this repository, and its CI, needs a slopcop that knows the key before the
+file is committed, and that `slopcop update` installs the newest.
 
 An excluded path is checked by no rule, including the rules that find
-secret-like strings. Say that in the report when you exclude prose or data.
+secret-like strings, in either scope. A non-code path is still read by the
+local reviewers, under the accounts of whoever runs the check; an ignored
+path is read by nothing. Say both in the report.
 
 `slopcop audit --exclude <pattern>` leaves a path out of this audit only. Use
 it for production code you mean to audit later, in a later stage, never for
@@ -199,8 +279,9 @@ and `embeddedExcluded` are empty and `excludedFiles` rose. `checks` falls when t
 were large; in a small repository it may not move, and the file is still
 worth writing, since every later check reads it.
 
-- **With a person there:** show the file, and for each line the files and
-  bytes it leaves out, from the plan. Take their edits before you go on.
+- **With a person there:** show the file, and for each line its scope and
+  the files and bytes it leaves out, from the plan. Take their edits before
+  you go on.
 - **Unattended:** write it all the same, and put it in the report in full,
   saying it is uncommitted for a person to review and commit.
 

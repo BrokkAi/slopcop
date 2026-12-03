@@ -150,6 +150,10 @@ type Capture struct {
 	ChangedLines int      `json:"changedLines,omitempty"`
 	MergedIn     []string `json:"mergedIn,omitempty"`
 	Unattributed string   `json:"unattributed,omitempty"`
+	// NonCode lists, sorted, the changed files in the non-code review scope:
+	// documentation and other prose the repository's [review] non_code
+	// names. The reviewers read them for accuracy and clarity, not as code.
+	NonCode []string `json:"nonCode,omitempty"`
 }
 
 // CheckedTree names the contents actually sent to the reviewers.

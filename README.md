@@ -204,7 +204,8 @@ its version; in a clone, `make install` stamps the version from `git describe`.
 
 The binary carries three agent skills. `slopcop` teaches a coding agent how
 to check a change. `slopcop-audit` audits the code already in a repository, once,
-when an existing codebase starts using SlopCop: it proposes what to exclude,
+when an existing codebase starts using SlopCop: it sorts the codebase into
+code to check, documentation to review as prose and paths to ignore,
 runs `slopcop audit`, which splits the code into check-sized slices, and
 triages the findings into a fix plan.
 `slopcop-build-or-adopt` works at planning time: before the agent builds
@@ -769,25 +770,47 @@ the check once more without it and without those files, says on stderr that
 this service cannot check them yet, and only the local review reads them, as
 above.
 
-To have the reviewers read excluded files on every check, list them under
-`[review] include` in `.slopcop/config.toml`:
+The `[review]` table of `.slopcop/config.toml` has the reviewers read
+excluded files on every check. With `[check] exclude` it sorts every path
+into one of three scopes:
+
+| Scope | Static check | Local review | Config |
+| --- | --- | --- | --- |
+| Code review | runs | reads it as code | the default |
+| Non-code review | skipped | reads it as documentation | `[check] exclude` and `[review] non_code` |
+| Ignore always | skipped | skipped | `[check] exclude` alone |
 
 ```toml
 [check]
-exclude = ["research/**"]
+exclude = ["docs/**", "research/**", "vendor/**"]
 
 [review]
-include = ["research/**/*.py", "research/**/*.md"]
+# Non-code review: the reviewers check the prose against the code.
+non_code = ["docs/**"]
+# Excluded files the reviewers read as code.
+include = ["research/**/*.py"]
 ```
 
-Unlike `--include`, it brings them into the local review only, never the
-hosted rules, which do not read `[review]`. It applies wherever the local
-review runs, the GitHub Action's included, and is marked `reviewed: true` in
-`omittedFiles` as above. It leaves the size filter as it is: a large JSON or
-binary file it names stays unread, like any the filter leaves out; name one
-with `--include` to check it. In a check that reviews, a `[review]` table with any
-key but `include`, an `include` that is not a list of paths or globs, or a
-config file that does not parse or is over 64 KiB stops the check.
+`non_code` is gitignore lines, as `[check] exclude` is, and only picks among
+the paths the static check already leaves out. For those files the reviewers
+report what a reader would be misled by, such as a flag the change renamed or
+a link that no longer resolves, not bugs. `include` is paths or globs, and
+its files are reviewed as code. A changed file both lists match stops the
+check. A change that touches only non-code files is still reviewed, and its
+static check is sent with a patch that holds none of them. A scope says what a
+check uploads and reviews, not what a reviewer may open: reviewers read files
+from the checkout, or a copy of it, and can open an ignored one for context.
+
+Unlike `--include`, `[review]` brings files into the local review only, never
+the hosted rules, which do not read it. It applies wherever the local
+review runs, the GitHub Action's included. Each file is marked with its
+`scope` (`non-code`, `review-only` or `ignored`) in `omittedFiles`, and
+`reviewed: true` once the review read it. It leaves the size filter as it is:
+a large JSON or binary file it names stays unread, like any the filter leaves
+out; name one with `--include` to check it. In a check that reviews, a
+`[review]` table with any key but `non_code` and `include`, a list that is not
+a list of patterns, or a config file that does not parse or is over 64 KiB
+stops the check. A config from before `non_code` means what it did.
 When every changed file is excluded, there is nothing to check: the CLI says
 so, sends no hosted check, starts no reviewer, and reports `status: skipped`
 with `code: all_files_excluded` and `exclusions.onlyExcluded: true`. It exits

@@ -55,10 +55,19 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 			copilot = newCopilotCatalog(commands[f])
 		}
 	}
-	keyData, _ := json.Marshal([]any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), in.Text, reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)})
+	keyParts := []any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), in.Text, reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)}
+	contentParts := []any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)}
+	// The non-code files change the prompt, so they are part of both keys.
+	// They are left out when there are none, so that a review saved before
+	// the non-code scope existed, whose prompt is unchanged, is still reused.
+	if len(capture.NonCode) > 0 {
+		keyParts = append(keyParts, capture.NonCode)
+		contentParts = append(contentParts, capture.NonCode)
+	}
+	keyData, _ := json.Marshal(keyParts)
 	hash := sha256.Sum256(keyData)
 	key = hex.EncodeToString(hash[:])
-	contentData, _ := json.Marshal([]any{capture.MergedIn, capture.Unattributed, capture.BaseTree, capture.Tree, capture.CheckedTree(), reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)})
+	contentData, _ := json.Marshal(contentParts)
 	contentHash := sha256.Sum256(contentData)
 	contentKey = hex.EncodeToString(contentHash[:])
 	previous, err := store.Last()

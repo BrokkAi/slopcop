@@ -579,6 +579,52 @@ func TestFilterReviewTreeKeepsALargeReincludedTransition(t *testing.T) {
 	}
 }
 
+// Review paths, the files [review] non_code matched, come back into the
+// review tree like the ones [review] include matches: named exactly, with no
+// glob read into a name, and still under the size filter.
+func TestFilterReviewTreeKeepsNamedReviewPaths(t *testing.T) {
+	root := initRepo(t)
+	writeFile(t, root, "main.go", "package main\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "base")
+	base := git(t, root, "rev-parse", "HEAD")
+	writeFile(t, root, "docs/guide.md", "guide\n")
+	writeFile(t, root, "docs/[draft].md", "draft\n")
+	writeFile(t, root, "docs/d.md", "d\n")
+	writeFile(t, root, "docs/dump.json", `{"x":"`+strings.Repeat("x", 500001)+`"}`)
+	target, err := CaptureWorkingTree(root, nil, nil)
+	if err != nil {
+		t.Fatalf("CaptureWorkingTree: %v", err)
+	}
+	docs := func(paths []string) (map[string]bool, error) {
+		excluded := map[string]bool{}
+		for _, name := range paths {
+			excluded[name] = strings.HasPrefix(name, "docs/")
+		}
+		return excluded, nil
+	}
+	review, err := FilterReviewTree(root, base, target.Tree, docs, nil, nil, "docs/guide.md", "docs/[draft].md", "docs/dump.json")
+	if err != nil {
+		t.Fatalf("FilterReviewTree: %v", err)
+	}
+	// docs/[draft].md is a name, not the glob that would match docs/d.md.
+	if want := []string{"docs/[draft].md", "docs/guide.md"}; !reflect.DeepEqual(review.Reincluded, want) {
+		t.Errorf("reincluded = %q; want %q", review.Reincluded, want)
+	}
+	if got := strings.Fields(git(t, root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", base, review.Tree)); !reflect.DeepEqual(got, []string{"docs/[draft].md", "docs/guide.md"}) {
+		t.Errorf("review change = %q; want the two named files", got)
+	}
+	if !slices.Contains(review.OmittedFiles, OmittedFile{Path: "docs/dump.json", Bytes: 500009, Reason: "large-json"}) ||
+		!slices.Contains(review.OmittedFiles, OmittedFile{Path: "docs/d.md", Bytes: 2, Reason: OmittedExcluded}) {
+		t.Errorf("omitted = %+v; want docs/dump.json left out by size and docs/d.md excluded", review.OmittedFiles)
+	}
+	// The check tree ignores them: the service leaves excluded paths out.
+	check, err := FilterCheckTree(root, base, target.Tree, docs)
+	if err != nil || len(check.OmittedFiles) != 4 {
+		t.Errorf("check = %+v, %v; want all four docs files left out", check, err)
+	}
+}
+
 func TestFilterCheckTreeSendsAPartlyExcludedTransitionWhole(t *testing.T) {
 	root := initRepo(t)
 	writeFile(t, root, "data", "a file\n")

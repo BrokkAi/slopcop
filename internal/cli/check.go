@@ -290,6 +290,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				reviewDone <- v
 				return
 			}
+			capture.NonCode = prepared.reviewNonCode
 			v = review.Run(cmd.Context(), store, capture, review.Options{
 				Mode:       mode,
 				Root:       prepared.repoRoot,
@@ -325,7 +326,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			verdict = <-reviewDone
 		}
 		// Only a review that finished read the excluded files --include or
-		// [review] include brought into it.
+		// [review] brought into it.
 		// A reviewer that could not read some changed file says so in a
 		// message, not by path, so then none of them counts as read.
 		unread := slices.ContainsFunc(verdict.Reviewers, func(r review.Reviewer) bool { return r.UnreadChange != "" })
@@ -1236,9 +1237,19 @@ type preparedCheck struct {
 	// the patch; otherwise the patch's omittedFiles say it.
 	reviewSizeOmitted bool
 	// reviewIncluded are the files .bifrostignore or [check] exclude keeps
-	// out of checks that --include or [review] include brought into the
-	// review tree.
+	// out of checks that --include, [review] include or [review] non_code
+	// brought into the review tree.
 	reviewIncluded []string
+	// nonCode are the changed files [review] non_code names among those
+	// .bifrostignore or [check] exclude keeps out of the static check: the
+	// non-code review scope. scopesKnown is false when the [review] table
+	// could not be read, which only a check that reviews nothing lets pass,
+	// so its report names no scope instead of a wrong one.
+	nonCode     map[string]bool
+	scopesKnown bool
+	// reviewNonCode are the non-code files in the review tree, which the
+	// reviewers are told to read as documentation.
+	reviewNonCode []string
 	// withoutInclude is the check as it was before the request carried
 	// --include, for a service from before include; nil when the request
 	// carries none.
@@ -1324,13 +1335,27 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	}
 	patchTree, reviewTree := snapshot.PatchTree, snapshot.Tree
 	exclude := excludeOutsideSelection(repoRoot, snapshot.PatchTree, selection.Files)
-	// The repository's [review] include is read from the tree the service
+	// The repository's [review] table is read from the tree the service
 	// receives, as its exclusions are. Only a check that reviews needs it: a
 	// static-only check, and the Stop hook (no mode), which says nothing of
 	// an error, leave a [review] table they cannot read alone.
-	var reviewInclude []string
-	if opts.mode != "" && opts.mode != modeStatic {
-		if reviewInclude, err = reposize.ReviewInclude(context.Background(), repoRoot, snapshot.PatchTree); err != nil {
+	// Those two still read it when they can, to name each excluded file's
+	// scope in the report.
+	reviews := opts.mode != "" && opts.mode != modeStatic
+	reviewScopes, scopesErr := reposize.ReviewScopes(context.Background(), repoRoot, snapshot.PatchTree)
+	if scopesErr != nil {
+		if reviews {
+			return prepared, scopesErr
+		}
+		reviewScopes = reposize.Review{}
+	}
+	// The non-code files the review reads are found here and named to its
+	// filter as exact paths, since [review] non_code is gitignore lines and
+	// the filter reads paths and globs.
+	reviewInclude := reviewScopes.Include
+	var nonCodeReviewed []string
+	if reviews && len(reviewScopes.NonCode) > 0 {
+		if nonCodeReviewed, err = nonCodeChanged(repoRoot, filterBase, snapshot.Tree, exclude, reviewScopes); err != nil {
 			return prepared, err
 		}
 	}
@@ -1364,9 +1389,9 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			withInclude = includedUpload{tree: hosted.Tree, omitted: reportOmitted(hosted.OmittedFiles), change: change}
 		}
 		// The review reads the patch's own tree unless it reads another tree
-		// or baseline, or --include or [review] include brings excluded files
-		// back into it.
-		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 {
+		// or baseline, or --include or [review] brings excluded files back
+		// into it.
+		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 && len(nonCodeReviewed) == 0 {
 			reviewTree = patchTree
 		} else {
 			// The review reads what the hosted check would with include:
@@ -1377,7 +1402,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			if err != nil {
 				return prepared, err
 			}
-			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), patterns, reviewInclude)
+			filteredReview, err := gitx.FilterReviewTree(repoRoot, filterBase, snapshot.Tree, includeOverExclude(exclude, opts.include, brought), patterns, reviewInclude, nonCodeReviewed...)
 			if err != nil {
 				return prepared, err
 			}
@@ -1389,6 +1414,8 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 				}
 			}
 			sort.Strings(reviewIncluded)
+			// The size filter may still keep a non-code file out.
+			nonCodeReviewed = slices.DeleteFunc(nonCodeReviewed, func(name string) bool { return !slices.Contains(reviewIncluded, name) })
 			for _, file := range filteredReview.OmittedFiles {
 				if file.Reason != gitx.OmittedExcluded {
 					reviewSizeOmitted = true
@@ -1460,6 +1487,22 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	if failOn == "" {
 		failOn = cmp.Or(repositoryFailOn, failOnFinding)
 	}
+	// Every excluded file a report can list gets its scope: the patch's, and
+	// the ones left out of the upload --include makes.
+	var nonCode map[string]bool
+	if scopesErr == nil && len(reviewScopes.NonCode) > 0 {
+		var excludedPaths []string
+		for _, file := range slices.Concat(omitted, withInclude.omitted) {
+			if file.Reason == gitx.OmittedExcluded && !slices.Contains(excludedPaths, file.Path) {
+				excludedPaths = append(excludedPaths, file.Path)
+			}
+		}
+		if len(excludedPaths) > 0 {
+			if nonCode, err = reposize.MatchPatterns(context.Background(), excludedPaths, reviewScopes.NonCode); err != nil {
+				return prepared, err
+			}
+		}
+	}
 	// runCheck refuses an invalid gate.blockOn before it gets here; the Stop
 	// hook, which cannot say so, takes the default.
 	pushLevel, err := pushBlockLevel(cfg)
@@ -1467,7 +1510,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1692,6 +1735,56 @@ func withIncludedPaths(repoRoot, base, tree string, exclude gitx.Excluder, inclu
 	return patterns, nil
 }
 
+// nonCodeChanged is the changed files between base and tree in the non-code
+// review scope: the ones exclude keeps out of the static check that
+// [review] non_code matches as gitignore lines from the repository root,
+// sorted. A path in two scopes is an error: one [review] include names too
+// would be read as documentation and as code at once.
+func nonCodeChanged(repoRoot, base, tree string, exclude gitx.Excluder, scopes reposize.Review) ([]string, error) {
+	changed, err := gitx.RunBytes(repoRoot, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-only", "-z", "--no-renames", base, tree)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, name := range bytes.Split(changed, []byte{0}) {
+		if len(name) != 0 {
+			paths = append(paths, string(name))
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	excluded, err := exclude(paths)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []string
+	for name, ok := range excluded {
+		if ok {
+			candidates = append(candidates, name)
+		}
+	}
+	sort.Strings(candidates)
+	matched, err := reposize.MatchPatterns(context.Background(), candidates, scopes.NonCode)
+	if err != nil {
+		return nil, err
+	}
+	nonCode := slices.Sorted(maps.Keys(matched))
+	if len(nonCode) == 0 || len(scopes.Include) == 0 {
+		return nonCode, nil
+	}
+	asCode, err := gitx.IncludedPaths(repoRoot, base, tree, scopes.Include)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range nonCode {
+		if asCode[name] {
+			return nil, fmt.Errorf(".slopcop/config.toml: %s is in two review scopes: [review] non_code and [review] include both match it. A path is reviewed as documentation or as code, so narrow one of the two", report.Printable(name))
+		}
+	}
+	return nonCode, nil
+}
+
 // excludeOutsideSelection is the gitx.Excluder for a check: the paths the
 // .bifrostignore files and [check] exclude of patchTree, the tree the service
 // receives, keep out of every check, except the selected policy files, which
@@ -1711,10 +1804,16 @@ func excludeOutsideSelection(repoRoot, patchTree string, selected []string) gitx
 
 func omittedFilesNotice(files []report.OmittedFile) string {
 	var notices []string
-	var excludedFiles, reviewedFiles, largeFiles int
-	var excludedBytes, reviewedBytes, largeBytes int64
+	var excludedFiles, nonCodeFiles, unreadNonCodeFiles, reviewedFiles, largeFiles int
+	var excludedBytes, nonCodeBytes, unreadNonCodeBytes, reviewedBytes, largeBytes int64
 	for _, file := range files {
 		switch {
+		case file.Reason == gitx.OmittedExcluded && file.Scope == report.ScopeNonCode && file.Reviewed:
+			nonCodeFiles++
+			nonCodeBytes += file.Bytes
+		case file.Reason == gitx.OmittedExcluded && file.Scope == report.ScopeNonCode:
+			unreadNonCodeFiles++
+			unreadNonCodeBytes += file.Bytes
 		case file.Reason == gitx.OmittedExcluded && file.Reviewed:
 			reviewedFiles++
 			reviewedBytes += file.Bytes
@@ -1729,6 +1828,12 @@ func omittedFilesNotice(files []report.OmittedFile) string {
 	if excludedFiles > 0 {
 		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload and local review.", excludedFiles, excludedBytes))
 	}
+	if nonCodeFiles > 0 {
+		notices = append(notices, fmt.Sprintf("slopcop: left %d non-code file(s) (%d bytes) out of the upload: [review] non_code asks the local review to read them as documentation, and no hosted policy checks them.", nonCodeFiles, nonCodeBytes))
+	}
+	if unreadNonCodeFiles > 0 {
+		notices = append(notices, fmt.Sprintf("slopcop: left %d non-code file(s) (%d bytes) out of the upload, and no local review reads them in this check: it runs no review, or they are too large for one to read. No hosted policy checks what [review] non_code names.", unreadNonCodeFiles, unreadNonCodeBytes))
+	}
 	if reviewedFiles > 0 {
 		notices = append(notices, fmt.Sprintf("slopcop: left %d changed file(s) (%d bytes) that .bifrostignore or [check] exclude keeps out of checks out of the upload; --include or [review] include asks the local review to read them, but no hosted policy checks them.", reviewedFiles, reviewedBytes))
 	}
@@ -1738,16 +1843,32 @@ func omittedFilesNotice(files []report.OmittedFile) string {
 	return strings.Join(notices, "\n")
 }
 
-// omittedFor is the patch's omitted files for a check in mode, with the
-// excluded files --include or [review] include brought into the review
-// marked Reviewed when the review runs.
+// omittedFor is the patch's omitted files for a check in mode. Each file
+// .bifrostignore or [check] exclude keeps out of the static check carries
+// its scope, when the [review] table could be read: non-code for one
+// [review] non_code names, review-only for one [review] include or --include
+// has the reviewers read as code, ignored for the rest. The ones brought
+// into the review are marked Reviewed when the review runs.
 func (p preparedCheck) omittedFor(mode string) []report.OmittedFile {
-	if mode == modeStatic || len(p.reviewIncluded) == 0 {
+	if len(p.omittedFiles) == 0 {
 		return p.omittedFiles
 	}
 	files := slices.Clone(p.omittedFiles)
 	for i := range files {
-		files[i].Reviewed = files[i].Reason == gitx.OmittedExcluded && slices.Contains(p.reviewIncluded, files[i].Path)
+		if files[i].Reason != gitx.OmittedExcluded {
+			continue
+		}
+		broughtBack := slices.Contains(p.reviewIncluded, files[i].Path)
+		files[i].Reviewed = mode != modeStatic && broughtBack
+		switch {
+		case !p.scopesKnown:
+		case p.nonCode[files[i].Path]:
+			files[i].Scope = report.ScopeNonCode
+		case broughtBack:
+			files[i].Scope = report.ScopeReviewOnly
+		default:
+			files[i].Scope = report.ScopeIgnored
+		}
 	}
 	return files
 }
@@ -1877,7 +1998,8 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 	if err := review.MarkReviewed(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
 		return err
 	}
-	reportOptions.OmittedFiles = prepared.omittedFiles
+	// A static-only check reads no non-code file, and its report says so.
+	reportOptions.OmittedFiles = prepared.omittedFor(modeStatic)
 	reportOptions.BinaryFiles = prepared.binaryFiles
 	reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
 	reportOptions.Status = "skipped"
