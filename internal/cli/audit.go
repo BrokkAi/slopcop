@@ -43,8 +43,8 @@ using SlopCop; after that, checks cover each change as it is made.
 The files are split into slices that each fit one hosted check, along the
 module map in .slopcop/audit-modules.json when there is one and along
 directories otherwise. Every slice is one check, from the workspace's free
-checks first. --plan prints the slices and what they would cost, and sends
-nothing. Paths the repository's .bifrostignore files and
+checks first. --plan prints the slices and, for the login's own workspace,
+what they would cost, and sends nothing. Paths the repository's .bifrostignore files and
 [check] exclude leave out are not audited, and neither are binary, generated
 or very large files.
 

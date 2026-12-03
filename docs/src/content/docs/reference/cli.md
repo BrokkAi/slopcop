@@ -100,7 +100,7 @@ rate-limits it anyway, it waits the time the service names and sends again,
 and keeps asking for a slice that is still running, until `--timeout`. A slice
 still rate-limited then never started and counts as pending.
 
-Every slice is one check, from the workspace's free checks first; the plan says what the slices would cost. An audit runs no local review, never approves
+Every slice is one check, from the workspace's free checks first; for the login's own workspace the plan says what the slices would cost. An audit runs no local review, never approves
 a tree for push, and refuses a repository the workspace has not added: run
 `slopcop enable` first. Exit codes: `0` every slice sent answered in full, `1`
 findings crossed a `--fail-on` you passed, `2` a slice was incomplete or
