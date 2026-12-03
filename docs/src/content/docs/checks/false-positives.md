@@ -383,9 +383,9 @@ non_code = ["docs/**"]
 Binary files get no scope of their own, and none by default. A changed binary
 in the code review scope is uploaded with the patch, the reviewers are shown
 the readable text in it, and the report lists it in
-[`binaryFiles`](/checks/read-a-report/), which says whether the hosted check
-could verify its format. An excluded binary is left out of the upload and of
-that list, like any excluded file, so nothing verifies it. Exclude a folder of
+[`binaryFiles`](/checks/read-a-report/), with whether slopcop could verify
+its format. An excluded binary is left out of the upload and of that list,
+like any excluded file, so nothing verifies it. Exclude a folder of
 binaries when that is what you want, such as build output or model weights,
 and leave in scope the ones a change should not be able to slip past a check.
 
