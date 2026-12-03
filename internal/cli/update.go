@@ -82,7 +82,8 @@ func newUpdateCommand(version string) *cobra.Command {
 
 A slopcop installed by the install script replaces its own binary, after
 checking the download against the release's checksums. It also does this by
-itself after a command when the service reports a newer release, unless
+itself after a command when the service reports a newer release, and when a
+check stops at a config key a newer release may have added, unless
 $` + update.AutoDisableEnv + ` or $CI is set.
 
 A slopcop installed through npm, pipx, uv or pip is upgraded by running that
@@ -156,10 +157,7 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 		return nil
 	}
 	selfManaged := update.SelfManaged(source.executable)
-	upgrade := "slopcop update"
-	if !selfManaged {
-		upgrade = update.UpgradeCommand(source.executable)
-	}
+	upgrade := upgradeWith(source.executable)
 	lookup, cancel := context.WithTimeout(ctx, updateWait)
 	defer cancel()
 	latest, err := source.latest(lookup)
@@ -199,6 +197,16 @@ func runUpdate(ctx context.Context, out, errOut io.Writer, version string, check
 	fmt.Fprintf(out, "slopcop: updated from %s to %s\n", version, latest)
 	syncUpdatedSkills(ctx, out, errOut, source.executable, source.run)
 	return nil
+}
+
+// upgradeWith names what upgrades the binary at executable: slopcop itself
+// when it manages the binary, else the command of the channel that installed
+// it.
+func upgradeWith(executable string) string {
+	if update.SelfManaged(executable) {
+		return "slopcop update"
+	}
+	return update.UpgradeCommand(executable)
 }
 
 // syncUpdatedSkills has the slopcop just installed at executable bring the

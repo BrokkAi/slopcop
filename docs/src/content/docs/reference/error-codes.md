@@ -65,6 +65,20 @@ is added by the check.
 | --- | --- | --- |
 | `finding_not_found` | 2 | `slopcop ignore` or `unignore` got an id that is not from a check run in your workspace; use one a check printed. |
 
+## Repository config
+
+The CLI answers these itself, before anything is sent, when a check that
+reviews finds a `[review]` key in `.slopcop/config.toml` that it does not
+know. A newer slopcop may have added the key, and the check never reaches the
+service, so the CLI asks GitHub whether a newer release is out. A static-only
+check and the `Stop` hook review nothing, leave the table alone, and never
+answer these.
+
+| Code | Exit | What to do |
+| --- | --- | --- |
+| `config_needs_newer_slopcop` | 2, retryable once updated | A newer release is out and may have added the key. A slopcop that [updates itself](/get-started/install/#automatic-updates) has installed it by the time it answers, with `retryable: true`: run the same command again. Any other answers `retryable: false`, and the remedy names what upgrades it, `slopcop update` or the command of the npm, pipx, uv or pip install; upgrade, then run the same command again. |
+| `config_unknown_key` | 2 | No release is newer than this slopcop, so none added the key: it is misspelled. Correct or remove it. When the CLI could not tell whether a newer release is out, the message says a newer slopcop may have added the key and the remedy says why it could not tell: the build is not a release, `SLOPCOP_NO_UPDATE_NOTICE` is set, or the lookup failed. `slopcop update --check` asks again. |
+
 ## Service
 
 | Code | Exit | What to do |
@@ -86,5 +100,6 @@ the login with a message. A retryable failure, a dropped connection, or a
 proxy's `429`, `502`, `503`, or `504` keep the code valid and the CLI polls
 again until the code expires.
 
-The codes, messages, and remedies are defined by the service, which the CLI
-never rewrites, so a newer service can add a code: an unknown code exits `2`.
+Apart from the ones the CLI answers itself, the codes, messages, and remedies
+are defined by the service, which the CLI never rewrites, so a newer service
+can add a code: an unknown code exits `2`.

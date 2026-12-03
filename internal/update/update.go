@@ -65,9 +65,7 @@ func New(out io.Writer, current, stamp string) *Notifier {
 		now:     time.Now,
 		upgrade: upgradeCommand(executable),
 	}
-	// Only a release build is replaced: a build ahead of a release, such as
-	// a developer's own, stays the one they built.
-	if executable != "" && isRelease(current) && SelfManaged(executable) && autoUpdates() {
+	if SelfUpdates(executable, current) {
 		notifier.apply = func(ctx context.Context, tag string) error { return Apply(ctx, tag, executable) }
 	}
 	return notifier

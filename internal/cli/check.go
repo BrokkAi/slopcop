@@ -201,6 +201,17 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		return silentExit{interruptCode(cmd.Context())}
 	}
 	if err != nil {
+		// A key this slopcop does not read may be a newer release's, so the
+		// failure looks for one and says what to do.
+		var unknown *reposize.UnknownKeyError
+		if errors.As(err, &unknown) {
+			failure := unknownConfigKey(cmd.Context(), cmd.ErrOrStderr(), unknown, version, checkReleases())
+			if cmd.Context().Err() != nil {
+				fmt.Fprintln(cmd.ErrOrStderr(), interruptedBeforeSendText)
+				return silentExit{interruptCode(cmd.Context())}
+			}
+			return checkFailure(cmd, failure, format, opts.sarifFile, reportOptions)
+		}
 		return err
 	}
 	// Read before this check's review replaces the record: a hosted check
