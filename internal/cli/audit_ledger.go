@@ -175,7 +175,13 @@ func lockAuditLedger(name string) (func(), bool) {
 func auditSelection(opts checkOptions, root, tree string) string {
 	parts := []string{"certainty=" + opts.certainty, fmt.Sprintf("discovery=%v", !opts.noDiscovery)}
 	// The config's rule exclusions decide which rules reach which files.
-	pathspecs := append([]string{".slopcop/policies", ".slopcop/config.toml"}, opts.policies...)
+	pathspecs := []string{".slopcop/policies", ".slopcop/config.toml"}
+	for _, file := range opts.policies {
+		// The path the check reads, as policyPath resolves it.
+		if relative, err := policyPath(root, file); err == nil {
+			pathspecs = append(pathspecs, ":(literal)"+relative)
+		}
+	}
 	if out, err := gitx.Run(root, append([]string{"ls-tree", "-r", tree, "--"}, pathspecs...)...); err == nil {
 		parts = append(parts, "files="+out)
 	}
