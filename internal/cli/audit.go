@@ -419,6 +419,16 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	workers.Wait()
 	// Record what the service answered before anything else, an interrupt
 	// included: those checks were billed, and a later run must know.
+	if workspace.ID == "" {
+		// The name lookup failed, but each answer says where it ran.
+		for _, outcome := range outcomes {
+			if outcome.response != nil && outcome.response.WorkspaceID != "" {
+				workspace.ID = outcome.response.WorkspaceID
+				ledger = loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL, auditSelection(checkOpts, prepared.repoRoot, prepared.checkedTree))
+				break
+			}
+		}
+	}
 	for i, slice := range selected {
 		switch outcome := outcomes[i]; {
 		case outcome.response != nil && outcome.response.Summary.AuditedFiles == len(slice.paths):
@@ -429,7 +439,10 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			ledger.record(slice, "pending", time.Now())
 		}
 	}
-	ledger.save()
+	if err := ledger.save(); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: could not record which slices this run sent (%v), so a later `--rest` would send %s again: %s.\n",
+			err, map[bool]string{true: "it", false: "them"}[len(ledger.recordedNames()) == 1], strings.Join(ledger.recordedNames(), ", "))
+	}
 	if cmd.Context().Err() != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), interruptedText)
 		return silentExit{interruptCode(cmd.Context())}

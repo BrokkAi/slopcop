@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -97,20 +98,24 @@ func (l *auditLedger) record(slice auditSlice, status string, now time.Time) {
 	l.recorded[slice.Name] = entry
 }
 
-// save writes the ledger. Failing to is not worth failing the audit for: the
-// next run only misreads what this one sent.
-func (l *auditLedger) save() {
-	if l.path == "" || len(l.recorded) == 0 {
-		return
+// save writes the ledger. Failing to does not fail the audit, whose checks
+// already ran, but the caller says so: a later --rest would send this run's
+// slices again.
+func (l *auditLedger) save() error {
+	if len(l.recorded) == 0 {
+		return nil
+	}
+	if l.path == "" {
+		return errors.New("there is no cache directory, or the workspace is not known")
 	}
 	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
-		return
+		return err
 	}
 	// Audits of the same repository run at once each read, merge and write
 	// the ledger; the lock keeps one from writing over the other's sends.
 	unlock, ok := lockAuditLedger(l.path + ".lock")
 	if !ok {
-		return
+		return errors.New("another audit held the ledger's lock")
 	}
 	defer unlock()
 	slices := readAuditLedger(l.path)
@@ -125,19 +130,35 @@ func (l *auditLedger) save() {
 	}
 	data, err := json.Marshal(auditLedger{Slices: slices})
 	if err != nil {
-		return
+		return err
 	}
 	// A temporary file of its own, so two audits saving at once never write
 	// one file between them.
 	temp, err := os.CreateTemp(filepath.Dir(l.path), "audit-*.tmp")
 	if err != nil {
-		return
+		return err
 	}
 	_, writeErr := temp.Write(data)
 	closeErr := temp.Close()
-	if writeErr != nil || closeErr != nil || os.Rename(temp.Name(), l.path) != nil {
+	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(temp.Name())
+		return err
 	}
+	if err := os.Rename(temp.Name(), l.path); err != nil {
+		_ = os.Remove(temp.Name())
+		return err
+	}
+	return nil
+}
+
+// recordedNames lists the slices this run recorded.
+func (l *auditLedger) recordedNames() []string {
+	names := make([]string, 0, len(l.recorded))
+	for name := range l.recorded {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Holding the ledger's lock: how long to wait for it, and how old a lock
