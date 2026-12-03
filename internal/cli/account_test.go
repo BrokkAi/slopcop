@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -64,8 +66,14 @@ const whoamiBody = `{
 	]
 }`
 
-const repositoriesBody = `{
-	"workspaceId": "` + personalID + `",
+// repositoriesBody is the listing of workspaceID, the one the request named,
+// or the current workspace, Dave's, when it named none.
+func repositoriesBody(workspaceID string) string {
+	if workspaceID == "" {
+		workspaceID = personalID
+	}
+	return `{
+	"workspaceId": "` + workspaceID + `",
 	"activeRepositoryLimit": 1,
 	"activeRepositories": 1,
 	"canManageRepositories": true,
@@ -74,6 +82,7 @@ const repositoriesBody = `{
 		{"id": "` + gadgetsID + `", "provider": "github", "fullName": "Acme/gadgets", "enabled": false, "active": false}
 	]
 }`
+}
 
 type accountCall struct {
 	method        string
@@ -83,8 +92,9 @@ type accountCall struct {
 	body          map[string]any
 }
 
-// accountService answers the account routes from fixed bodies and records
-// every call. answer, when set, replaces the answer to a POST.
+// accountService answers the account routes from fixed bodies, the
+// repository listing for the workspace the request named, and records every
+// call. answer, when set, replaces the answer to a POST.
 func accountService(t *testing.T, answer func(w http.ResponseWriter, r *http.Request, body map[string]any)) (*httptest.Server, *[]accountCall) {
 	t.Helper()
 	calls := &[]accountCall{}
@@ -106,7 +116,7 @@ func accountService(t *testing.T, answer func(w http.ResponseWriter, r *http.Req
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/whoami":
 			_, _ = w.Write([]byte(whoamiBody))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/repositories":
-			_, _ = w.Write([]byte(repositoriesBody))
+			_, _ = w.Write([]byte(repositoriesBody(call.workspace)))
 		case r.Method == http.MethodPost && answer != nil:
 			answer(w, r, call.body)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/workspace":
@@ -551,10 +561,17 @@ func TestRepoCommandsRunInTheWorkspaceNamed(t *testing.T) {
 	if last.path != "/v1/repositories" || last.workspace != teamID {
 		t.Errorf("list call = %+v", last)
 	}
-	typed(t, "y\n")
-	code, _, stderr = runCLI(t, "repo", "disable", "Acme/widgets", "--workspace", teamID, "--service", server.URL)
-	if code != 0 {
-		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	// The question names the workspace the change is made in, whether the
+	// flag gave its name or its id.
+	for _, workspace := range []string{"Acme team", teamID} {
+		typed(t, "y\n")
+		code, _, stderr = runCLI(t, "repo", "disable", "Acme/widgets", "--workspace", workspace, "--service", server.URL)
+		if code != 0 {
+			t.Fatalf("--workspace %s: exit = %d, stderr = %s", workspace, code, stderr)
+		}
+		if want := `Disable Acme/widgets in "Acme team"? It will not be checked there.`; !strings.Contains(stderr, want) {
+			t.Errorf("--workspace %s: stderr = %q, want %q", workspace, stderr, want)
+		}
 	}
 	for _, call := range *calls {
 		if call.path == "/v1/repositories" || call.path == "/v1/repositories/state" {
@@ -576,6 +593,41 @@ func TestRepoCommandsRunInTheWorkspaceNamed(t *testing.T) {
 		if call.path == "/v1/repositories" {
 			t.Errorf("an unknown workspace still listed: %+v", call)
 		}
+	}
+}
+
+func TestRepoWorkspaceNameFallsBackToTheID(t *testing.T) {
+	const otherID = "55555555-5555-4555-8555-555555555555"
+	unnamed := strings.Replace(whoamiBody, `"name": "Acme team"`, `"name": ""`, 1)
+	for _, tc := range []struct {
+		name, whoami, workspaceID, want string
+	}{
+		{"listed", whoamiBody, teamID, `"Acme team"`},
+		{"not listed", whoamiBody, otherID, "workspace " + otherID},
+		{"listed without a name", unnamed, teamID, "workspace " + teamID},
+		{"whoami fails", "", teamID, "workspace " + teamID},
+		{"no id", "", "", "your workspace"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.whoami == "" {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.whoami))
+			}))
+			t.Cleanup(server.Close)
+			client, err := service.New(server.URL, "secret", "slopcop/test", time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := &cobra.Command{}
+			cmd.SetContext(context.Background())
+			if got := repoWorkspaceName(cmd, client, tc.workspaceID); got != tc.want {
+				t.Errorf("repoWorkspaceName(%s) = %q, want %q", tc.workspaceID, got, tc.want)
+			}
+		})
 	}
 }
 
