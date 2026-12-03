@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -45,8 +46,26 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(m.replies) > 0 {
 		reply, m.replies = m.replies[0], m.replies[1:]
 	}
+	switch reply {
+	case dropped:
+		// The request arrived and the response never does.
+		if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+		return
+	case refused:
+		w.WriteHeader(http.StatusTooManyRequests)
+		reply = `{"error":{"code":429,"message":"rate limited"}}`
+	}
 	_, _ = io.WriteString(w, reply)
 }
+
+// dropped and refused are replies the model stub acts on: it closes the
+// connection without a response, or answers 429.
+const (
+	dropped = "<dropped>"
+	refused = "<refused>"
+)
 
 // got returns the requests so far. The handler runs on another goroutine.
 func (m *model) got() []map[string]any {
@@ -85,8 +104,10 @@ type client struct {
 	// report its turn ended with.
 	cost  *acp.Cost
 	usage *acp.Usage
-	// spent is the usage the agent sent beside the cost.
-	spent *UsageMeta
+	// spent is the usage the agent last sent beside the cost, and spents
+	// every one it sent, in order.
+	spent  *UsageMeta
+	spents []UsageMeta
 }
 
 func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) error {
@@ -100,6 +121,9 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	}
 	if n.Update.UsageUpdate != nil {
 		c.spent = ReadUsageMeta(n.Update.UsageUpdate.Meta)
+		if c.spent != nil {
+			c.spents = append(c.spents, *c.spent)
+		}
 		c.cost = n.Update.UsageUpdate.Cost
 	}
 	return nil
@@ -1004,6 +1028,39 @@ func TestARequestWithoutACostMakesTheSumPartial(t *testing.T) {
 		}
 		if c.spent.Partial != tc.partial || c.spent.Usage.InputTokens != tc.input || (c.cost == nil) != (tc.cost == nil) || c.cost != nil && c.cost.Amount != *tc.cost {
 			t.Fatalf("%s: %+v %+v %+v", name, c.spent, c.spent.Usage, c.cost)
+		}
+	}
+}
+
+// TestUsageGoesOutAroundEveryRequest covers a review that does not reach its
+// end: the client hears what was used after each response, and before each
+// later request that the usage so far leaves one out. A reviewer killed on its
+// timeout, or whose later request got no response, then keeps the requests it
+// paid for, marked as part of the review's usage. A request the provider
+// refused is not a missing one.
+func TestUsageGoesOutAroundEveryRequest(t *testing.T) {
+	root, tree, _, _ := repoTree(t)
+	costed := map[string]any{"prompt_tokens": 100, "completion_tokens": 5, "total_tokens": 105, "cost": 0.25}
+	c, _, err := review(t, root, tree, &model{replies: []string{withUsage(call("list_files", nil), costed), withUsage(stop("No findings."), costed)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range c.spents {
+		got = append(got, fmt.Sprintf("%d %v", m.Usage.InputTokens, m.Partial))
+	}
+	// After the first response, before the second request, after the second
+	// response, and at the end.
+	if want := []string{"100 false", "100 true", "200 false", "200 false"}; !slices.Equal(got, want) {
+		t.Fatalf("%v, want %v", got, want)
+	}
+	for name, tc := range map[string]struct {
+		second  string
+		partial bool
+	}{"no response": {dropped, true}, "refused": {refused, false}} {
+		c, _, err = review(t, root, tree, &model{replies: []string{withUsage(call("list_files", nil), costed), tc.second}}, nil)
+		if err == nil || c.spent == nil || c.spent.Usage.InputTokens != 100 || c.spent.Partial != tc.partial || c.cost == nil || c.cost.Amount != 0.25 {
+			t.Fatalf("%s: %+v %+v %v", name, c.spent, c.cost, err)
 		}
 	}
 }

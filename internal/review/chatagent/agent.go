@@ -207,9 +207,7 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	reply, err := a.converse(ctx, p.SessionId, tree, prompt.String(), used)
 	// What the requests used goes out before the result, also for a review
 	// that failed: its requests were paid for, and an error carries no usage.
-	if update := used.update(); update != nil {
-		_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: *update})
-	}
+	a.sendUsage(ctx, p.SessionId, used)
 	if err != nil {
 		var requestErr *acp.RequestError
 		if errors.As(err, &requestErr) {
@@ -227,8 +225,9 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 // review, in the fields a chat completion carries. prompt_tokens counts the
 // cached tokens too, and completion_tokens the reasoning.
 type spent struct {
-	// calls counts the responses, responses those with a usage report, and
-	// costed those with a cost.
+	// calls counts the requests the provider may charge for: each one sent,
+	// less those it refused. responses counts those answered with a usage
+	// report, and costed those answered with a cost.
 	calls, responses, costed                           int
 	prompt, completion, cachedRead, cachedWrite, think int
 	cost                                               float64
@@ -279,7 +278,6 @@ func (s *spent) add(raw []byte) {
 			} `json:"completion_tokens_details"`
 		} `json:"usage"`
 	}
-	s.calls++
 	if json.Unmarshal(raw, &r) != nil || r.Usage == nil {
 		return
 	}
@@ -307,8 +305,9 @@ func (s *spent) usage() *acp.Usage {
 	return &acp.Usage{InputTokens: s.prompt, OutputTokens: s.completion, TotalTokens: s.prompt + s.completion, CachedReadTokens: &s.cachedRead, CachedWriteTokens: &s.cachedWrite, ThoughtTokens: &s.think}
 }
 
-// partial says whether the sums leave a request out: one whose response had
-// no usage report, or no cost when another's had one.
+// partial says whether the sums leave a request out: one still in flight or
+// whose response never arrived, one whose response had no usage report, or
+// one with no cost when another's had one.
 func (s *spent) partial() bool {
 	return s.responses < s.calls || s.costed > 0 && s.costed < s.calls
 }
@@ -326,6 +325,16 @@ func (s *spent) update() *acp.SessionUpdate {
 		u.Cost = &acp.Cost{Amount: s.cost, Currency: "USD"}
 	}
 	return &acp.SessionUpdate{UsageUpdate: u}
+}
+
+// sendUsage tells the client what the review's requests have used so far. It
+// goes out around every request, not only at the end: a reviewer that runs
+// out of time is killed mid-request, and what it had used by then is all the
+// client will know.
+func (a *agent) sendUsage(ctx context.Context, session acp.SessionId, used *spent) {
+	if update := used.update(); update != nil {
+		_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: session, Update: *update})
+	}
 }
 
 type toolCall struct {
@@ -353,11 +362,12 @@ func (a *agent) converse(ctx context.Context, session acp.SessionId, tree *snaps
 		sendBudget = a.cfg.SendBudget
 	}
 	for round := range maxRounds {
-		raw, err := a.complete(ctx, messages, tools, &sendBudget)
+		raw, err := a.complete(ctx, session, messages, tools, &sendBudget, used)
 		if err != nil {
 			return "", err
 		}
 		used.add(raw)
+		a.sendUsage(ctx, session, used)
 		if a.cfg.Provider.ServerToolUse != nil {
 			if what := a.cfg.Provider.ServerToolUse(raw); what != "" {
 				return "", a.reportServerTool(ctx, session, what)
@@ -465,7 +475,7 @@ func (a *agent) reportServerTool(ctx context.Context, session acp.SessionId, wha
 
 // complete sends one chat request, charging its size to sendBudget, and
 // returns the response body.
-func (a *agent) complete(ctx context.Context, messages []any, tools []map[string]any, sendBudget *int) ([]byte, error) {
+func (a *agent) complete(ctx context.Context, session acp.SessionId, messages []any, tools []map[string]any, sendBudget *int, used *spent) ([]byte, error) {
 	body := make(map[string]any, len(a.cfg.Provider.Request)+4)
 	for k, v := range a.cfg.Provider.Request {
 		body[k] = v
@@ -493,6 +503,11 @@ func (a *agent) complete(ctx context.Context, messages []any, tools []map[string
 	if a.cfg.Key != "" {
 		req.Header.Set("Authorization", "Bearer "+a.cfg.Key)
 	}
+	// Once sent, the provider may charge for the request whether or not its
+	// response arrives, so it counts from here, and the client hears that the
+	// usage so far leaves one request out.
+	used.calls++
+	a.sendUsage(ctx, session, used)
 	resp, err := a.http.Do(req)
 	if err != nil {
 		var urlErr *url.Error
@@ -515,6 +530,8 @@ func (a *agent) complete(ctx context.Context, messages []any, tools []map[string
 		raw = bytes.ReplaceAll(raw, []byte(a.cfg.Key), []byte("[api key]"))
 	}
 	if resp.StatusCode != http.StatusOK {
+		// A request the provider refused is not one it charges for.
+		used.calls--
 		return nil, a.statusError(resp.StatusCode, raw)
 	}
 	return raw, nil
