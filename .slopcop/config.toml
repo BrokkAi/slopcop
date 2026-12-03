@@ -1,0 +1,17 @@
+[check]
+# Only production code and its tests are checked.
+exclude = [
+  # The docs site's own code (astro.config.mjs, src/*.ts, components, scripts and their tests) ships and stays.
+  "docs/src/content/**",   # documentation pages and their snippets (prose)
+  "docs/src/assets/**",    # images and their README
+  "docs/public/**",        # static fonts, images and icons
+  "docs/README.md",        # prose
+  "docs/package-lock.json", # generated lockfile
+  "/README.md",       # project README (prose)
+  "npm/README.md",    # npm package README, a copy of the root one
+  # internal/review/rubric.md and skills/*/SKILL.md stay: the CLI embeds and installs them.
+  "**/testdata/**",   # recorded agent sessions and contract fixtures the Go tests load
+  "go.sum",           # generated module checksums
+  "LICENSE",          # licence text
+  "NOTICE",           # attribution text
+]
