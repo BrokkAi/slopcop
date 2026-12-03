@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/BrokkAi/slopcop/internal/gitx"
 )
 
 // auditSent is an earlier run's send of a slice: when, and how it ended.
@@ -166,9 +168,15 @@ func lockAuditLedger(name string) (func(), bool) {
 	}
 }
 
-// auditSelection names the policies an audit runs, for the ledger.
-func auditSelection(opts checkOptions) string {
+// auditSelection names the policies an audit runs, for the ledger: the
+// flags that select them, and the contents of the repository's policy files
+// in the checked tree, so editing a rule starts the audit over.
+func auditSelection(opts checkOptions, root, tree string) string {
 	parts := []string{"certainty=" + opts.certainty, fmt.Sprintf("discovery=%v", !opts.noDiscovery)}
+	pathspecs := append([]string{".slopcop/policies"}, opts.policies...)
+	if out, err := gitx.Run(root, append([]string{"ls-tree", "-r", tree, "--"}, pathspecs...)...); err == nil {
+		parts = append(parts, "files="+out)
+	}
 	for _, list := range []struct {
 		name   string
 		values []string

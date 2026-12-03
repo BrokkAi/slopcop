@@ -263,7 +263,9 @@ stage of a large audit. The CLI remembers which slices earlier runs sent: the
 plan marks each with `sent`, and a run's `remaining` leaves them out and
 names them in `sentEarlier`. Send the next stage with `slopcop audit --rest
 [the same arguments]`: it sends the slices no run has sent yet, in plan order,
-up to `--max-checks`. Use `--slice <name>` only to rerun one slice.
+up to `--max-checks`. Use `--slice <name>` only to rerun one slice. When
+every slice was sent, `--rest` sends nothing and its `status` is
+`nothing_sent`: the results are in the earlier runs' reports, not this one.
 
 ```bash
 slopcop audit --format json [the same arguments] > <run>/audit.json

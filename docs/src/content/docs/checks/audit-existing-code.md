@@ -193,7 +193,7 @@ line for the whole audit. `--format json` prints:
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `findings`, `failed`, `incomplete`, `pending` or `clean`, for the slices sent |
+| `status` | `findings`, `failed`, `incomplete`, `pending` or `clean`, for the slices sent; `nothing_sent` when `--rest` found every slice sent by earlier runs, which says nothing of their results |
 | `workspace` | The workspace the checks were billed to: `id`, `name` and the `source` that chose it |
 | `scope` | What the whole plan audits (`files`, `bytes`) and what it leaves out: `excludedFiles`, `skippedFiles`, and `skipped`, the largest of those with the reason |
 | `summary.checks`, `summary.planned` | Checks sent by this run, and checks the whole audit takes |

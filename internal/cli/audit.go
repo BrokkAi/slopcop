@@ -167,6 +167,10 @@ type auditReport struct {
 	SentEarlier []string `json:"sentEarlier"`
 }
 
+// auditStatusNothingSent is the status of a --rest run that found every
+// slice sent by earlier runs. It says nothing of their results.
+const auditStatusNothingSent = "nothing_sent"
+
 // auditWhoamiTimeout bounds the one request that learns the workspace's
 // name. The audit goes on without the name when it runs out.
 const auditWhoamiTimeout = 10 * time.Second
@@ -290,7 +294,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		// prints; it only cannot say which slices were sent.
 		ledger := &auditLedger{}
 		if prepared.client != nil {
-			ledger = loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL, auditSelection(opts.check))
+			ledger = loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL, auditSelection(opts.check, prepared.repoRoot, prepared.checkedTree))
 		}
 		now := time.Now()
 		for i := range plan.Slices {
@@ -343,7 +347,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	// A staged audit sends its slices over several runs. The ledger says
 	// which ones earlier runs sent, so what is left is named right, and
 	// --rest sends only those.
-	ledger := loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL, auditSelection(checkOpts))
+	ledger := loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL, auditSelection(checkOpts, prepared.repoRoot, prepared.checkedTree))
 	now := time.Now()
 	if opts.rest && workspace.ID == "" {
 		// Without the workspace's id there is no ledger to read, and --rest
@@ -374,7 +378,9 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	}
 	if len(selected) == 0 {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: earlier runs sent all %s of the plan, so nothing was sent. `slopcop audit --plan` says when each went.\n", plural(len(plan.Slices), "slice"))
-		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: "clean", Base: plan.Base, Workspace: workspace, Scope: auditScopeOf(plan), Slices: []auditSliceResult{},
+		// Not clean: the earlier runs' results are theirs, and may hold
+		// findings or be incomplete.
+		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: auditStatusNothingSent, Base: plan.Base, Workspace: workspace, Scope: auditScopeOf(plan), Slices: []auditSliceResult{},
 			Remaining: remaining, SentEarlier: sentEarlier, Summary: auditSummary{Planned: plan.Checks}}, nil, format)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check billed to that workspace.\n",

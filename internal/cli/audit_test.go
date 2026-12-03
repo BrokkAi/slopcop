@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -908,7 +910,7 @@ func TestAuditRestSendsOnlyWhatIsLeft(t *testing.T) {
 		t.Errorf("--slice rerun: exit %d, %s\n%s", code, out, stderr)
 	}
 	code, out, stderr = runCLI(t, append(base, "--rest")...)
-	if code != 0 || len(requests()) != sent+1 || len(auditReportOf(t, out).Slices) != 0 || !strings.Contains(stderr, "nothing was sent") {
+	if code != 0 || len(requests()) != sent+1 || len(auditReportOf(t, out).Slices) != 0 || auditReportOf(t, out).Status != auditStatusNothingSent || !strings.Contains(stderr, "nothing was sent") {
 		t.Errorf("--rest with nothing left: exit %d after %d requests: %s\n%s", code, len(requests()), out, stderr)
 	}
 	if code, _, stderr := runCLI(t, append(base, "--rest", "--slice", "x")...); code == 0 || !strings.Contains(stderr, "cannot be combined") {
@@ -929,6 +931,14 @@ func TestAuditLedgerForgetsASliceWhoseFilesChanged(t *testing.T) {
 	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308")
 	if plan.Slices[0].Sent == nil {
 		t.Fatalf("the sent slice is not marked: %+v", plan.Slices[0])
+	}
+	// A new repository rule has checked no slice yet.
+	writeFile(t, repo, ".slopcop/policies/rule.rqlp", "rule\n")
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308"); plan.Slices[0].Sent != nil {
+		t.Errorf("a slice is marked sent under a policy that never checked it: %+v", plan.Slices[0].Sent)
+	}
+	if err := os.Remove(filepath.Join(repo, ".slopcop", "policies", "rule.rqlp")); err != nil {
+		t.Fatal(err)
 	}
 	// Same size, same path, new contents.
 	writeFile(t, repo, "server/auth/login.go", "package auth\n\nfunc Logon() {}\n")
