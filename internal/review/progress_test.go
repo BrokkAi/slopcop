@@ -165,3 +165,35 @@ func TestWatchProgressLeavesWorkingReviewer(t *testing.T) {
 		t.Fatalf("working reviewer stopped: %v", s.client.violation)
 	}
 }
+
+// A static approval is noted per tree, read against when a check started,
+// and forgotten when a later static check withdraws it.
+func TestStaticApprovalNotes(t *testing.T) {
+	root, c, store := reviewRepo(t)
+	store.Close()
+	before := time.Now().Add(-time.Second)
+	if StaticApprovedSince(root, c.Tree, before) {
+		t.Fatal("a note before any was written")
+	}
+	if err := NoteStaticApproval(root, c.Tree); err != nil {
+		t.Fatal(err)
+	}
+	if err := NoteStaticApproval(root, "other-tree"); err != nil {
+		t.Fatal(err)
+	}
+	if !StaticApprovedSince(root, c.Tree, before) {
+		t.Fatal("the note was lost when another tree was noted")
+	}
+	if StaticApprovedSince(root, c.Tree, time.Now().Add(time.Minute)) {
+		t.Fatal("an approval before the check started counted as after it")
+	}
+	if err := ForgetStaticApproval(root, c.Tree); err != nil {
+		t.Fatal(err)
+	}
+	if StaticApprovedSince(root, c.Tree, before) {
+		t.Fatal("a withdrawn approval still counts")
+	}
+	if err := ForgetStaticApproval(root, c.Tree); err != nil {
+		t.Fatalf("forgetting twice: %v", err)
+	}
+}

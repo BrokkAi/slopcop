@@ -66,7 +66,7 @@ func headMoverBeforePush(command string) string {
 		case !ok:
 			mover = "git " + strings.Join(args.vals, " ")
 		case i == len(args.vals):
-		case args.vals[i] == "fetch" && slices.Contains(args.vals[i+1:], "--update-head-ok"):
+		case args.vals[i] == "fetch" && slices.ContainsFunc(args.vals[i+1:], updatesHead):
 			// It may fetch into the branch HEAD is on.
 			mover = "git fetch --update-head-ok"
 		case gitKeepsHead[args.vals[i]] || newBranchHere(args.vals[i], args.vals[i+1:]) || stashKeepsHead(args.vals[i], args.vals[i+1:]):
@@ -89,6 +89,11 @@ func envCommand(args argv) (string, argv) {
 			return "env", argv{}
 		case a == "-u" || a == "--unset" || a == "-C" || a == "--chdir":
 			i++
+		case a == "--":
+			if i+1 < len(args.vals) && !args.dyn[i+1] {
+				return bare(args.vals[i+1]), argv{vals: args.vals[i+2:], dyn: args.dyn[i+2:]}
+			}
+			return "env", argv{}
 		case a == "-i" || a == "--ignore-environment" || a == "-0" || a == "--null" || a == "-" ||
 			strings.HasPrefix(a, "--unset=") || strings.HasPrefix(a, "--chdir=") ||
 			len(a) > 2 && (strings.HasPrefix(a, "-u") || strings.HasPrefix(a, "-C")):
@@ -100,6 +105,12 @@ func envCommand(args argv) (string, argv) {
 		}
 	}
 	return "env", argv{}
+}
+
+// updatesHead reports whether a git fetch option lets it update the branch
+// HEAD is on: --update-head-ok, or -u alone or among short flags.
+func updatesHead(a string) bool {
+	return a == "--update-head-ok" || len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a[1:], 'u')
 }
 
 // stashKeepsHead reports whether a git stash command leaves HEAD's commit as

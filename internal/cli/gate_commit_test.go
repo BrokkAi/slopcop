@@ -34,6 +34,8 @@ func TestHeadMoverBeforePush(t *testing.T) {
 		{`env --chdir=. git commit -am fix && git push`, "git commit"},
 		{`git commit -am fix && env git push`, "git commit"},
 		{`git commit -am fix && env -u X git push origin HEAD`, "git commit"},
+		{`env -- git commit -am fix && git push`, "git commit"},
+		{`git fetch -u upstream main:main && git push origin main`, "git fetch --update-head-ok"},
 		// Commands that leave HEAD's commit alone.
 		{`env FOO=1 git status && git push`, ""},
 		{`git commit -m "say git push" && echo done`, ""},

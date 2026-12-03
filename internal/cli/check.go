@@ -552,7 +552,22 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			return err
 		}
 		if !keptApproval {
+			// A static-only check that does not approve the tree also
+			// withdraws a static approval noted for it, so no hung check
+			// restores that one later.
+			if mode == modeStatic {
+				if err := review.ForgetStaticApproval(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+					return err
+				}
+			}
 			if err := review.Unmark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+				return err
+			}
+			// A static-only check may have noted and marked its approval
+			// between the decision above and the withdrawal. It notes
+			// before it marks, so a note seen now restores the approval,
+			// and one not seen yet comes with a mark written after this.
+			if keptApproval, err = keepsLaterApproval(prepared, true, checkStarted, mode, verdict, static, blockLevel); err != nil {
 				return err
 			}
 		}

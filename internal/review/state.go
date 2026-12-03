@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -408,24 +409,15 @@ func NoteChecked(root, tree string) error {
 	return (&Store{root: root, dir: dir}).write(checkedFile, checkedNote{Tree: tree, Time: time.Now().UTC()})
 }
 
-// staticApprovalFile notes when static-only checks approved each tree, the
-// newest staticApprovalsKept of them. A full check whose review hung reads it
-// at its end, to tell a static approval given while it ran from one the tree
-// had before.
-const staticApprovalFile = "static-approvals.json"
+// staticApprovalDir holds one note per tree a static-only check approved,
+// written when it approved it: the newest staticApprovalsKept of them. A
+// full check whose review hung reads the note at its end, to tell a static
+// approval given while it ran from one the tree had before. A file per tree
+// lets static checks of different trees note theirs at once.
+const staticApprovalDir = "static-approvals"
 
-// staticApprovalsKept bounds the notes kept in staticApprovalFile.
+// staticApprovalsKept bounds the notes kept in staticApprovalDir.
 const staticApprovalsKept = 32
-
-// readStaticApprovals reads the notes, by tree; an unreadable file reads as
-// none.
-func readStaticApprovals(dir string) map[string]time.Time {
-	notes := map[string]time.Time{}
-	if b, err := os.ReadFile(filepath.Join(dir, staticApprovalFile)); err == nil {
-		_ = json.Unmarshal(b, &notes)
-	}
-	return notes
-}
 
 // NoteStaticApproval records that a static-only check approves tree now. It
 // runs before the approval ref is written, so a full check that ends in
@@ -435,29 +427,93 @@ func NoteStaticApproval(root, tree string) error {
 	if err != nil {
 		return err
 	}
-	notes := readStaticApprovals(dir)
-	notes[tree] = time.Now().UTC()
-	for len(notes) > staticApprovalsKept {
-		oldest := ""
-		for t, at := range notes {
-			if oldest == "" || at.Before(notes[oldest]) {
-				oldest = t
-			}
-		}
-		delete(notes, oldest)
+	notes := filepath.Join(dir, staticApprovalDir)
+	if err := os.MkdirAll(notes, 0700); err != nil {
+		return err
 	}
-	return (&Store{root: root, dir: dir}).write(staticApprovalFile, notes)
+	stamp, err := time.Now().UTC().MarshalText()
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(notes, tree), stamp); err != nil {
+		return err
+	}
+	pruneStaticApprovals(notes)
+	return nil
+}
+
+// writeFileAtomic replaces path with data through a temporary file, so a
+// reader sees the old note or the new one, never part of one.
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".note-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+	}
+	return err
+}
+
+// pruneStaticApprovals removes all but the newest staticApprovalsKept notes.
+func pruneStaticApprovals(notes string) {
+	entries, err := os.ReadDir(notes)
+	if err != nil || len(entries) <= staticApprovalsKept {
+		return
+	}
+	type note struct {
+		name string
+		at   time.Time
+	}
+	var all []note
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && !strings.HasPrefix(e.Name(), ".") {
+			all = append(all, note{e.Name(), info.ModTime()})
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].at.After(all[j].at) })
+	for _, n := range all[min(staticApprovalsKept, len(all)):] {
+		_ = os.Remove(filepath.Join(notes, n.name))
+	}
+}
+
+// ForgetStaticApproval removes tree's note, as when a later static-only check
+// of it does not approve it: an earlier approval no longer stands for it.
+func ForgetStaticApproval(root, tree string) error {
+	dir, err := ensureDir(root)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(filepath.Join(dir, staticApprovalDir, tree))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 // StaticApprovedSince reports whether a static-only check approved tree at or
-// after since.
+// after since, and no later one withdrew it. An unreadable note reads as none.
 func StaticApprovedSince(root, tree string, since time.Time) bool {
 	dir, err := ensureDir(root)
 	if err != nil {
 		return false
 	}
-	at, ok := readStaticApprovals(dir)[tree]
-	return ok && !at.Before(since)
+	b, err := os.ReadFile(filepath.Join(dir, staticApprovalDir, tree))
+	if err != nil {
+		return false
+	}
+	var at time.Time
+	if at.UnmarshalText(b) != nil {
+		return false
+	}
+	return !at.Before(since)
 }
 
 // checkedIn reads the note of the latest check in dir, nil when none ran.
