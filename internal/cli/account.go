@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -437,25 +436,21 @@ func newRepoListCommand(serviceURL, workspace *string, version string) *cobra.Co
 
 func newRepoStateCommand(serviceURL, workspace *string, version string, enable bool) *cobra.Command {
 	format := ""
-	use, short, done := "disable", "Disable a repository: it is not checked", "disabled"
-	long := short + `.
-
-The service cannot tell a person from an agent using the same login, so this
-asks whoever runs it to type the repository's owner/name, and refuses when
-stdin is not a terminal.`
+	use, short := "disable", "Disable repositories: they are not checked"
 	if enable {
-		use, short, done = "enable", "Enable a repository, within the workspace's active limit", "enabled"
-		long = short + `.
-
-Someone in the workspace chose to disable it, and the service cannot tell a
-person from an agent using the same login, so this refuses when stdin is not a
-terminal.`
+		use, short = "enable", "Enable repositories, within the workspace's active limit"
 	}
 	command := &cobra.Command{
-		Use:   use + " <owner/name|id>",
+		Use:   use + " <owner/name|id>...",
 		Short: short,
-		Long:  long,
-		Args:  cobra.ExactArgs(1),
+		Long: short + `.
+
+Name one repository or several. The service cannot tell a person from an agent
+using the same login, so this asks whoever runs it one y/N question that names
+the repositories and the workspace, and refuses when stdin is not a terminal.
+Each repository is then changed in turn: one that fails is reported, and the
+rest are still changed. With several, --format json writes a list.`,
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := checkFormat(format); err != nil {
 				return err
@@ -471,34 +466,145 @@ terminal.`
 			if err != nil {
 				return serviceFailure(cmd, err)
 			}
-			repository, err := findRepository(listed.Repositories, args[0])
+			repositories, err := findRepositories(listed.Repositories, args)
 			if err != nil {
 				return err
 			}
-			if err := confirmRepoState(cmd, repository.FullName, enable); err != nil {
+			if err := confirmRepoState(cmd, repositories, repoWorkspaceName(cmd, client, listed.WorkspaceID), enable); err != nil {
 				return err
 			}
-			state, err := client.SetRepositoryEnabled(cmd.Context(), repository.ID, enable)
-			if err != nil {
-				return serviceFailure(cmd, err)
-			}
-			if format == "json" {
-				return writeJSON(cmd.OutOrStdout(), state)
-			}
-			name := state.FullName
-			if name == "" {
-				name = repository.FullName
-			}
-			suffix := ""
-			if state.Enabled && !state.Active {
-				suffix = ", but it is past the workspace's active limit"
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "slopcop: %s %s%s\n", done, name, suffix)
-			return nil
+			return setRepositoryStates(cmd, client, repositories, enable, format, len(args) > 1)
 		},
 	}
 	addFormatFlag(command, &format)
 	return command
+}
+
+// findRepositories picks each repository named, once, in the order named.
+// Every name must match before anything is asked or changed.
+func findRepositories(repositories []service.Repository, wanted []string) ([]service.Repository, error) {
+	var found []service.Repository
+	seen := map[string]bool{}
+	for _, name := range wanted {
+		repository, err := findRepository(repositories, name)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[repository.ID] {
+			seen[repository.ID] = true
+			found = append(found, repository)
+		}
+	}
+	return found, nil
+}
+
+// repoWorkspaceName is the quoted name of the workspace a repository listing
+// came from, for the question; "your workspace" when it cannot be read.
+func repoWorkspaceName(cmd *cobra.Command, client *service.Client, workspaceID string) string {
+	whoami, err := client.Whoami(cmd.Context())
+	if err != nil {
+		return workspaceName("", false)
+	}
+	return workspaceNameByID(whoami.Workspaces, workspaceID)
+}
+
+// confirmRepoState asks the person at the terminal, once, before 'repo
+// enable' or 'repo disable' changes the repositories named. Agents and CI run
+// with the person's own login, so changing what the workspace checks stays a
+// step the person takes.
+func confirmRepoState(cmd *cobra.Command, repositories []service.Repository, workspace string, enable bool) error {
+	action, after := "Disable", "will not be checked there"
+	if enable {
+		action, after = "Enable", "will be checked there, within its active limit"
+	}
+	var question string
+	if len(repositories) == 1 {
+		question = fmt.Sprintf("%s %s in %s? It %s.", action, repositories[0].FullName, workspace, after)
+	} else {
+		names := make([]string, len(repositories))
+		for index, repository := range repositories {
+			names[index] = "  " + repository.FullName
+		}
+		question = fmt.Sprintf("%s these %d repositories in %s? They %s.\n%s\n%s all %d?",
+			action, len(repositories), workspace, after, strings.Join(names, "\n"), action, len(repositories))
+	}
+	yes, err := confirmYes(cmd, question)
+	if errors.Is(err, errNotATerminal) {
+		return fmt.Errorf("repo %s must be confirmed at a terminal; run it yourself, or change it on the Repositories page in SlopCop", strings.ToLower(action))
+	}
+	if err != nil {
+		return err
+	}
+	if !yes {
+		return errors.New("nothing was changed")
+	}
+	return nil
+}
+
+// setRepositoryStates changes each repository in turn and reports each. A
+// failure is reported and the rest are still changed, except when the login
+// may not change any of the workspace's repositories. Any failure makes the
+// command fail once all are done.
+func setRepositoryStates(cmd *cobra.Command, client *service.Client, repositories []service.Repository, enable bool, format string, several bool) error {
+	done, action := "disabled", "disable"
+	if enable {
+		done, action = "enabled", "enable"
+	}
+	out, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	states := []service.RepositoryState{}
+	failed := false
+	for index, repository := range repositories {
+		state, err := client.SetRepositoryEnabled(cmd.Context(), repository.ID, enable)
+		if err != nil {
+			failed = true
+			if several {
+				fmt.Fprintf(stderr, "slopcop: could not %s %s:\n", action, repository.FullName)
+			}
+			var serviceError *service.Error
+			if !errors.As(err, &serviceError) {
+				fmt.Fprintf(stderr, "slopcop: %v\n", err)
+				continue
+			}
+			fmt.Fprintln(stderr, remedyText(serviceError))
+			if serviceError.Body.Code == "owner_required" && index+1 < len(repositories) {
+				rest := make([]string, 0, len(repositories)-index-1)
+				for _, skipped := range repositories[index+1:] {
+					rest = append(rest, skipped.FullName)
+				}
+				fmt.Fprintf(stderr, "slopcop: did not try %s\n", strings.Join(rest, ", "))
+				break
+			}
+			continue
+		}
+		if state.FullName == "" {
+			state.FullName = repository.FullName
+		}
+		states = append(states, state)
+		if format == "json" {
+			continue
+		}
+		suffix := ""
+		if state.Enabled && !state.Active {
+			suffix = ", but it is past the workspace's active limit"
+		}
+		fmt.Fprintf(out, "slopcop: %s %s%s\n", done, state.FullName, suffix)
+	}
+	if format == "json" {
+		var err error
+		switch {
+		case several:
+			err = writeJSON(out, states)
+		case len(states) == 1:
+			err = writeJSON(out, states[0])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if failed {
+		return silentExit{service.ExitIncomplete}
+	}
+	return nil
 }
 
 // findRepository picks a repository by id, or else by owner/name, ignoring
@@ -538,38 +644,4 @@ var confirmInput = func(cmd *cobra.Command) (io.Reader, bool) {
 		return nil, false
 	}
 	return file, true
-}
-
-// confirmRepoState is the step a person takes before 'repo enable' or 'repo
-// disable' changes a repository. Turning one back on only has to be run at a
-// terminal, as 'enable' does; turning one off, which stops an agent's own
-// checks, asks for the repository's name.
-func confirmRepoState(cmd *cobra.Command, name string, enable bool) error {
-	if !enable {
-		return confirmChange(cmd, name, "disable")
-	}
-	if _, atTerminal := confirmInput(cmd); !atTerminal {
-		return errors.New("repo enable must be run at a terminal; run it yourself, or change it on the Repositories page in SlopCop")
-	}
-	return nil
-}
-
-// confirmChange asks the person at the terminal to type the repository's
-// name before its state changes. Agents and CI run with the person's own
-// login, so this keeps enabling and disabling, which change what the
-// workspace checks, a step the person takes.
-func confirmChange(cmd *cobra.Command, name, action string) error {
-	input, ok := confirmInput(cmd)
-	if !ok {
-		return fmt.Errorf("repo %s must be confirmed at a terminal; run it yourself, or change it on the Repositories page in SlopCop", action)
-	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "Type %s to %s it: ", name, action)
-	answer, err := bufio.NewReader(input).ReadString('\n')
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	if strings.TrimSpace(answer) != name {
-		return fmt.Errorf("that is not %s, so nothing was changed", name)
-	}
-	return nil
 }

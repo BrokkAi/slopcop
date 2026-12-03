@@ -9,7 +9,7 @@ sidebar:
 slopcop status                     # this checkout's repository, and whether the workspace checks it
 slopcop enable                     # optional: add this checkout's repository now, and say which workspace
 slopcop repo list                  # the workspace's repositories: active, disabled, or over the limit
-slopcop repo disable acme/widgets  # stop checking one (owner only)
+slopcop repo disable acme/widgets  # stop checking one (owner only); name several to do them at once
 slopcop repo enable acme/widgets   # turn it back on, within the workspace's active limit
 ```
 
@@ -88,9 +88,26 @@ disabled it.
 
 Only the workspace's owner enables or disables. An agent or CI job runs with
 your login, and the service cannot tell it from you, so both stay steps you
-take yourself: `repo enable` refuses when stdin is not a terminal, and
-`repo disable`, which stops an agent's own checks, also asks you to type the
-repository's `owner/name`.
+take yourself: `repo enable` and `repo disable` ask a `[y/N]` question that
+names the repositories and the workspace, and refuse when stdin is not a
+terminal.
+
+Both take several repositories, so cleaning up a workspace is one command and
+one question:
+
+```console
+$ slopcop repo disable acme/widgets acme/gadgets -w "Acme team"
+Disable these 2 repositories in "Acme team"? They will not be checked there.
+  acme/widgets
+  acme/gadgets
+Disable all 2? [y/N] y
+slopcop: disabled acme/widgets
+slopcop: disabled acme/gadgets
+```
+
+Each repository is changed in turn. One that fails is reported, the rest are
+still changed, and the command then exits 2. With several, `--format json`
+writes a list of the repositories it changed.
 
 Names match without regard to case; when two providers have a repository of
 the same name, pass the id the listing prints.

@@ -260,12 +260,12 @@ func TestRepoDisableAndEnableSendTheRepositoryID(t *testing.T) {
 			`", "fullName": "Acme/gadgets", "enabled": ` + string(enabled) + `, "active": false}`))
 	})
 
-	typed(t, "Acme/gadgets\n")
+	typed(t, "y\n")
 	code, stdout, stderr := runCLI(t, "repo", "disable", "acme/GADGETS", "--service", server.URL)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr)
 	}
-	if stderr != "slopcop: using service "+server.URL+"\n"+"Type Acme/gadgets to disable it: " {
+	if stderr != "slopcop: using service "+server.URL+"\n"+`Disable Acme/gadgets in "Dave"? It will not be checked there. [y/N] ` {
 		t.Errorf("stderr = %q", stderr)
 	}
 	if stdout != "slopcop: disabled Acme/gadgets\n" {
@@ -276,12 +276,85 @@ func TestRepoDisableAndEnableSendTheRepositoryID(t *testing.T) {
 		t.Errorf("last call = %+v", last)
 	}
 
-	code, stdout, _ = runCLI(t, "repo", "enable", gadgetsID, "--service", server.URL)
+	code, stdout, stderr = runCLI(t, "repo", "enable", gadgetsID, "--service", server.URL)
 	if code != 0 || stdout != "slopcop: enabled Acme/gadgets, but it is past the workspace's active limit\n" {
 		t.Errorf("exit = %d, stdout = %q", code, stdout)
 	}
+	if !strings.HasSuffix(stderr, `Enable Acme/gadgets in "Dave"? It will be checked there, within its active limit. [y/N] `) {
+		t.Errorf("stderr = %q", stderr)
+	}
 	if last := (*calls)[len(*calls)-1]; last.body["enabled"] != true {
 		t.Errorf("last call = %+v", last)
+	}
+}
+
+func TestRepoDisableAsksOnceForSeveralAndGoesOnPastAFailure(t *testing.T) {
+	isolateUserConfig(t)
+	// Widgets fails; gadgets, named after it, is still disabled.
+	server, calls := accountService(t, func(w http.ResponseWriter, _ *http.Request, body map[string]any) {
+		if body["repositoryId"] == widgetsID {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"code": "conflict", "message": "Acme/widgets changed meanwhile.", "remedy": "Run it again.", "retryable": true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"repositoryId": "` + gadgetsID + `", "fullName": "Acme/gadgets", "enabled": false, "active": false}`))
+	})
+
+	// Named twice: asked about, and changed, once.
+	typed(t, "yes\n")
+	code, stdout, stderr := runCLI(t, "repo", "disable", "Acme/widgets", gadgetsID, "acme/widgets", "--service", server.URL)
+	if code != 2 {
+		t.Errorf("exit = %d, want 2 for the failure", code)
+	}
+	question := `Disable these 2 repositories in "Dave"? They will not be checked there.` + "\n" +
+		"  Acme/widgets\n  Acme/gadgets\nDisable all 2? [y/N] "
+	if strings.Count(stderr, "[y/N]") != 1 || !strings.Contains(stderr, question) {
+		t.Errorf("stderr = %q, want one question %q", stderr, question)
+	}
+	if !strings.Contains(stderr, "slopcop: could not disable Acme/widgets:\nAcme/widgets changed meanwhile.\nRun it again.\n") {
+		t.Errorf("stderr = %q", stderr)
+	}
+	if stdout != "slopcop: disabled Acme/gadgets\n" {
+		t.Errorf("stdout = %q", stdout)
+	}
+	var posted []any
+	for _, call := range *calls {
+		if call.method == http.MethodPost {
+			posted = append(posted, call.body["repositoryId"])
+		}
+	}
+	if len(posted) != 2 || posted[0] != widgetsID || posted[1] != gadgetsID {
+		t.Errorf("posted = %v", posted)
+	}
+
+	// With several, json is a list of what changed.
+	code, stdout, _ = runCLI(t, "repo", "disable", "Acme/widgets", "Acme/gadgets", "--format", "json", "--service", server.URL)
+	var states []service.RepositoryState
+	if code != 2 || json.Unmarshal([]byte(stdout), &states) != nil || len(states) != 1 || states[0].RepositoryID != gadgetsID {
+		t.Errorf("json: exit = %d, stdout = %q", code, stdout)
+	}
+}
+
+func TestRepoEnableStopsWhenTheLoginMayNotChangeAny(t *testing.T) {
+	isolateUserConfig(t)
+	server, calls := accountService(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"code": "owner_required", "message": "Only the workspace's owner can enable or disable its repositories.", "remedy": "Ask the workspace's owner.", "retryable": false}`))
+	})
+
+	typed(t, "y\n")
+	code, _, stderr := runCLI(t, "repo", "enable", "Acme/widgets", "Acme/gadgets", "--service", server.URL)
+	if code != 2 || !strings.Contains(stderr, "slopcop: did not try Acme/gadgets\n") {
+		t.Errorf("exit = %d, stderr = %q", code, stderr)
+	}
+	posts := 0
+	for _, call := range *calls {
+		if call.method == http.MethodPost {
+			posts++
+		}
+	}
+	if posts != 1 {
+		t.Errorf("posts = %d, want 1", posts)
 	}
 }
 
@@ -292,12 +365,13 @@ func TestRepoEnablePrintsTheServiceRemedy(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code": "owner_required", "message": "Only the workspace's owner can enable or disable its repositories.", "remedy": "Ask the workspace's owner, or switch to a workspace you own.", "retryable": false}`))
 	})
 
-	typed(t, "Acme/widgets\n")
+	typed(t, "y\n")
 	code, stdout, stderr := runCLI(t, "repo", "enable", "Acme/widgets", "--service", server.URL)
 	if code != 2 || stdout != "" {
 		t.Fatalf("exit = %d, stdout = %q", code, stdout)
 	}
-	want := "slopcop: using service " + server.URL + "\n" + "Only the workspace's owner can enable or disable its repositories.\n" +
+	want := "slopcop: using service " + server.URL + "\n" +
+		`Enable Acme/widgets in "Dave"? It will be checked there, within its active limit. [y/N] ` + "Only the workspace's owner can enable or disable its repositories.\n" +
 		"Ask the workspace's owner, or switch to a workspace you own.\n" +
 		"Name a workspace you own with `--workspace <name>`.\n"
 	if stderr != want {
@@ -350,16 +424,18 @@ func TestRepoStateChangesNeedATerminal(t *testing.T) {
 	}
 
 	code, stdout, stderr = runCLI(t, "repo", "enable", "Acme/widgets", "--service", server.URL)
-	if code != 2 || stdout != "" || !strings.Contains(stderr, "repo enable must be run at a terminal") {
+	if code != 2 || stdout != "" || !strings.Contains(stderr, "repo enable must be confirmed at a terminal") {
 		t.Errorf("no terminal: exit = %d, stdout = %q, stderr = %q", code, stdout, stderr)
 	}
 
-	// Disabling, which stops an agent's own checks, also wants the name.
-	for _, answer := range []string{"", "y\n", "acme/widgets\n", "Acme/gadgets\n"} {
-		typed(t, answer)
-		code, _, stderr := runCLI(t, "repo", "disable", "Acme/widgets", "--service", server.URL)
-		if code != 2 || !strings.Contains(stderr, "that is not Acme/widgets, so nothing was changed") {
-			t.Errorf("answer %q: exit = %d, stderr = %q", answer, code, stderr)
+	// Anything but y or yes at the terminal is no.
+	for _, answer := range []string{"", "\n", "n\n", "N\n", "no\n", "Acme/widgets\n"} {
+		for _, use := range []string{"disable", "enable"} {
+			typed(t, answer)
+			code, stdout, stderr := runCLI(t, "repo", use, "Acme/widgets", "Acme/gadgets", "--service", server.URL)
+			if code != 2 || stdout != "" || !strings.Contains(stderr, "nothing was changed") {
+				t.Errorf("%s, answer %q: exit = %d, stdout = %q, stderr = %q", use, answer, code, stdout, stderr)
+			}
 		}
 	}
 	if posted() {
@@ -442,7 +518,7 @@ func TestRepoCommandsRunInTheWorkspaceNamed(t *testing.T) {
 	if last.path != "/v1/repositories" || last.workspace != teamID {
 		t.Errorf("list call = %+v", last)
 	}
-	typed(t, "Acme/widgets\n")
+	typed(t, "y\n")
 	code, _, stderr = runCLI(t, "repo", "disable", "Acme/widgets", "--workspace", teamID, "--service", server.URL)
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr)
