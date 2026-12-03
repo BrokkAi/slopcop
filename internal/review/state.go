@@ -408,6 +408,38 @@ func NoteChecked(root, tree string) error {
 	return (&Store{root: root, dir: dir}).write(checkedFile, checkedNote{Tree: tree, Time: time.Now().UTC()})
 }
 
+// staticApprovalFile notes the tree the latest static-only check approved,
+// and when. A full check whose review hung reads it at its end, to tell a
+// static approval given while it ran from one the tree had before.
+const staticApprovalFile = "static-approval.json"
+
+// NoteStaticApproval records that a static-only check approved tree now.
+func NoteStaticApproval(root, tree string) error {
+	dir, err := ensureDir(root)
+	if err != nil {
+		return err
+	}
+	return (&Store{root: root, dir: dir}).write(staticApprovalFile, checkedNote{Tree: tree, Time: time.Now().UTC()})
+}
+
+// StaticApprovedSince reports whether a static-only check approved tree at or
+// after since. An unreadable note reads as none.
+func StaticApprovedSince(root, tree string, since time.Time) bool {
+	dir, err := ensureDir(root)
+	if err != nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, staticApprovalFile))
+	if err != nil {
+		return false
+	}
+	var note checkedNote
+	if json.Unmarshal(b, &note) != nil {
+		return false
+	}
+	return note.Tree == tree && !note.Time.Before(since)
+}
+
 // checkedIn reads the note of the latest check in dir, nil when none ran.
 func checkedIn(dir string) (*checkedNote, error) {
 	b, err := os.ReadFile(filepath.Join(dir, checkedFile))

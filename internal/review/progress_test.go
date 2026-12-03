@@ -36,6 +36,17 @@ func TestProgressMeterCountsOnlyReviewWork(t *testing.T) {
 	}
 }
 
+// A reviewer that waited for other adapters to start counts its inactivity
+// from its prompt.
+func TestProgressMeterRestartsAtPrompt(t *testing.T) {
+	m := newProgressMeter(wallNow().Add(-time.Hour))
+	_, _ = m.Write([]byte(reconnectLine))
+	m.restart()
+	if idle, status := m.idle(wallNow()); idle > time.Minute || status != "" {
+		t.Fatalf("after restart: idle %s, status %q", idle, status)
+	}
+}
+
 // A line far longer than the meter reads is still judged once, at its end.
 func TestProgressMeterLongLine(t *testing.T) {
 	m := newProgressMeter(wallNow().Add(-time.Hour))

@@ -289,6 +289,8 @@ type runner struct {
 	cleanOnce sync.Once
 	// stopWith cancels the reviewer with a cause, for its watchdog.
 	stopWith context.CancelCauseFunc
+	// meter tells the watchdog when the adapter last did review work.
+	meter *progressMeter
 }
 
 // cleanupTimeout bounds deleting a reviewer's session, so cleanup never
@@ -472,6 +474,7 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	// adapter's reconnect loop, or one the computer slept through, is
 	// stopped with a reason instead of holding the check for hours.
 	meter := newProgressMeter(started)
+	s.meter = meter
 	incoming = io.TeeReader(incoming, meter)
 	if opts.guard != nil {
 		opts.guard.trip = s.violate
@@ -818,6 +821,11 @@ func (s *runner) prepare(root string, efforts ...string) error {
 }
 func (s *runner) prompt(prompt string) (Reviewer, error) {
 	defer s.stop()
+	// A prepared reviewer may wait for other reviewers' adapters to start
+	// before its prompt goes out; that wait is not its inactivity.
+	if s.meter != nil {
+		s.meter.restart()
+	}
 	r, err := s.conn.Prompt(s.ctx, acp.PromptRequest{SessionId: s.session, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	if err == nil && r.StopReason != acp.StopReasonEndTurn {
 		err = fmt.Errorf("incomplete turn: %s", r.StopReason)

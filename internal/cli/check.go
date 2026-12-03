@@ -262,8 +262,10 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	// Whether the tree was approved before this check started tells, at its
 	// end, whether a standing approval is one this check may withdraw, or
-	// one another check gave while this one ran.
-	approvedBefore := true
+	// one another check gave while this one ran. A static-only check that
+	// approves a tree notes when, so one that renews an approval the tree
+	// already had counts as given while this one ran.
+	approvedBefore, checkStarted := true, time.Now()
 	if mode != modeStatic {
 		approvedBefore, _ = review.Reviewed(prepared.repoRoot, prepared.snapshot.Tree)
 	}
@@ -508,6 +510,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		if err := mark(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
 			return err
 		}
+		if mode == modeStatic {
+			if err := review.NoteStaticApproval(prepared.repoRoot, prepared.snapshot.Tree); err != nil {
+				return err
+			}
+		}
 		// A finding override the review relied on may have been undone after
 		// the review recorded the tree on it and before this approval, too
 		// late for the undo to withdraw it. Then the approval does not stand.
@@ -540,7 +547,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		// came from another check while this one ran: a static-only check
 		// run because the reviewers hung, which this check's late end must
 		// not undo.
-		keptApproval, err = keepsLaterApproval(prepared, approvedBefore, mode, verdict, static, blockLevel)
+		keptApproval, err = keepsLaterApproval(prepared, approvedBefore, checkStarted, mode, verdict, static, blockLevel)
 		if err != nil {
 			return err
 		}
@@ -637,10 +644,13 @@ const keptApprovalNotice = "slopcop: tree %s may be pushed: another check approv
 // timed out or was stopped, with no findings), the static half reported
 // nothing at or above the push level, and the approval was given after this
 // check started, as by a `slopcop check --mode static` run while this
-// check's reviewers hung. A check that found something, or one that started
+// check's reviewers hung, including one that renewed an earlier approval. A check that found something, or one that started
 // after the approval, withdraws it as before.
-func keepsLaterApproval(prepared preparedCheck, approvedBefore bool, mode string, verdict review.Verdict, static staticOutcome, level string) (bool, error) {
-	if approvedBefore || mode == modeStatic || verdict.Status != review.StatusFailed {
+func keepsLaterApproval(prepared preparedCheck, approvedBefore bool, started time.Time, mode string, verdict review.Verdict, static staticOutcome, level string) (bool, error) {
+	if mode == modeStatic || verdict.Status != review.StatusFailed {
+		return false, nil
+	}
+	if approvedBefore && !review.StaticApprovedSince(prepared.repoRoot, prepared.snapshot.Tree, started) {
 		return false, nil
 	}
 	// A review can fail after a reviewer found something, as when its state

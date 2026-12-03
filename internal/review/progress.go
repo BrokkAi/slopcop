@@ -98,6 +98,14 @@ func (m *progressMeter) judge() {
 	m.status = ""
 }
 
+// restart counts from now, as when the reviewer's prompt goes out.
+func (m *progressMeter) restart() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.last = wallNow()
+	m.status = ""
+}
+
 // idle says how long the adapter has sent no review work by now, and its
 // latest status notice since then, if any.
 func (m *progressMeter) idle(now time.Time) (time.Duration, string) {

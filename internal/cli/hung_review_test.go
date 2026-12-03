@@ -19,7 +19,7 @@ import (
 // approval like any check with findings.
 func TestFailedReviewWithFindingsKeepsNoApproval(t *testing.T) {
 	verdict := review.Verdict{Status: review.StatusFailed, Reviewers: []review.Reviewer{{Status: review.StatusFindings}}}
-	keep, err := keepsLaterApproval(preparedCheck{}, false, modeBoth, verdict, staticOutcome{}, "error")
+	keep, err := keepsLaterApproval(preparedCheck{}, false, time.Now(), modeBoth, verdict, staticOutcome{}, "error")
 	if err != nil || keep {
 		t.Fatalf("keepsLaterApproval = %v, %v; want false", keep, err)
 	}
@@ -32,11 +32,12 @@ func TestFailedReviewWithFindingsKeepsNoApproval(t *testing.T) {
 // is withdrawn as before.
 func TestHungReviewLeavesLaterStaticApproval(t *testing.T) {
 	for _, tc := range []struct {
-		name                string
-		approveBefore, kept bool
+		name                       string
+		approveBefore, renew, kept bool
 	}{
 		{name: "approved while the review hung", kept: true},
 		{name: "approved before the check started", approveBefore: true},
+		{name: "approval renewed while the review hung", approveBefore: true, renew: true, kept: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateUserConfig(t)
@@ -62,7 +63,8 @@ func TestHungReviewLeavesLaterStaticApproval(t *testing.T) {
 				if err := review.MarkReviewed(repo, snapshot.Tree); err != nil {
 					t.Fatal(err)
 				}
-			} else {
+			}
+			if !tc.approveBefore || tc.renew {
 				// The static-only check the agent runs once the reviewer
 				// hangs approves the tree while the hung check still runs.
 				go func() {
@@ -70,6 +72,7 @@ func TestHungReviewLeavesLaterStaticApproval(t *testing.T) {
 					for time.Now().Before(deadline) {
 						if data, _ := os.ReadFile(trace); strings.Contains(string(data), "prompt\n") {
 							_ = review.MarkReviewed(repo, snapshot.Tree)
+							_ = review.NoteStaticApproval(repo, snapshot.Tree)
 							return
 						}
 						time.Sleep(10 * time.Millisecond)

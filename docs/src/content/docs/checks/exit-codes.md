@@ -136,8 +136,9 @@ One exception keeps a hung review from undoing the way around it. A clean
 configured. When the local reviewers hang and you run that static check while
 the full check is still running, the full check may end later with a review
 that did not finish (it failed, timed out or was stopped, with no findings)
-and a static half with nothing at or above the push level. It then leaves
-standing an approval given after it started, and says on stderr that the tree
+and a static half with nothing at or above the push level, and no reviewer
+reported findings. It then leaves standing an approval given after it
+started, or one a static-only check renewed after it started, and says on stderr that the tree
 may be pushed because another check approved it while it ran. Its own
 `approved` stays `false`. A check that found something, or one that started
 after the approval, still removes it.
