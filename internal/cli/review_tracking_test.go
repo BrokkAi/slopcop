@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/BrokkAi/slopcop/internal/config"
+	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/review"
 )
 
@@ -543,5 +546,108 @@ func TestUndoFromAnotherWorktreeReachesTheCheck(t *testing.T) {
 	runCLI(t, "override", "--root", other, "--service", server.URL, "--undo", id)
 	if _, got := server.counts(); got != 2 || server.disposed[1]["kind"] != "finding_override_undone" {
 		t.Fatalf("dispositions = %v", server.disposed)
+	}
+}
+
+// With tracking on, the report says what each reviewer used and which change
+// it reviewed. The cost worked out on this machine is not in it: the service
+// prices the tokens itself.
+func TestTrackedReportCarriesUsageAndTheChange(t *testing.T) {
+	repo := trackedRepo(t, "findings")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// input, cached read, cached write, output, thought, total, session cost.
+	cfg.Review.Adapters["codex"] = config.Adapter{Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=findings", "--fake-usage=100,2000,300,40,5,2440,0.25"}}
+	if _, err = config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	event := filepath.Join(t.TempDir(), "event.json")
+	if err = os.WriteFile(event, []byte(`{"repository":{"html_url":"https://github.com/BrokkAi/slopcop"},"pull_request":{"number":12,"head":{"ref":"another-branch","repo":{"html_url":"https://github.com/BrokkAi/slopcop"}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GITHUB_EVENT_PATH", event)
+	server := newTrackingService(t, "findings", nil)
+	code, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json")
+	if code != 1 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if !strings.Contains(out, `"cost"`) {
+		t.Fatalf("the local report prices the review: %s", out)
+	}
+	if got, _ := server.counts(); got != 1 {
+		t.Fatalf("reports = %d", got)
+	}
+	report := server.reports[0]
+	branch := gitx.CurrentBranch(repo)
+	if branch == "" || report["change"] != review.ChangeKey(answerWorkspace, branch) || report["pullRequest"] != float64(12) {
+		t.Fatalf("change = %v, pullRequest = %v, branch %q", report["change"], report["pullRequest"], branch)
+	}
+	// The run has a random id, so the service counts a report once.
+	if run, _ := report["run"].(string); !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(run) {
+		t.Fatalf("run = %v", report["run"])
+	}
+	row := report["reviewers"].([]any)[0].(map[string]any)
+	usage, _ := row["usage"].(map[string]any)
+	want := map[string]any{"prompts": float64(1), "inputTokens": float64(100), "cachedReadTokens": float64(2000),
+		"cachedWriteTokens": float64(300), "outputTokens": float64(40), "reasoningTokens": float64(5), "reportedUsd": 0.25}
+	if !reflect.DeepEqual(usage, want) {
+		t.Fatalf("usage = %v, want %v", usage, want)
+	}
+	sent, _ := json.Marshal(report)
+	for _, never := range []string{`"cost"`, `"price"`, branch} {
+		if strings.Contains(string(sent), never) {
+			t.Fatalf("report holds %s: %s", never, sent)
+		}
+	}
+
+	// The same tree again is answered from that review: no model ran, so
+	// there is no usage to report.
+	runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json")
+	if got, _ := server.counts(); got != 2 {
+		t.Fatalf("reports = %d", got)
+	}
+	again := server.reports[1]
+	if row = again["reviewers"].([]any)[0].(map[string]any); again["reused"] != true || row["usage"] != nil || again["run"] != nil {
+		t.Fatalf("reused = %v, reviewer = %v", again["reused"], row)
+	}
+}
+
+// TestPullRequestOfCheckIsTheCheckedRepositorysOwn covers which event names a
+// check's pull request and its branch.
+func TestPullRequestOfCheckIsTheCheckedRepositorysOwn(t *testing.T) {
+	const repoURL = "https://github.com/BrokkAi/slopcop"
+	write := func(body string) string {
+		path := filepath.Join(t.TempDir(), "event.json")
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for name, tc := range map[string]struct {
+		event  string
+		number int
+		branch string
+	}{
+		// Actions checks the pull request out detached; the event names its branch.
+		"own branch": {`{"repository":{"html_url":"https://github.com/brokkai/Slopcop"},"pull_request":{"number":7,"head":{"ref":"fix/usage","repo":{"html_url":"https://github.com/BrokkAi/slopcop"}}}}`, 7, "fix/usage"},
+		// A fork's branch name is another branch in this repository.
+		"fork": {`{"repository":{"html_url":"https://github.com/BrokkAi/slopcop"},"pull_request":{"number":8,"head":{"ref":"main","repo":{"html_url":"https://github.com/someone/slopcop"}}}}`, 8, ""},
+		// The workflow of one repository checking another with --root.
+		"another repository": {`{"repository":{"html_url":"https://github.com/BrokkAi/other"},"pull_request":{"number":9,"head":{"ref":"main","repo":{"html_url":"https://github.com/BrokkAi/other"}}}}`, 0, ""},
+		"a push":             {`{"repository":{"html_url":"https://github.com/BrokkAi/slopcop"},"ref":"refs/heads/main"}`, 0, ""},
+		"no repository":      {`{"pull_request":{"number":10,"head":{"ref":"main"}}}`, 0, ""},
+		"not json":           {`pull_request`, 0, ""},
+	} {
+		if number, branch := pullRequestOfCheck(write(tc.event), repoURL); number != tc.number || branch != tc.branch {
+			t.Errorf("%s: %d %q, want %d %q", name, number, branch, tc.number, tc.branch)
+		}
+	}
+	if number, branch := pullRequestOfCheck("", repoURL); number != 0 || branch != "" {
+		t.Errorf("no event: %d %q", number, branch)
+	}
+	if number, _ := pullRequestOfCheck(filepath.Join(t.TempDir(), "missing.json"), repoURL); number != 0 {
+		t.Errorf("a missing event file: %d", number)
 	}
 }

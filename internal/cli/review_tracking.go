@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/BrokkAi/slopcop/internal/config"
+	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/review"
 	"github.com/BrokkAi/slopcop/internal/service"
 )
@@ -44,6 +47,50 @@ func reviewCheckRef(mode string, static staticOutcome, client *service.Client) *
 	}
 }
 
+// pullRequestOfCheck is the pull request a GitHub Actions run is for, read
+// from the run's event payload at path, and the branch it is of. Both are
+// zero unless the event is a pull request's of the checked repository: a
+// workflow can check another repository with --root, and that one's reviews
+// are not this pull request's. The branch is named only for a pull request
+// from the repository itself, since a fork's branch name, such as main, is
+// another branch here.
+func pullRequestOfCheck(path, repoURL string) (number int, headBranch string) {
+	if path == "" || repoURL == "" {
+		return 0, ""
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 0, ""
+	}
+	type repository struct {
+		HTMLURL string `json:"html_url"`
+	}
+	var event struct {
+		Repository  repository `json:"repository"`
+		PullRequest *struct {
+			Number int `json:"number"`
+			Head   struct {
+				Ref  string     `json:"ref"`
+				Repo repository `json:"repo"`
+			} `json:"head"`
+		} `json:"pull_request"`
+	}
+	if json.Unmarshal(data, &event) != nil || event.PullRequest == nil || event.PullRequest.Number <= 0 {
+		return 0, ""
+	}
+	same := func(r repository) bool {
+		url, err := gitx.CanonicalRepoURL(r.HTMLURL)
+		return err == nil && strings.EqualFold(url, repoURL)
+	}
+	if !same(event.Repository) {
+		return 0, ""
+	}
+	if same(event.PullRequest.Head.Repo) {
+		headBranch = event.PullRequest.Head.Ref
+	}
+	return event.PullRequest.Number, headBranch
+}
+
 // firstWorkspaceID is the first candidate that is a workspace id, or "".
 func firstWorkspaceID(candidates ...string) string {
 	for _, candidate := range candidates {
@@ -57,7 +104,9 @@ func firstWorkspaceID(candidates ...string) string {
 // reportReview sends the finished review of a tracked check. It runs after
 // the report is printed and has no result: whatever happens here, the check's
 // output and exit are what they were. --verbose hears why it did not land.
-func reportReview(cmd *cobra.Command, ref *review.CheckRef, client *service.Client, root string, verdict review.Verdict, settings review.Settings, version string, verbose bool) {
+// repoURL is the canonical URL of the checked repository, and branch the
+// branch the check's snapshot was taken on, "" when detached.
+func reportReview(cmd *cobra.Command, ref *review.CheckRef, client *service.Client, root, repoURL, branch string, verdict review.Verdict, settings review.Settings, version string, verbose bool) {
 	if ref == nil {
 		// A review with no check to report to, as in --mode ai, still counts
 		// as the newest to hold its findings: an override of one must not
@@ -112,6 +161,20 @@ func reportReview(cmd *cobra.Command, ref *review.CheckRef, client *service.Clie
 		return
 	}
 	limited.Workspace = checked.Workspace
+	// Which change the review was of, so the service can add up what a
+	// change's reviews cost: a hash of the branch, and the pull request
+	// when this is its CI run. Actions checks a pull request out detached,
+	// so there the branch is the one the event names: the same key as a
+	// review of that branch on a developer's machine.
+	var headBranch string
+	body.PullRequest, headBranch = pullRequestOfCheck(os.Getenv("GITHUB_EVENT_PATH"), repoURL)
+	if branch == "" {
+		branch = headBranch
+	}
+	body.Change = review.ChangeKey(checked.Workspace, branch)
+	if !body.Reused {
+		body.Run = review.NewRunID()
+	}
 	status, err := limited.ReportReview(ctx, ref.ID, body)
 	var refused *service.Error
 	switch {

@@ -149,6 +149,34 @@ check:
   model, effort, status, duration, how well its reply followed the format, and
   how many findings it reported, including how many a standing finding override
   left out.
+- **What each reviewer used:** how many prompts it was sent and how many ended
+  without a token report, its input, cached, output and reasoning token
+  counts, the cost its adapter reported (Claude Code and OpenRouter give one),
+  Copilot's request multiplier for its model, whether those figures cover
+  less than it used, and how its login pays (`metered`, `subscription` or
+  `local`) when the CLI knows. This is so the workspace can see
+  [what its reviews cost](/reference/configuration/#what-a-review-costs). The
+  cost the CLI works out on your machine, and any price you set in
+  `review.prices`, are not sent: the service prices the tokens itself. A
+  reused review ran no model and sends no usage.
+- **Which change it was:** a hash of your workspace id and the name of the
+  branch that was checked out, so the reviews of one branch can be added up.
+  The branch name itself is not sent, and nothing is sent for a detached
+  HEAD. A hash of a common or guessable branch name can be matched by trying
+  names, so treat it as an identifier, not a secret. The service makes that
+  comparison itself for one purpose: it hashes the head branch of the pull
+  requests it checks in the repository the same way, and counts a branch's
+  reviews with the pull request whose hash matches. In a GitHub Actions run
+  for a pull request of the checked repository, the pull request number is
+  sent too, and the hash is of the pull request's branch, which the run's
+  event names; for a pull request from a fork, only the number. With these goes
+  a random id of the review run, so the same report arriving twice is counted
+  once.
+
+  These two items were added after review tracking itself. A workspace that
+  already tracks reviews starts sending them when its CLI is upgraded to a
+  release that has them; a workspace that does not track reviews still sends
+  nothing.
 - **Findings a standing override left out:** each one's `rv-` id, the id of the
   override it matched, and whether it matched by text or by words; and the ids
   of the overrides the reviewers were told not to report. Their text is not sent.

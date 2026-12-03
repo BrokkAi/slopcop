@@ -795,9 +795,11 @@ the change, so a new rule is picked up by the next check with no extra setup.
 
 Nothing from the local review goes to the service unless the workspace turned
 on review tracking. Then the CLI reports each finding's location, title, message
-and tags, which reviewers ran and how they ended, and each override with its
-reason, to the check's workspace. The prompt, the diff, the intent text and
-reviewer transcripts are never sent, and a failed report never changes a check.
+and tags, which reviewers ran, how they ended and what each used (token counts,
+the cost its adapter reported and how its login pays), a hash that names the
+branch, and each override with its reason, to the check's workspace. The
+prompt, the diff, the intent text, the branch name and reviewer transcripts
+are never sent, and a failed report never changes a check.
 
 `slopcop override` takes effect locally, and it accepts the `-w` you passed to
 `check` and ignores it. It has two forms.
