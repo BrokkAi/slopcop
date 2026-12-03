@@ -11,6 +11,8 @@
 //
 // Every generation of a family that the vendor still sells gets a price, the
 // newest first, since a reviewer is priced as the version its model id names.
+// A generation the vendor has retired keeps the price the table last had for
+// it while the source still lists the model, and leaves the table after.
 //
 // The file is written only when a price or a generation changed, so its date
 // is the day of the last change. Nothing is written, and the command fails,
@@ -314,50 +316,33 @@ func generations(f family, models []model) ([]generation, error) {
 	return out, nil
 }
 
-// errNotSold marks a model with no list price: the vendor has no endpoint for
-// it, and no price of the other hosts stands in.
-var errNotSold = errors.New("the vendor has no endpoint for it, and no other price is its list price")
+// errNotSold marks a model its vendor has no endpoint for. Another host's
+// price is not the vendor's list price, however many hosts agree on it, so
+// none is read.
+var errNotSold = errors.New("the vendor has no endpoint for it")
 
 // priceOf reads a model's price from its hosts: the standard rate of the
-// vendor's own endpoint. An older generation the vendor has retired keeps its last list price while
-// every remaining host charges the same; hosts that differ give errNotSold.
-// The family's current model gets no such stand-in: another host's price is
-// not the vendor's, and without the vendor's endpoint it is errNotSold too. A
-// cache price the host does not publish stays unset, which costs cached
-// tokens at the input price.
-func priceOf(f family, id string, endpoints []endpoint, current bool) (review.Price, error) {
-	var own, rest []rate
-	vendors := 0
+// vendor's own endpoint, and errNotSold without one. A cache price the
+// vendor does not publish stays unset, which costs cached tokens at the
+// input price.
+func priceOf(f family, id string, endpoints []endpoint) (review.Price, error) {
+	var own []rate
 	for _, e := range endpoints {
-		if e.Tag == f.vendor {
-			vendors++
-		}
-	}
-	if vendors > 1 {
-		return review.Price{}, fmt.Errorf("%s: %s has %d endpoints tagged %s, want the vendor's one", f.name, id, vendors, f.vendor)
-	}
-	if vendors == 0 && current {
-		return review.Price{}, fmt.Errorf("%s: %s: %w", f.name, id, errNotSold)
-	}
-	for _, e := range endpoints {
-		if vendors == 1 && e.Tag != f.vendor {
+		if e.Tag != f.vendor {
 			continue
 		}
 		r, err := e.Pricing.standard()
 		if err != nil {
 			return review.Price{}, fmt.Errorf("%s: %s at %s: %w", f.name, id, e.Tag, err)
 		}
-		if e.Tag == f.vendor {
-			own = append(own, r)
-		} else if !slices.Contains(rest, r) {
-			rest = append(rest, r)
-		}
+		own = append(own, r)
 	}
-	if len(own) == 0 {
-		if len(rest) != 1 {
-			return review.Price{}, fmt.Errorf("%s: %s: %w", f.name, id, errNotSold)
-		}
-		own = rest
+	switch len(own) {
+	case 0:
+		return review.Price{}, fmt.Errorf("%s: %s: %w", f.name, id, errNotSold)
+	case 1:
+	default:
+		return review.Price{}, fmt.Errorf("%s: %s has %d endpoints tagged %s, want the vendor's one", f.name, id, len(own), f.vendor)
 	}
 	var p review.Price
 	var errs []error
@@ -452,9 +437,8 @@ func (s source) get(ctx context.Context, path string, into any) error {
 var modelID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // price reads the price of one generation: that of the first of its models
-// with one. errNotSold means none has. current says the generation is the
-// family's newest.
-func (s source) price(ctx context.Context, f family, g generation, current bool) (row, error) {
+// with one. errNotSold means none has.
+func (s source) price(ctx context.Context, f family, g generation) (row, error) {
 	for _, id := range g.ids {
 		if !modelID.MatchString(id) {
 			return row{}, fmt.Errorf("%s: %q is not a model id", f.name, id)
@@ -467,7 +451,7 @@ func (s source) price(ctx context.Context, f family, g generation, current bool)
 		if err := s.get(ctx, "/models/"+f.vendor+"/"+id+"/endpoints", &detail); err != nil {
 			return row{}, fmt.Errorf("%s: %w", f.name, err)
 		}
-		price, err := priceOf(f, id, detail.Data.Endpoints, current)
+		price, err := priceOf(f, id, detail.Data.Endpoints)
 		if errors.Is(err, errNotSold) {
 			continue
 		}
@@ -533,9 +517,16 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			continue
 		}
 		for i, g := range all {
-			r, err := s.price(ctx, f, g, i == 0)
-			// A vendor stops selling an old generation; the newest it must sell.
+			r, err := s.price(ctx, f, g)
+			// A vendor stops selling an old generation; the newest it must
+			// sell. While another host still serves the old one, an adapter
+			// may still offer it, so it keeps the last price its vendor
+			// listed. One the table never had has no such price, and none
+			// is made up from the other hosts'.
 			if errors.Is(err, errNotSold) && i > 0 {
+				if kept, ok := find(last, f.name, g.version); ok {
+					rows = append(rows, row{ListedPrice: kept})
+				}
 				continue
 			}
 			if err == nil && !accepted && !open.prices(r.ListedPrice) {
@@ -621,7 +612,7 @@ func changes(rows []row, last []review.ListedPrice) string {
 	}
 	for _, l := range last {
 		if !slices.ContainsFunc(rows, func(r row) bool { return r.Family == l.Family && r.Version == l.Version }) {
-			fmt.Fprintf(&b, "- `%s`: dropped, the vendor no longer sells it; was `%s`\n", l.Name(), l.Price)
+			fmt.Fprintf(&b, "- `%s`: dropped, the source no longer lists it; was `%s`\n", l.Name(), l.Price)
 		}
 	}
 	return b.String()

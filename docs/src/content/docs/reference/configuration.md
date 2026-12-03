@@ -462,8 +462,9 @@ part of the binary and arrives with an
 review.prices` prints the prices with the date they last changed. A new model
 gets its price once its vendor lists it, so a reviewer can run a model a day
 or a release before its price is built in, and is unpriced until then. A
-generation its vendor has stopped selling keeps its last list price while the
-remaining hosts agree on it, and is dropped after that.
+generation its vendor has stopped selling keeps the last price the vendor
+listed for as long as another host still serves the model, and is dropped
+after that. Another host's price is never used as a list price.
 
 `gemini` and `grok` have no built-in price, because their reviewers choose
 among models at different prices, and neither does a Copilot reviewer on Auto,

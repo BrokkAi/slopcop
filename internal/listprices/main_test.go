@@ -59,13 +59,12 @@ var sample = []row{
 	{listed(review.Sol, "6.2", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10}), "gpt-6.2-sol"},
 	{listed(review.Sol, "6.1", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10}), "gpt-6.1-sol"},
 	{listed(review.Sol, "5.6", review.Price{Input: 5, CachedRead: usd(0.5), CachedWrite: usd(6.25), Output: 30}), "gpt-5.6-sol"},
-	// DeepSeek sells the dated release of 4.1 alone, and no host of its 4.
+	// DeepSeek sells the dated release of 4.1 alone; only other hosts serve
+	// its 4, which is no list price.
 	{listed(review.Flash, "4.1", review.Price{Input: 0.3, CachedRead: usd(0.006), Output: 1.2}), "deepseek-v4.1-flash-1017"},
 	{listed(review.Haiku, "5.5", review.Price{Input: 0.1, CachedRead: usd(0.01), CachedWrite: usd(0.125), Output: 0.5}), "claude-haiku-5.5"},
 	{listed(review.Haiku, "4.5", review.Price{Input: 1, CachedRead: usd(0.1), CachedWrite: usd(1.25), Output: 5}), "claude-haiku-4.5"},
 	{listed(review.Sonnet, "5.5", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10}), "claude-sonnet-5.5"},
-	// Anthropic has retired 4.5; its one remaining host keeps the list price.
-	{listed(review.Sonnet, "4.5", review.Price{Input: 3, CachedRead: usd(0.3), CachedWrite: usd(3.75), Output: 15}), "claude-sonnet-4.5"},
 	{listed(review.Opus, "5.5", review.Price{Input: 4, CachedRead: usd(0.2), CachedWrite: usd(5), Output: 20}), "claude-opus-5.5"},
 	{listed(review.Opus, "4.5", review.Price{Input: 5, CachedRead: usd(0.5), CachedWrite: usd(6.25), Output: 25}), "claude-opus-4.5"},
 	{listed(review.Kimi, "3", review.Price{Input: 3, CachedRead: usd(0.3), Output: 15}), "kimi-k3"},
@@ -118,6 +117,22 @@ func TestReadRecordedSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameRows(t, rows, sample)
+
+	// Anthropic has retired Sonnet 4.5, and the sample has one other host
+	// of it left. A table that never had the generation does not get it
+	// (above); one that had it keeps the price it had, not that host's.
+	retired := listed(review.Sonnet, "4.5", review.Price{Input: 3.5, CachedRead: usd(0.3), Output: 15})
+	rows, err = read(context.Background(), s, []review.ListedPrice{retired}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(rows, func(r row) bool { return r.Family == review.Sonnet && r.Version == "4.5" })
+	if at < 1 || rows[at-1].Name() != "sonnet 5.5" || rows[at].Price.String() != retired.Price.String() {
+		t.Fatalf("the retired generation did not keep its last price after the newer one: %v", rows)
+	}
+	if changed := changes(rows, []review.ListedPrice{retired}); strings.Contains(changed, "sonnet 4.5") {
+		t.Fatalf("a kept price was reported as a change:\n%s", changed)
+	}
 
 	// The accepted run's table waits in a pull request. A later run has no
 	// acceptance, and must not refuse the price that pull request holds; a
@@ -236,27 +251,18 @@ func TestPriceOf(t *testing.T) {
 	p, err := priceOf(flash, "m", parse(t, `[
 		{"tag": "deepseek/fast", "pricing": {"prompt": "0.000009", "completion": "0.000009"}},
 		{"tag": "cheap/fp4", "pricing": {"prompt": "0.00000002", "completion": "0.0000002"}},
-		{"tag": "deepseek", "pricing": {"prompt": "0.0000003", "completion": 0.0000012, "input_cache_read": "0.000000006", "discount": 0}}]`), true)
+		{"tag": "deepseek", "pricing": {"prompt": "0.0000003", "completion": 0.0000012, "input_cache_read": "0.000000006", "discount": 0}}]`))
 	if err != nil || p.String() != "input=0.3,cachedRead=0.006,output=1.2" || p.CachedWrite != nil {
 		t.Fatalf("%s %v", p, err)
 	}
-	// A model the vendor retired keeps its list price while every host left
-	// charges the same, and has none once they differ.
-	agreed := parse(t, `[
-		{"tag": "cloud-a/global", "pricing": {"prompt": "0.000003", "completion": "0.000015"}},
-		{"tag": "cloud-b", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}]`)
-	if p, err = priceOf(flash, "m", agreed, false); err != nil || p.String() != "input=3,output=15" {
-		t.Fatalf("%s %v", p, err)
-	}
-	// The family's current model takes the vendor's price or none.
-	if _, err = priceOf(flash, "m", agreed, true); !errors.Is(err, errNotSold) {
-		t.Fatalf("another host's price stood in for the current model's: %v", err)
-	}
+	// Without the vendor's endpoint there is no list price: other hosts'
+	// prices are not read, even when they all agree.
 	for name, text := range map[string]string{
+		"hosts that agree":  `[{"tag": "cloud-a/global", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}, {"tag": "cloud-b", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}]`,
 		"hosts that differ": `[{"tag": "cloud-a", "pricing": {"prompt": "0.000003", "completion": "0.000015"}}, {"tag": "cloud-b", "pricing": {"prompt": "0.000001", "completion": "0.000015"}}]`,
 		"no host":           `[]`,
 	} {
-		if _, err := priceOf(flash, "m", parse(t, text), false); !errors.Is(err, errNotSold) {
+		if _, err := priceOf(flash, "m", parse(t, text)); !errors.Is(err, errNotSold) {
 			t.Errorf("%s: %v, want errNotSold", name, err)
 		}
 	}
@@ -268,7 +274,7 @@ func TestPriceOf(t *testing.T) {
 		"a free cache read":           {`[{"tag": "deepseek", "pricing": {"prompt": "0.000001", "completion": "0.000001", "input_cache_read": "0"}}]`, `cachedRead price: "0" is not a positive price`},
 		"a cache write in words":      {`[{"tag": "deepseek", "pricing": {"prompt": "0.000001", "completion": "0.000001", "input_cache_write": "free"}}]`, `cachedWrite price: "free" is not a number`},
 	} {
-		if _, err := priceOf(flash, "m", parse(t, tc.endpoints), false); err == nil || errors.Is(err, errNotSold) || !strings.Contains(err.Error(), tc.err) {
+		if _, err := priceOf(flash, "m", parse(t, tc.endpoints)); err == nil || errors.Is(err, errNotSold) || !strings.Contains(err.Error(), tc.err) {
 			t.Errorf("%s: %v, want an error with %q", name, err, tc.err)
 		}
 	}
@@ -304,7 +310,7 @@ func TestStandardRateIsNotTheHoursRate(t *testing.T) {
 		"a long prompt's rate": `{` + peak + `, "overrides": [{"min_prompt_tokens": 272000, "prompt": "0.0000006", "completion": "0.0000018"}]}`,
 		"a partial override":   `{` + offPeak + `, "overrides": [{"utc_start": 0, "utc_end": 100, "prompt": "0.0000003", "completion": "0.0000012", "input_cache_read": "0.000000006"}, {"utc_start": 100, "utc_end": 0, "prompt": "0.00000015"}]}`,
 	} {
-		p, err := priceOf(flash, "m", parse(pricing), true)
+		p, err := priceOf(flash, "m", parse(pricing))
 		if err != nil || p.String() != "input=0.3,cachedRead=0.006,output=1.2" {
 			t.Errorf("%s: %s %v", name, p, err)
 		}
@@ -315,7 +321,7 @@ func TestStandardRateIsNotTheHoursRate(t *testing.T) {
 		"an unknown override":   {`{` + peak + `, "overrides": [{"region": "eu", "prompt": "0.0000009"}]}`, "not by time of day alone or by prompt size alone"},
 		"an hour's price wrong": {`{` + offPeak + `, "overrides": [{"utc_start": 0, "utc_end": 100, "prompt": "soon"}]}`, "is not a number"},
 	} {
-		if _, err := priceOf(flash, "m", parse(tc.pricing), true); err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "flash: m at deepseek") {
+		if _, err := priceOf(flash, "m", parse(tc.pricing)); err == nil || !strings.Contains(err.Error(), tc.err) || !strings.Contains(err.Error(), "flash: m at deepseek") {
 			t.Errorf("%s: %v, want an error with %q", name, err, tc.err)
 		}
 	}
@@ -373,8 +379,8 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		t.Fatalf("%q %q", summary, stdout.String())
 	}
 
-	// A price, a new generation and one the vendor stopped selling each
-	// make a change.
+	// A price, a new generation and one no host serves any more each make
+	// a change.
 	var last []review.ListedPrice
 	for _, r := range sample {
 		switch r.Name() {
@@ -385,7 +391,7 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		}
 		last = append(last, r.ListedPrice)
 	}
-	last = append(last, listed(review.Flash, "4", review.Price{Input: 0.1, Output: 0.2}))
+	last = append(last, listed(review.Flash, "3", review.Price{Input: 0.1, Output: 0.2}))
 	if err := sync(context.Background(), o, table{"2026-12-03", last}, &stdout); err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +400,7 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		"- `terra 6.1`: new, `input=1,cachedRead=0.05,cachedWrite=1.25,output=5` (`gpt-6.1-terra`)\n",
 		"- `sonnet 5.5`: `input=2,cachedRead=0.1,cachedWrite=2.5,output=10`, was `input=2,cachedRead=0.1,cachedWrite=2.5,output=12` (`claude-sonnet-5.5`)\n",
 		"- `kimi 3`: new, `input=3,cachedRead=0.3,output=15` (`kimi-k3`)\n",
-		"- `flash 4`: dropped, the vendor no longer sells it; was `input=0.1,output=0.2`\n",
+		"- `flash 3`: dropped, the source no longer lists it; was `input=0.1,output=0.2`\n",
 	} {
 		if !strings.Contains(string(summary), want) {
 			t.Errorf("the summary lacks %q:\n%s", want, summary)

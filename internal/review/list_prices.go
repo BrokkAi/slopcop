@@ -33,7 +33,6 @@ var listPrices = []ListedPrice{
 	{"opus", "4.7", Price{Input: 5, CachedRead: dollars(0.5), CachedWrite: dollars(6.25), Output: 25}},
 	{"opus", "4.6", Price{Input: 5, CachedRead: dollars(0.5), CachedWrite: dollars(6.25), Output: 25}},
 	{"opus", "4.5", Price{Input: 5, CachedRead: dollars(0.5), CachedWrite: dollars(6.25), Output: 25}},
-	{"opus", "4.1", Price{Input: 15, CachedRead: dollars(1.5), CachedWrite: dollars(18.75), Output: 75}},
 	{"kimi", "3", Price{Input: 3, CachedRead: dollars(0.3), Output: 15}},
 	{"ollama", "", Price{}},
 }

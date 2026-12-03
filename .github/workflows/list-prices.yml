@@ -215,7 +215,8 @@ jobs:
             echo "How to read it:"
             echo
             echo "- A price that went from one figure to another, more than 10x: a suspicious price. Check it at the vendor. If it is right, dispatch the workflow by hand with the family in its accept input."
-            echo "- The newest model older than the one priced before, or no endpoint of the vendor: the vendor withdrew a model, or the source dropped it. The same accept input lets a real withdrawal through."
+            echo "- The newest model older than the one priced before: the vendor withdrew a model, or the source dropped it. The same accept input lets a real withdrawal through."
+            echo "- No endpoint of the vendor for a family's newest model: the vendor's own price is no longer at the source. It needs another source for that family in internal/listprices."
             echo "- No model named like a pattern, or a newer model that is not named like it: a new naming scheme. It needs a change to the families in internal/listprices."
             echo "- A response that cannot be read, a price that is not a number, or a price override of an unknown kind: the source's API changed. It needs a change to internal/listprices."
             echo
