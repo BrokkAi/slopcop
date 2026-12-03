@@ -152,7 +152,7 @@ type auditPlan struct {
 	ByExtension []auditCount `json:"byExtension"`
 	ByDirectory []auditCount `json:"byDirectory"`
 	// ModuleMap is the module map read, UnmappedFiles how many files no
-	// module matched, and Unmapped the first of them by path.
+	// module matched, and Unmapped every one of them by path.
 	ModuleMap     string   `json:"moduleMap,omitempty"`
 	UnmappedFiles *int     `json:"unmappedFiles,omitempty"`
 	Unmapped      []string `json:"unmapped,omitempty"`
@@ -315,9 +315,6 @@ func planAudit(ctx context.Context, in auditPlanInput) (*auditPlan, error) {
 	if modules != nil {
 		count := len(unmapped)
 		plan.UnmappedFiles = &count
-		if len(unmapped) > auditSkippedListed {
-			unmapped = unmapped[:auditSkippedListed]
-		}
 		plan.Unmapped = unmapped
 	}
 	plan.Slices = packAuditSlices(pieces, in.budget, in.verbose)

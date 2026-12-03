@@ -170,10 +170,12 @@ func lockAuditLedger(name string) (func(), bool) {
 
 // auditSelection names the policies an audit runs, for the ledger: the
 // flags that select them, and the contents of the repository's policy files
-// in the checked tree, so editing a rule starts the audit over.
+// and config in the checked tree, so editing a rule or a rule exclusion
+// starts the audit over.
 func auditSelection(opts checkOptions, root, tree string) string {
 	parts := []string{"certainty=" + opts.certainty, fmt.Sprintf("discovery=%v", !opts.noDiscovery)}
-	pathspecs := append([]string{".slopcop/policies"}, opts.policies...)
+	// The config's rule exclusions decide which rules reach which files.
+	pathspecs := append([]string{".slopcop/policies", ".slopcop/config.toml"}, opts.policies...)
 	if out, err := gitx.Run(root, append([]string{"ls-tree", "-r", tree, "--"}, pathspecs...)...); err == nil {
 		parts = append(parts, "files="+out)
 	}

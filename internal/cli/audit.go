@@ -705,10 +705,13 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 	warnEmbeddedExcluded(w, plan.EmbeddedExcluded)
 	if plan.ModuleMap != "" {
 		fmt.Fprintf(w, "Module map: %s (%s matched no module", plan.ModuleMap, plural(*plan.UnmappedFiles, "file"))
-		if len(plan.Unmapped) > 0 {
-			fmt.Fprintf(w, ": %s", strings.Join(plan.Unmapped, ", "))
-			if more := *plan.UnmappedFiles - len(plan.Unmapped); more > 0 {
-				fmt.Fprintf(w, " and %d more", more)
+		if listed := plan.Unmapped; len(listed) > 0 {
+			if len(listed) > auditSkippedListed {
+				listed = listed[:auditSkippedListed]
+			}
+			fmt.Fprintf(w, ": %s", strings.Join(listed, ", "))
+			if more := len(plan.Unmapped) - len(listed); more > 0 {
+				fmt.Fprintf(w, " and %d more, which --format json lists", more)
 			}
 		}
 		fmt.Fprintln(w, ").")
