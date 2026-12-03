@@ -650,15 +650,22 @@ func keepsLaterApproval(prepared preparedCheck, approvedBefore bool, started tim
 	if mode == modeStatic || verdict.Status != review.StatusFailed {
 		return false, nil
 	}
-	if approvedBefore && !review.StaticApprovedSince(prepared.repoRoot, prepared.snapshot.Tree, started) {
-		return false, nil
-	}
 	// A review can fail after a reviewer found something, as when its state
 	// cannot be saved; those findings count against the tree all the same.
 	if slices.ContainsFunc(verdict.Reviewers, func(r review.Reviewer) bool { return r.Status == review.StatusFindings }) {
 		return false, nil
 	}
 	if !staticPasses(static, mode, level) && staticNotRun(static, mode, level) == review.StaticRan {
+		return false, nil
+	}
+	// A static-only check notes its approval before it marks the tree, so
+	// one that approved it since this check started stands even if its mark
+	// is not written yet, or lands just as this check would withdraw it: the
+	// mark is written here too, and the two writes agree.
+	if review.StaticApprovedSince(prepared.repoRoot, prepared.snapshot.Tree, started) {
+		return true, review.MarkReviewed(prepared.repoRoot, prepared.snapshot.Tree)
+	}
+	if approvedBefore {
 		return false, nil
 	}
 	return review.Reviewed(prepared.repoRoot, prepared.snapshot.Tree)

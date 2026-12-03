@@ -44,7 +44,10 @@ func headMoverBeforePush(command string) string {
 			continue
 		}
 		name := cmd.name()
-		if (name == "git" || name == "gh") && pushWords(name, cmd.args().vals) {
+		// A push behind a wrapper (env git push) counts as one, as the
+		// gate's own push match does; quoted text, such as a commit
+		// message, does not.
+		if (name == "git" || name == "gh") && pushWords(name, cmd.args().vals) || gitPush.MatchString(cmd.masked) || ghPRCreate.MatchString(cmd.masked) {
 			if mover != "" {
 				return mover
 			}
@@ -75,22 +78,28 @@ func headMoverBeforePush(command string) string {
 }
 
 // envCommand is the command env runs and its arguments, past env's options
-// and NAME=value words. An option that takes a value (-u NAME, -C DIR, -S
-// STRING) or anything it cannot read gives "", which counts as no git.
+// (-u NAME and -C DIR with their values) and NAME=value words. -S, which
+// splits a string into the command, or an option it does not know gives
+// "env" itself, which a caller reads as no git.
 func envCommand(args argv) (string, argv) {
-	for i, a := range args.vals {
+	for i := 0; i < len(args.vals); i++ {
+		a := args.vals[i]
 		switch {
 		case args.dyn[i]:
-			return "", argv{}
-		case a == "-i" || a == "--ignore-environment" || a == "-0" || a == "--null" || a == "-":
+			return "env", argv{}
+		case a == "-u" || a == "--unset" || a == "-C" || a == "--chdir":
+			i++
+		case a == "-i" || a == "--ignore-environment" || a == "-0" || a == "--null" || a == "-" ||
+			strings.HasPrefix(a, "--unset=") || strings.HasPrefix(a, "--chdir=") ||
+			len(a) > 2 && (strings.HasPrefix(a, "-u") || strings.HasPrefix(a, "-C")):
 		case strings.HasPrefix(a, "-"):
-			return "", argv{}
+			return "env", argv{}
 		case strings.Contains(a, "="):
 		default:
 			return bare(a), argv{vals: args.vals[i+1:], dyn: args.dyn[i+1:]}
 		}
 	}
-	return "", argv{}
+	return "env", argv{}
 }
 
 // stashKeepsHead reports whether a git stash command leaves HEAD's commit as
