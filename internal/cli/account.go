@@ -517,7 +517,7 @@ func findRepositories(repositories []service.Repository, wanted []string) ([]ser
 func repoWorkspaceName(cmd *cobra.Command, client *service.Client, workspaceID string) string {
 	if whoami, err := client.Whoami(cmd.Context()); err == nil {
 		for _, workspace := range whoami.Workspaces {
-			if strings.EqualFold(workspace.ID, workspaceID) {
+			if strings.EqualFold(workspace.ID, workspaceID) && workspace.Name != "" {
 				return workspaceName(workspace.Name, true)
 			}
 		}
