@@ -335,6 +335,39 @@ func TestRepoDisableAsksOnceForSeveralAndGoesOnPastAFailure(t *testing.T) {
 	}
 }
 
+func TestRepoDisableAsksAboutTheNamesThatMatch(t *testing.T) {
+	isolateUserConfig(t)
+	server, calls := accountService(t, func(w http.ResponseWriter, _ *http.Request, body map[string]any) {
+		_, _ = w.Write([]byte(`{"repositoryId": "` + body["repositoryId"].(string) + `", "fullName": "Acme/gadgets", "enabled": false, "active": false}`))
+	})
+
+	typed(t, "y\n")
+	code, stdout, stderr := runCLI(t, "repo", "disable", "Acme/nope", "Acme/gadgets", "--service", server.URL)
+	if code != 2 || stdout != "slopcop: disabled Acme/gadgets\n" {
+		t.Errorf("exit = %d, stdout = %q", code, stdout)
+	}
+	if !strings.Contains(stderr, `slopcop: this workspace has no repository "Acme/nope"`) ||
+		!strings.Contains(stderr, `Disable Acme/gadgets in "Dave"?`) {
+		t.Errorf("stderr = %q", stderr)
+	}
+	if last := (*calls)[len(*calls)-1]; last.body["repositoryId"] != gadgetsID {
+		t.Errorf("last call = %+v", last)
+	}
+}
+
+func TestRepositoryLabelTellsSameNamesApart(t *testing.T) {
+	listed := []service.Repository{
+		{ID: widgetsID, Provider: "github", FullName: "Acme/widgets"},
+		{ID: gadgetsID, Provider: "gitlab", FullName: "acme/widgets"},
+	}
+	if got, want := repositoryLabel(listed, listed[1]), "acme/widgets (gitlab "+gadgetsID+")"; got != want {
+		t.Errorf("label = %q, want %q", got, want)
+	}
+	if got := repositoryLabel(listed[:1], listed[0]); got != "Acme/widgets" {
+		t.Errorf("label = %q", got)
+	}
+}
+
 func TestRepoEnableStopsWhenTheLoginMayNotChangeAny(t *testing.T) {
 	isolateUserConfig(t)
 	server, calls := accountService(t, func(w http.ResponseWriter, _ *http.Request, _ map[string]any) {

@@ -105,8 +105,9 @@ slopcop: disabled acme/widgets
 slopcop: disabled acme/gadgets
 ```
 
-Each repository is changed in turn. One that fails is reported, the rest are
-still changed, and the command then exits 2. With several, `--format json`
+A name that matches no repository in the workspace is reported, and the
+question covers the rest. Each repository is changed in turn. One that fails
+is reported, the rest are still changed, and the command then exits 2. With several, `--format json`
 writes a list of the repositories it changed.
 
 Names match without regard to case; when two providers have a repository of

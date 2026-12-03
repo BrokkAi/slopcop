@@ -448,8 +448,9 @@ func newRepoStateCommand(serviceURL, workspace *string, version string, enable b
 Name one repository or several. The service cannot tell a person from an agent
 using the same login, so this asks whoever runs it one y/N question that names
 the repositories and the workspace, and refuses when stdin is not a terminal.
-Each repository is then changed in turn: one that fails is reported, and the
-rest are still changed. With several, --format json writes a list.`,
+A name that matches no repository is reported and the rest are still asked
+about. Each repository is then changed in turn: one that fails is reported,
+and the rest are still changed. With several, --format json writes a list.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := checkFormat(format); err != nil {
@@ -466,64 +467,94 @@ rest are still changed. With several, --format json writes a list.`,
 			if err != nil {
 				return serviceFailure(cmd, err)
 			}
-			repositories, err := findRepositories(listed.Repositories, args)
-			if err != nil {
+			repositories, unmatched := findRepositories(listed.Repositories, args)
+			if len(repositories) == 0 && len(unmatched) == 1 {
+				return unmatched[0]
+			}
+			for _, err := range unmatched {
+				fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %v\n", err)
+			}
+			if len(repositories) == 0 {
+				return silentExit{service.ExitIncomplete}
+			}
+			if err := confirmRepoState(cmd, listed.Repositories, repositories, repoWorkspaceName(cmd, client, listed.WorkspaceID), enable); err != nil {
 				return err
 			}
-			if err := confirmRepoState(cmd, repositories, repoWorkspaceName(cmd, client, listed.WorkspaceID), enable); err != nil {
-				return err
+			err = setRepositoryStates(cmd, client, repositories, enable, format, len(args) > 1)
+			if err == nil && len(unmatched) > 0 {
+				return silentExit{service.ExitIncomplete}
 			}
-			return setRepositoryStates(cmd, client, repositories, enable, format, len(args) > 1)
+			return err
 		},
 	}
 	addFormatFlag(command, &format)
 	return command
 }
 
-// findRepositories picks each repository named, once, in the order named.
-// Every name must match before anything is asked or changed.
-func findRepositories(repositories []service.Repository, wanted []string) ([]service.Repository, error) {
+// findRepositories picks each repository named, once, in the order named,
+// and says why each name that matches none, or more than one, was left out.
+func findRepositories(repositories []service.Repository, wanted []string) ([]service.Repository, []error) {
 	var found []service.Repository
+	var unmatched []error
 	seen := map[string]bool{}
 	for _, name := range wanted {
 		repository, err := findRepository(repositories, name)
 		if err != nil {
-			return nil, err
+			unmatched = append(unmatched, err)
+			continue
 		}
 		if !seen[repository.ID] {
 			seen[repository.ID] = true
 			found = append(found, repository)
 		}
 	}
-	return found, nil
+	return found, unmatched
 }
 
 // repoWorkspaceName is the quoted name of the workspace a repository listing
-// came from, for the question; "your workspace" when it cannot be read.
+// came from, for the question; its id when the name cannot be read, so the
+// person can still tell which workspace changes.
 func repoWorkspaceName(cmd *cobra.Command, client *service.Client, workspaceID string) string {
-	whoami, err := client.Whoami(cmd.Context())
-	if err != nil {
-		return workspaceName("", false)
+	if whoami, err := client.Whoami(cmd.Context()); err == nil {
+		for _, workspace := range whoami.Workspaces {
+			if strings.EqualFold(workspace.ID, workspaceID) {
+				return workspaceName(workspace.Name, true)
+			}
+		}
 	}
-	return workspaceNameByID(whoami.Workspaces, workspaceID)
+	if workspaceID != "" {
+		return "workspace " + workspaceID
+	}
+	return workspaceName("", false)
+}
+
+// repositoryLabel is a repository's owner/name for the question, with its
+// provider and id when another repository of the listing has the same name.
+func repositoryLabel(listed []service.Repository, repository service.Repository) string {
+	for _, other := range listed {
+		if other.ID != repository.ID && strings.EqualFold(other.FullName, repository.FullName) {
+			return fmt.Sprintf("%s (%s %s)", repository.FullName, repository.Provider, repository.ID)
+		}
+	}
+	return repository.FullName
 }
 
 // confirmRepoState asks the person at the terminal, once, before 'repo
 // enable' or 'repo disable' changes the repositories named. Agents and CI run
 // with the person's own login, so changing what the workspace checks stays a
 // step the person takes.
-func confirmRepoState(cmd *cobra.Command, repositories []service.Repository, workspace string, enable bool) error {
+func confirmRepoState(cmd *cobra.Command, listed, repositories []service.Repository, workspace string, enable bool) error {
 	action, after := "Disable", "will not be checked there"
 	if enable {
 		action, after = "Enable", "will be checked there, within its active limit"
 	}
 	var question string
 	if len(repositories) == 1 {
-		question = fmt.Sprintf("%s %s in %s? It %s.", action, repositories[0].FullName, workspace, after)
+		question = fmt.Sprintf("%s %s in %s? It %s.", action, repositoryLabel(listed, repositories[0]), workspace, after)
 	} else {
 		names := make([]string, len(repositories))
 		for index, repository := range repositories {
-			names[index] = "  " + repository.FullName
+			names[index] = "  " + repositoryLabel(listed, repository)
 		}
 		question = fmt.Sprintf("%s these %d repositories in %s? They %s.\n%s\n%s all %d?",
 			action, len(repositories), workspace, after, strings.Join(names, "\n"), action, len(repositories))
