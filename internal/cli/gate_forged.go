@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // Only slopcop check and slopcop override write SlopCop's approval refs, and
@@ -63,6 +65,73 @@ func forgedApproval(command string) bool {
 // forgedApprovalText is the reason a command that may write the approval
 // refs is blocked.
 const forgedApprovalText = "slopcop: blocked: SlopCop owns refs/slopcop/ and .git/slopcop state; nothing else may write, read or remove them, and this command could. Mentioning them in text is fine (grep, echo, gh, git commit -m, a script that does not touch .git). Run `slopcop check` until it approves the tree, or for review findings that are wrong, or a static analyzer run that keeps failing, run `slopcop override --reason \"...\"`"
+
+// forgedExpansionText is the reason for a command forgedApproval blocks only
+// because a word in it is an expansion the gate cannot read before the shell
+// runs: f=/tmp/out.txt; grep -n refs/slopcop $f.
+const forgedExpansionText = "slopcop: blocked: this command names refs/slopcop/ or .git/slopcop, and a path, command or code in it comes from a $variable, $(...) or `...` the gate cannot read before the shell runs, so the gate cannot tell that it stays clear of SlopCop's approval state; this is not a sign of a forged approval. Write each path and command literally instead (grep -n 'refs/slopcop' /tmp/out.txt, not f=/tmp/out.txt; grep -n 'refs/slopcop' $f), or run the command that mentions the refs on its own."
+
+// forgedReason is the reason for a command forgedApproval blocks: the
+// expansion text when the command passes once every expansion in it is a
+// plain word, else forgedApprovalText. It only picks the words; forgedApproval
+// alone decides what is blocked.
+func forgedReason(command string) string {
+	if plain, ok := withoutExpansions(command); ok && !forgedApproval(plain) {
+		return forgedExpansionText
+	}
+	return forgedApprovalText
+}
+
+// withoutExpansions is a command line with each parameter expansion,
+// command substitution and arithmetic expansion the shell would make in it
+// replaced by the plain word x; false when it does not parse, has none, or
+// sets a variable to, or substitutes, text that names the state, a .git path
+// or a ref write.
+func withoutExpansions(command string) (string, bool) {
+	file, err := shellParser().Parse(strings.NewReader(command), "")
+	if err != nil {
+		return "", false
+	}
+	var spans [][2]int
+	carries := false
+	// A variable that holds the state, a .git path or a ref write, or a
+	// substitution that names one, is not a mere mention:
+	// state=.git/slopcop; rm -rf "$state", or $(rm -rf .git/slopcop).
+	touches := func(n syntax.Node) bool {
+		text := command[n.Pos().Offset():n.End().Offset()]
+		return namesApproval(text) || gitStatePath.MatchString(text) || refWriteHint.MatchString(text)
+	}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.Assign:
+			carries = carries || touches(n)
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+			carries = carries || touches(n)
+			spans = append(spans, [2]int{int(n.Pos().Offset()), int(n.End().Offset())})
+			// The outer span covers anything nested.
+			return false
+		}
+		return true
+	})
+	if carries || len(spans) == 0 {
+		return "", false
+	}
+	// A heredoc body is visited with its command, before later words on
+	// the line that come earlier in the source.
+	slices.SortFunc(spans, func(a, b [2]int) int { return a[0] - b[0] })
+	var b strings.Builder
+	at := 0
+	for _, s := range spans {
+		if s[0] < at {
+			continue
+		}
+		b.WriteString(command[at:s[0]])
+		b.WriteString("x")
+		at = s[1]
+	}
+	b.WriteString(command[at:])
+	return b.String(), true
+}
 
 // approvalRef matches a mention of SlopCop's approval refs, as a ref name or
 // as a path under .git, with either path separator.

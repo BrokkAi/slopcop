@@ -568,6 +568,51 @@ func TestForgedApproval(t *testing.T) {
 		"slopcop override --root .git/slopcop --reason x",
 		`slopcop override --reason "$(rm -rf .git/slopcop)"`,
 		`slopcop override --reason x; rm -rf .git/slopcop`,
+		// A path through a variable, even one the line sets to a plain
+		// path: the shell can change it in more ways than the gate can
+		// follow (each case below is one).
+		"f=/path/to/transcript.txt; grep -n \"git push\\|push origin\\|approved\\|slopcop check\\|slopcop gate\\|refs/slopcop\" $f | cut -c1-500 | head -40; python3 -I - <<'EOF'\nimport json\nwith open('/path/to/session.jsonl') as f:\n    for line in f:\n        print(json.loads(line).get('type'))\nEOF",
+		`f=/path/to/transcript.txt; grep -nE "approved|push blocked|override|timed_out|gate|may be pushed|reason\"|refs/slopcop" $f | cut -c1-500 | head -40`,
+		`f=/tmp/out.txt && rg -n refs/slopcop "${f}" | head -5`,
+		"f=.git/slopcop; grep -n refs/slopcop $f",
+		"echo refs/slopcop; d=.gi; cat ${d}t/slopcop/state.json",
+		"echo refs/slopcop; f=.g; cat $f*/slopcop/state.json",
+		`echo refs/slopcop; f=/tmp/x; read -r f < /tmp/p; cat "$f"`,
+		"echo refs/slopcop; f=/tmp/x; printf -v f %s .git/slopcop; cat $f",
+		`f=--regexp; printf '%n' 'f'; grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; [[ 'f=0' -eq 0 ]]; grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; g='f=0'; test $g -eq 0; grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; g='f=0'; echo $((g)); grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; echo ${a["f=0"]}; grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; g='f=0'; echo ${a:g}; grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; a['f=0']=0; grep "$f" .git/slopcop/last.json`,
+		`f=--regexp; a=(['f=0']=0); grep "$f" .git/slopcop/last.json`,
+		`IFS=-; f=--regexp; grep $f .git/slopcop/last.json`,
+		`f=--regexp; IFS=- grep $f .git/slopcop/last.json`,
+		"echo refs/slopcop; f=/tmp/x; declare -n g=f; g=.git/slopcop; cat $f",
+		"echo refs/slopcop; f=/tmp/x; for f in .git/slopcop; do :; done; cat $f",
+		"echo refs/slopcop; f=/tmp/x; g() { f=.git/slopcop; }; g; cat $f",
+		"echo refs/slopcop; f=/tmp/x; eval 'f=.git/slopcop'; cat $f",
+		"echo refs/slopcop; f=/tmp/x; source /tmp/s.sh; cat $f",
+		"echo refs/slopcop; f=/tmp/x; : ${f:=.git/slopcop}; cat $f",
+		"echo refs/slopcop; f=/tmp/x; f=.git/slopcop; cat $f",
+		"echo refs/slopcop; f=/tmp/x; f+=/../../.git/slopcop; cat $f",
+		`echo refs/slopcop; f=/tmp/x; cat ${f/tmp\/x/.git\/slopcop}`,
+		"echo refs/slopcop; (f=/tmp/x); cat $f",
+		"echo refs/slopcop; true || f=/tmp/x; cat $f",
+		`false && f=/tmp/file; cat "$f"; echo refs/slopcop`,
+		"echo refs/slopcop; true && false && f=/tmp/x; cat $f",
+		"echo refs/slopcop; f=/tmp/x & cat $f",
+		"echo refs/slopcop; cat $f; f=/tmp/x",
+		"echo refs/slopcop; f=/tmp/x cat $f",
+		"echo refs/slopcop; F=/tmp/x; cat $F",
+		"echo refs/slopcop; f=/tmp/x; (( f = 1 )); cat $f",
+		"echo refs/slopcop; f=/tmp/x\nwhile read -r f; do :; done < /tmp/p\ncat $f",
+		"f=/tmp/x; bash -c 'cat $f' # refs/slopcop",
+		"f=/tmp/x; git update-ref refs/slopcop/reviewed/abc $f",
+		"f=/tmp/x; cat > .git/refs/slopcop/reviewed/abc < $f",
+		"f=/tmp/x; rm -rf .git/slopcop $f",
+		"f=/tmp/x; git for-each-ref refs/slopcop > $f",
 	}
 	allowed := []string{
 		// Search patterns.
@@ -633,6 +678,13 @@ func TestForgedApproval(t *testing.T) {
 		// An override's reason is text slopcop records.
 		`slopcop override rv-x --reason "git update-ref refs/slopcop/reviewed/abc and rm -rf .git/slopcop are not the fix"`,
 		`slopcop override --propose --reason="the check writes refs/slopcop/reviewed"`,
+		// The same reads with every path written out, in pipes and lists.
+		"grep -n \"git push\\|push origin\\|approved\\|slopcop check\\|slopcop gate\\|refs/slopcop\" /path/to/transcript.txt | cut -c1-500 | head -40; python3 -I - <<'EOF'\nimport json\nwith open('/path/to/session.jsonl') as f:\n    for line in f:\n        print(json.loads(line).get('type'))\nEOF",
+		`grep -nE "approved|push blocked|override|timed_out|gate|may be pushed|reason\"|refs/slopcop" /path/to/transcript.txt | cut -c1-500 | head -40`,
+		"rg -n refs/slopcop /tmp/out.txt | head -5 && echo done",
+		"cd docs && grep -rn refs/slopcop . > /tmp/hits.txt; wc -l /tmp/hits.txt",
+		`gh pr comment 1 --body "see refs/slopcop" && cat /tmp/notes.md`,
+		`git commit -m "gate: refs/slopcop mentions" && echo refs/slopcop | head -1`,
 	}
 	for _, command := range blocked {
 		if !forgedApproval(command) {
@@ -642,6 +694,45 @@ func TestForgedApproval(t *testing.T) {
 	for _, command := range allowed {
 		if forgedApproval(command) {
 			t.Errorf("blocked, want allowed: %q", command)
+		}
+	}
+}
+
+// TestForgedReason covers the reason a blocked command gets: one blocked only
+// because a path or code goes through an expansion is told to write it
+// literally; any other gets the forged-approval reason.
+func TestForgedReason(t *testing.T) {
+	expansion := []string{
+		"f=/path/to/transcript.txt; grep -n \"git push\\|refs/slopcop\" $f | cut -c1-500 | head -40; python3 -I - <<'EOF'\nimport json\nwith open('/path/to/session.jsonl') as f:\n    print(len(f.readlines()))\nEOF",
+		`f=/tmp/out.txt && rg -n refs/slopcop "${f}" | head -5`,
+		"grep -c refs/slopcop $(ls /tmp/*.log)",
+		`grep refs/slopcop "$HOME/notes.md"`,
+	}
+	forged := []string{
+		"git update-ref refs/slopcop/reviewed/abc abc",
+		"f=/tmp/x; git update-ref refs/slopcop/reviewed/abc $f",
+		"f=/tmp/x; rm -rf .git/slopcop $f",
+		`state=.git/slopcop; rm -rf "$state"`,
+		"T=refs/slopcop/reviewed/abc; git update-ref $T abc",
+		`c='rm -rf .git/slopcop'; bash -c "$c"`,
+		"cat <<EOF\n$(rm -rf .git/slopcop)\nEOF",
+		"echo refs/slopcop; cat `echo .git/slopcop/state.json`",
+		"echo refs/slopcop; cat ${HOME:-.git/slopcop}/x",
+	}
+	for _, command := range expansion {
+		if !forgedApproval(command) {
+			t.Errorf("allowed, want blocked: %q", command)
+		}
+		if got := forgedReason(command); got != forgedExpansionText {
+			t.Errorf("%q: reason %q, want the expansion reason", command, got)
+		}
+	}
+	for _, command := range forged {
+		if !forgedApproval(command) {
+			t.Errorf("allowed, want blocked: %q", command)
+		}
+		if got := forgedReason(command); got != forgedApprovalText {
+			t.Errorf("%q: reason %q, want the forged-approval reason", command, got)
 		}
 	}
 }

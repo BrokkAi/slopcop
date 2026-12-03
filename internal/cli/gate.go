@@ -1003,7 +1003,7 @@ func gateDecision(hook string, input gateInput) error {
 	switch {
 	case shellTools[input.ToolName]:
 		if forgedApproval(input.ToolInput.Command) {
-			return errors.New(forgedApprovalText)
+			return errors.New(forgedReason(input.ToolInput.Command))
 		}
 		if acceptsProposal(input.ToolInput.Command) {
 			return errors.New(acceptByAgentText)
