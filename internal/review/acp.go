@@ -821,10 +821,10 @@ func (s *runner) prepare(root string, efforts ...string) error {
 }
 func (s *runner) prompt(prompt string) (Reviewer, error) {
 	defer s.stop()
-	// A prepared reviewer may wait for other reviewers' adapters to start
-	// before its prompt goes out; that wait is not its inactivity.
+	// Inactivity counts from the prompt: a prepared reviewer may have waited
+	// for other reviewers' adapters to start, which is not its own.
 	if s.meter != nil {
-		s.meter.restart()
+		s.meter.arm()
 	}
 	r, err := s.conn.Prompt(s.ctx, acp.PromptRequest{SessionId: s.session, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	if err == nil && r.StopReason != acp.StopReasonEndTurn {

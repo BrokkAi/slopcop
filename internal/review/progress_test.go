@@ -17,6 +17,7 @@ const thoughtLine = `{"jsonrpc":"2.0","method":"session/update","params":{"sessi
 func TestProgressMeterCountsOnlyReviewWork(t *testing.T) {
 	start := wallNow().Add(-time.Hour)
 	m := newProgressMeter(start)
+	m.armed = true
 	if _, err := m.Write([]byte(reconnectLine + reconnectLine)); err != nil {
 		t.Fatal(err)
 	}
@@ -36,14 +37,35 @@ func TestProgressMeterCountsOnlyReviewWork(t *testing.T) {
 	}
 }
 
-// A reviewer that waited for other adapters to start counts its inactivity
-// from its prompt.
-func TestProgressMeterRestartsAtPrompt(t *testing.T) {
+// A reviewer waiting for other adapters to start is not idle; once its
+// prompt goes out, its inactivity counts from then.
+func TestProgressMeterCountsFromPrompt(t *testing.T) {
 	m := newProgressMeter(wallNow().Add(-time.Hour))
 	_, _ = m.Write([]byte(reconnectLine))
-	m.restart()
+	if idle, _ := m.idle(wallNow()); idle != 0 {
+		t.Fatalf("before the prompt: idle %s, want 0", idle)
+	}
+	m.arm()
 	if idle, status := m.idle(wallNow()); idle > time.Minute || status != "" {
-		t.Fatalf("after restart: idle %s, status %q", idle, status)
+		t.Fatalf("after the prompt: idle %s, status %q", idle, status)
+	}
+}
+
+// The watchdog leaves a prepared reviewer alone, however long it waits for
+// its prompt, until its timeout.
+func TestWatchProgressIgnoresWaitBeforePrompt(t *testing.T) {
+	oldLimit := NoProgressTimeout
+	NoProgressTimeout = 10 * time.Millisecond
+	t.Cleanup(func() { NoProgressTimeout = oldLimit })
+	s := watchedRunner(t, time.Hour)
+	m := newProgressMeter(wallNow().Add(-time.Minute))
+	go s.watchProgress(m, wallNow(), time.Hour)
+	time.Sleep(60 * time.Millisecond)
+	s.client.mu.Lock()
+	violation := s.client.violation
+	s.client.mu.Unlock()
+	if violation != nil {
+		t.Fatalf("reviewer waiting for its prompt stopped: %v", violation)
 	}
 }
 
@@ -83,6 +105,7 @@ func TestWatchProgressStopsReviewerWithoutProgress(t *testing.T) {
 	t.Cleanup(func() { NoProgressTimeout = oldLimit })
 	s := watchedRunner(t, time.Hour)
 	m := newProgressMeter(wallNow())
+	m.armed = true
 	_, _ = m.Write([]byte(reconnectLine))
 	done := make(chan struct{})
 	go func() { s.watchProgress(m, wallNow(), time.Hour); close(done) }()

@@ -43,8 +43,13 @@ const progressLinePrefix = 4096
 
 // progressMeter watches the adapter's messages and records when it last sent
 // one that is review work: a reply, a thought, a tool call, a response.
+//
+// It counts inactivity only once the reviewer's prompt has gone out: before
+// that, a prepared reviewer may wait for other reviewers' adapters to start,
+// and only the reviewer's timeout bounds its start.
 type progressMeter struct {
 	mu     sync.Mutex
+	armed  bool
 	last   time.Time
 	line   []byte
 	status string
@@ -98,10 +103,12 @@ func (m *progressMeter) judge() {
 	m.status = ""
 }
 
-// restart counts from now, as when the reviewer's prompt goes out.
-func (m *progressMeter) restart() {
+// arm starts counting inactivity from now, as the reviewer's prompt goes
+// out.
+func (m *progressMeter) arm() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.armed = true
 	m.last = wallNow()
 	m.status = ""
 }
@@ -111,6 +118,9 @@ func (m *progressMeter) restart() {
 func (m *progressMeter) idle(now time.Time) (time.Duration, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.armed {
+		return 0, ""
+	}
 	return now.Sub(m.last), m.status
 }
 

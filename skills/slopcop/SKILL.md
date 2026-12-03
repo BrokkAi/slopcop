@@ -206,7 +206,7 @@ the others. A reviewer that ends without a verdict (it could not start, its
 turn was cut short, it replied empty) runs once more in a fresh session, told
 why; a timeout, an interrupt, a missing login or exhausted credits is not
 retried. Nor is a reviewer stopped for making no progress: one whose adapter
-sends no review output for 10 minutes (only status notices, such as Codex's
+sends no review output for 10 minutes after its prompt (only status notices, such as Codex's
 "Reconnecting... waiting for network", or nothing at all) is stopped with an
 error naming the adapter's last notice. `review.timeout` holds by the wall
 clock, so a check the computer slept through ends when it wakes. If it still fails, the next unused fallback stands in for it,
