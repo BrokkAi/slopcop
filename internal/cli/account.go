@@ -480,7 +480,7 @@ and the rest are still changed. With several, --format json writes a list.`,
 			if err := confirmRepoState(cmd, listed.Repositories, repositories, repoWorkspaceName(cmd, client, listed.WorkspaceID), enable); err != nil {
 				return err
 			}
-			err = setRepositoryStates(cmd, client, repositories, enable, format, len(args) > 1)
+			err = setRepositoryStates(cmd, client, listed.Repositories, repositories, enable, format, len(args) > 1)
 			if err == nil && len(unmatched) > 0 {
 				return silentExit{service.ExitIncomplete}
 			}
@@ -576,7 +576,7 @@ func confirmRepoState(cmd *cobra.Command, listed, repositories []service.Reposit
 // failure is reported and the rest are still changed, except when the login
 // may not change any of the workspace's repositories. Any failure makes the
 // command fail once all are done.
-func setRepositoryStates(cmd *cobra.Command, client *service.Client, repositories []service.Repository, enable bool, format string, several bool) error {
+func setRepositoryStates(cmd *cobra.Command, client *service.Client, listed, repositories []service.Repository, enable bool, format string, several bool) error {
 	done, action := "disabled", "disable"
 	if enable {
 		done, action = "enabled", "enable"
@@ -589,7 +589,7 @@ func setRepositoryStates(cmd *cobra.Command, client *service.Client, repositorie
 		if err != nil {
 			failed = true
 			if several {
-				fmt.Fprintf(stderr, "slopcop: could not %s %s:\n", action, repository.FullName)
+				fmt.Fprintf(stderr, "slopcop: could not %s %s:\n", action, repositoryLabel(listed, repository))
 			}
 			var serviceError *service.Error
 			if !errors.As(err, &serviceError) {
@@ -600,7 +600,7 @@ func setRepositoryStates(cmd *cobra.Command, client *service.Client, repositorie
 			if serviceError.Body.Code == "owner_required" && index+1 < len(repositories) {
 				rest := make([]string, 0, len(repositories)-index-1)
 				for _, skipped := range repositories[index+1:] {
-					rest = append(rest, skipped.FullName)
+					rest = append(rest, repositoryLabel(listed, skipped))
 				}
 				fmt.Fprintf(stderr, "slopcop: did not try %s\n", strings.Join(rest, ", "))
 				break
@@ -618,7 +618,7 @@ func setRepositoryStates(cmd *cobra.Command, client *service.Client, repositorie
 		if state.Enabled && !state.Active {
 			suffix = ", but it is past the workspace's active limit"
 		}
-		fmt.Fprintf(out, "slopcop: %s %s%s\n", done, state.FullName, suffix)
+		fmt.Fprintf(out, "slopcop: %s %s%s\n", done, repositoryLabel(listed, repository), suffix)
 	}
 	if format == "json" {
 		var err error
