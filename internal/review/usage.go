@@ -3,6 +3,7 @@ package review
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -252,30 +253,92 @@ type PriceTable map[string]Price
 // ListPricesDate is the day the list prices below were read.
 const ListPricesDate = "2026-12-03"
 
-// listPrices are the providers' published API prices of the model each
-// family reviews on, per million tokens, as OpenRouter listed them on
-// ListPricesDate. A model on the user's own machine costs nothing. The
-// opt-in hosted families are left out: which model they run, and so its
-// price, is the user's choice or the CLI's of the day.
-var listPrices = PriceTable{
-	string(Terra):  {Input: 1, CachedRead: dollars(0.05), CachedWrite: dollars(1.25), Output: 5},
-	string(Sol):    {Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10},
-	string(Flash):  {Input: 0.02, CachedRead: dollars(0.001), Output: 0.20},
-	string(Haiku):  {Input: 0.10, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.50},
-	string(Sonnet): {Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10},
-	string(Opus):   {Input: 4, CachedRead: dollars(0.20), CachedWrite: dollars(5), Output: 20},
-	string(Ollama): {},
+// ListedPrice is the built-in price of one generation of a family's model.
+type ListedPrice struct {
+	Family Family
+	// Version is the model's version as its id gives it, such as "5.5".
+	// Empty for a family whose every model costs the same.
+	Version string
+	Price   Price
+}
+
+// Name is how a cost names the entry, such as "sonnet 5.5".
+func (l ListedPrice) Name() string {
+	if l.Version == "" {
+		return string(l.Family)
+	}
+	return string(l.Family) + " " + l.Version
+}
+
+// listPrices are the providers' published API prices, per million tokens, as
+// OpenRouter listed them on ListPricesDate, of each generation of a family a
+// reviewer may run on: the newest first, which is the one the family's own
+// adapter reviews on, then the older ones another adapter, such as Copilot,
+// may still offer. Generations differ in price, so one's price is never used
+// for another. A model on the user's own machine costs nothing. The opt-in
+// hosted families are left out: which model they run, and so its price, is the
+// user's choice or the CLI's of the day.
+var listPrices = []ListedPrice{
+	{Terra, "6.1", Price{Input: 1, CachedRead: dollars(0.05), CachedWrite: dollars(1.25), Output: 5}},
+	{Terra, "5.6", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 12}},
+	{Sol, "6.2", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+	{Sol, "6.1", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+	{Sol, "6", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
+	{Sol, "5.6", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 30}},
+	{Flash, "4.1", Price{Input: 0.02, CachedRead: dollars(0.001), Output: 0.20}},
+	{Haiku, "5.5", Price{Input: 0.10, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.50}},
+	{Haiku, "4.5", Price{Input: 1, CachedRead: dollars(0.10), CachedWrite: dollars(1.25), Output: 5}},
+	{Sonnet, "5.5", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+	{Sonnet, "5", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
+	{Sonnet, "4.6", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
+	{Sonnet, "4.5", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
+	{Opus, "5.5", Price{Input: 4, CachedRead: dollars(0.20), CachedWrite: dollars(5), Output: 20}},
+	{Opus, "5", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
+	{Opus, "4.8", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
+	{Opus, "4.7", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
+	{Opus, "4.6", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
+	{Opus, "4.5", Price{Input: 5, CachedRead: dollars(0.50), CachedWrite: dollars(6.25), Output: 25}},
+	{Ollama, "", Price{}},
 }
 
 func dollars(n float64) *float64 { return &n }
 
-// ListPrices is a copy of the built-in price table.
-func ListPrices() PriceTable {
-	out := make(PriceTable, len(listPrices))
-	for name, p := range listPrices {
-		out[name] = p
+// ListPrices is a copy of the built-in prices, a family's newest model first.
+func ListPrices() []ListedPrice {
+	return slices.Clone(listPrices)
+}
+
+// modelVersion is the version a model id names, as "major.minor" or "major":
+// "claude-haiku-5-5-20251001" and "claude-haiku-5.5" are both "5.5". A run of
+// four or more digits is a date or a build, not part of the version. Empty
+// when the id names none, as an adapter's alias for its current model does.
+func modelVersion(model string) string {
+	if i := strings.LastIndexByte(model, '/'); i >= 0 {
+		model = model[i+1:]
 	}
-	return out
+	var parts []string
+	for _, n := range nums.FindAllString(model, -1) {
+		if len(n) >= 4 || len(parts) == 2 {
+			break
+		}
+		parts = append(parts, n)
+	}
+	return strings.Join(parts, ".")
+}
+
+// listPrice is the built-in price of the model a reviewer ran: its family's,
+// for the version the model id names. An id that names no version is the
+// adapter's name for the family's current model, priced as the newest listed.
+// A version with no listed price has none: another generation's price would
+// be a guess, and generations of one family have differed tenfold.
+func listPrice(f Family, model string) (ListedPrice, bool) {
+	version := modelVersion(model)
+	for _, l := range listPrices {
+		if l.Family == f && (version == "" || l.Version == "" || l.Version == version) {
+			return l, true
+		}
+	}
+	return ListedPrice{}, false
 }
 
 // Where a cost figure came from.
@@ -301,8 +364,8 @@ type Cost struct {
 }
 
 // price works out what a reviewer's usage cost. A price the user set always
-// applies, then the adapter's own figure, then the list price of the family.
-// A reviewer on Copilot's Auto has no family price: Copilot picked its model.
+// applies, then the adapter's own figure, then the list price of the model it
+// ran on. A reviewer on Copilot's Auto has none: Copilot picked its model.
 func (r Reviewer) price(configured PriceTable) *Cost {
 	u := r.Usage
 	if u == nil {
@@ -318,9 +381,10 @@ func (r Reviewer) price(configured PriceTable) *Cost {
 			continue
 		}
 		if p, ok := configured[key]; ok {
-			// Without a token report only a request price has anything to count.
+			// Without a token report only a request price has anything to
+			// count; the adapter's own figure, if it gave one, still stands.
 			if u.Unreported == u.Prompts && p.Request == 0 {
-				return nil
+				break
 			}
 			return &Cost{USD: p.usd(*u), Source: CostConfigured, Price: key, Partial: u.Unreported > 0 || u.Partial}
 		}
@@ -331,8 +395,8 @@ func (r Reviewer) price(configured PriceTable) *Cost {
 	if u.Unreported == u.Prompts || r.Model == copilotAuto {
 		return nil
 	}
-	if p, ok := listPrices[string(r.Family)]; ok {
-		return &Cost{USD: p.usd(*u), Source: CostList, Price: string(r.Family), Partial: u.Unreported > 0 || u.Partial}
+	if l, ok := listPrice(r.Family, r.Model); ok {
+		return &Cost{USD: l.Price.usd(*u), Source: CostList, Price: l.Name(), Partial: u.Unreported > 0 || u.Partial}
 	}
 	return nil
 }

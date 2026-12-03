@@ -65,10 +65,10 @@ func priceTable(cfg config.Config) string {
 	for _, name := range slices.Sorted(maps.Keys(configured)) {
 		lines = append(lines, fmt.Sprintf("%s %s (set)", name, review.Price(configured[name])))
 	}
-	list := review.ListPrices()
-	for _, name := range slices.Sorted(maps.Keys(list)) {
-		if _, ok := configured[name]; !ok {
-			lines = append(lines, fmt.Sprintf("%s %s (list price on %s)", name, list[name], review.ListPricesDate))
+	// A price set for a family replaces the list price of each of its models.
+	for _, l := range review.ListPrices() {
+		if _, ok := configured[string(l.Family)]; !ok {
+			lines = append(lines, fmt.Sprintf("%s %s (list price on %s)", l.Name(), l.Price, review.ListPricesDate))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -171,8 +171,11 @@ func configValue(cfg config.Config, key string) (string, error) {
 				return review.Price(p).String(), nil
 			}
 		}
-		if p, listed := review.ListPrices()[name]; listed {
-			return fmt.Sprintf("%s (not set; the list price on %s)", p, review.ListPricesDate), nil
+		// A family's first listed price is that of its newest model.
+		for _, l := range review.ListPrices() {
+			if string(l.Family) == name {
+				return fmt.Sprintf("%s (not set; the list price of %s on %s)", l.Price, l.Name(), review.ListPricesDate), nil
+			}
 		}
 		return "(not set)", nil
 	}

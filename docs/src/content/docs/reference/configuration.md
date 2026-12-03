@@ -439,18 +439,25 @@ The cost of a reviewer is, in this order:
 2. the cost its adapter reported: Claude Code works it out at Anthropic's
    list prices, also when you are on a plan, and the OpenRouter reviewer adds
    up what OpenRouter charged;
-3. its tokens at the built-in list price of its family.
+3. its tokens at the built-in list price of the model it ran on.
 
-The built-in prices are the providers' published API prices for the model each
-default family reviews on (`terra`, `sol`, `flash`, `haiku`, `sonnet`, `opus`),
+The built-in prices are the providers' published API prices for the models of
+the default families (`terra`, `sol`, `flash`, `haiku`, `sonnet`, `opus`),
 read on the date `slopcop config get review.prices` prints with them; `ollama`
-is free. The opt-in hosted families have none, and neither does a Copilot
-reviewer on Auto, since Copilot picks its model. A reviewer with tokens and no
-price is listed as unpriced, never counted as free.
+is free. Each generation of a family has its own price, such as `haiku 5.5`
+and `haiku 4.5`, because generations differ: a reviewer is priced as the
+version its model id names, which matters when Copilot offers an older model
+than the family's own adapter runs. A model with no listed price has no
+figure, rather than another generation's. The opt-in hosted families have
+none, and neither does a Copilot reviewer on Auto, since Copilot picks its
+model. A reviewer with tokens and no price is listed as unpriced, never
+counted as free.
 
 Set your own price when the list price is not what you pay, such as a
-negotiated rate or a newer model. A price is in US dollars per million tokens,
-named by model id, family or adapter; the most specific one applies. A cache
+negotiated rate, or when a model has none yet, such as one newer than this
+release. A price is in US dollars per million tokens, named by model id,
+family or adapter; the most specific one applies, and a family's price covers
+every generation of it. A cache
 price you leave out is the input price.
 
 ```bash
