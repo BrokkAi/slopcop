@@ -13,8 +13,9 @@ import (
 
 // What a review spent. An adapter reports the tokens of a reviewer's turn in
 // its prompt response, and some report what the session cost. The figures
-// stay on this machine: they are in the check's report and in last.json, and
-// are not part of what review tracking sends.
+// are in the check's report and in last.json. They stay on this machine
+// unless the workspace tracks reviews: its report then carries each
+// reviewer's Usage and Billing, and never the Cost worked out here.
 
 // Usage is what one reviewer's model calls used in this check, its retry
 // included, as its adapter reported it.

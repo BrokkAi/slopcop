@@ -3,6 +3,8 @@ package review
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -229,5 +231,88 @@ func TestStripperLeavesProseBetweenSpans(t *testing.T) {
 		if got := reportText(in, maxTitleChars); got != want {
 			t.Errorf("reportText(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestReportCarriesUsageAndNeverTheLocalCost(t *testing.T) {
+	reported, multiplier := 0.0421, 0.33
+	used := Usage{Prompts: 2, Unreported: 1, InputTokens: 1200, CachedReadTokens: 90000, CachedWriteTokens: 4000,
+		OutputTokens: 800, ReasoningTokens: 300, ReportedUSD: &reported, RequestMultiplier: &multiplier, Partial: true}
+	v := Verdict{
+		Status:  StatusClean,
+		Capture: Capture{BaseTree: strings.Repeat("a", 40), Tree: strings.Repeat("b", 40)},
+		Reviewers: []Reviewer{
+			{Name: "1-sonnet", Family: Sonnet, Adapter: "claude", Status: StatusClean, Text: CleanReply,
+				Usage: &used, Cost: &Cost{USD: 12.34, Source: CostConfigured, Price: "sonnet"}, Billing: BillingSubscription},
+			{Name: "2-terra", Family: Terra, Adapter: "codex", Status: StatusFailed, Error: "never started"},
+		},
+	}
+	report := reportOf(t, v)
+	first := report.Reviewers[0]
+	if first.Usage == nil || !reflect.DeepEqual(*first.Usage, used) || first.Billing != BillingSubscription {
+		t.Fatalf("usage = %+v, billing = %q", first.Usage, first.Billing)
+	}
+	if second := report.Reviewers[1]; second.Usage != nil || second.Billing != "" {
+		t.Fatalf("a reviewer that was never prompted = %+v", second)
+	}
+	body, _ := json.Marshal(report)
+	// The service prices the tokens itself: the figure worked out here, and
+	// the price it used, stay on this machine.
+	for _, never := range []string{`"cost"`, "12.34", "configured", `"price"`} {
+		if strings.Contains(string(body), never) {
+			t.Fatalf("body holds %s: %s", never, body)
+		}
+	}
+	for _, want := range []string{`"usage":{"prompts":2,"unreported":1,"inputTokens":1200,"cachedReadTokens":90000,"cachedWriteTokens":4000,"outputTokens":800,"reasoningTokens":300,"reportedUsd":0.0421,"requestMultiplier":0.33,"partial":true}`, `"billing":"subscription"`} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("body lacks %s: %s", want, body)
+		}
+	}
+
+	// A reused review ran no model, so it reports no usage.
+	v.Reused, v.Reviewers = true, withoutUsage(v.Reviewers)
+	if reused := reportOf(t, v).Reviewers[0]; reused.Usage != nil || reused.Billing != "" {
+		t.Fatalf("reused = %+v", reused)
+	}
+}
+
+func TestReportUsageIsCutToTheServiceBounds(t *testing.T) {
+	huge, negative, fine := 20000.0, -1.0, 1.0
+	cut := reportUsage(&Usage{Prompts: 5000, Unreported: 4000, InputTokens: maxReportTokens + 1, OutputTokens: 10,
+		ReasoningTokens: 50, ReportedUSD: &huge, RequestMultiplier: &negative})
+	if cut.Prompts != maxReportPrompts || cut.Unreported != maxReportPrompts || cut.InputTokens != maxReportTokens ||
+		cut.ReasoningTokens != 10 || cut.ReportedUSD != nil || cut.RequestMultiplier != nil || !cut.Partial {
+		t.Fatalf("cut = %+v", cut)
+	}
+	kept := reportUsage(&Usage{Prompts: 1, InputTokens: 7, OutputTokens: 3, ReportedUSD: &fine, RequestMultiplier: &fine})
+	if kept.Partial || *kept.ReportedUSD != 1 || *kept.RequestMultiplier != 1 || kept.InputTokens != 7 {
+		t.Fatalf("kept = %+v", kept)
+	}
+	if reportUsage(nil) != nil || reportUsage(&Usage{}) != nil {
+		t.Fatal("a reviewer that was never prompted has no usage to send")
+	}
+}
+
+func TestChangeKeyNamesABranchWithoutItsName(t *testing.T) {
+	const workspace = "aaaaaaaa-0000-4000-8000-000000000001"
+	key := ChangeKey(workspace, "dave/customer-acme-fix")
+	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(key) {
+		t.Fatalf("key = %q", key)
+	}
+	// The service computes the same key from a pull request's head branch, to
+	// count a branch's reviews with its pull request, and its tests hold this
+	// value too (change_key in server/src/review_costs.rs of bifrost-service).
+	// Changing how the key is made orphans every stored one.
+	if key != "43097a7eae8380d9face830203dea54f" {
+		t.Fatalf("key = %q, which the service would no longer match", key)
+	}
+	if key != ChangeKey(strings.ToUpper(workspace), "dave/customer-acme-fix") {
+		t.Fatal("the same workspace and branch give the same key")
+	}
+	if key == ChangeKey(workspace, "dave/other") || key == ChangeKey("bbbbbbbb-0000-4000-8000-000000000002", "dave/customer-acme-fix") {
+		t.Fatal("another branch, or the same branch in another workspace, is another change")
+	}
+	if ChangeKey(workspace, "") != "" || ChangeKey("", "main") != "" {
+		t.Fatal("a detached HEAD, or no workspace, has no key")
 	}
 }

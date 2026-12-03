@@ -1,6 +1,9 @@
 package review
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -19,6 +22,11 @@ import (
 // checks were tracked, for the overrides made later. It never sends the
 // prompt, the diff, the intent text or a reviewer's transcript, and what a
 // reviewer's reply yields is only ever read from the parsed findings.
+//
+// The report also says what each reviewer used, as its adapter reported it:
+// the token counts and the adapter's own cost, never the cost this machine
+// worked out, since the service prices the tokens itself from one table and
+// a price set here must not make two checks disagree.
 
 // TrackingFindings is the check answer's reviewTracking value that turns
 // reporting on. Every other value, absent included, means send nothing.
@@ -58,6 +66,20 @@ type Report struct {
 	Tree         string `json:"tree"`
 	Reused       bool   `json:"reused"`
 	Status       Status `json:"status"`
+	// Change groups the reviews of one branch, so the service can add up
+	// what a change's reviews cost: ChangeKey of the check's workspace and
+	// the branch that was checked out, never the branch's name. Empty on a
+	// detached HEAD.
+	Change string `json:"change,omitempty"`
+	// PullRequest is the pull request the check ran for, known only in a
+	// pull request's own CI run.
+	PullRequest int `json:"pullRequest,omitempty"`
+	// Run is a random id of the reviewer run the report is of: 32 hex
+	// digits, new for every review that ran a model and empty for a reused
+	// one. An unchanged check keeps its id for a while, so the service gets
+	// more than one report of it; Run tells another run of the reviewers,
+	// whose usage it adds, from this report delivered twice.
+	Run string `json:"run,omitempty"`
 	// PromptOverrides are the finding overrides the reviewers were told not
 	// to report, so a reply can be clean because of them. The service does
 	// not read it yet, and drops it.
@@ -85,6 +107,12 @@ type ReportReviewer struct {
 	// read them yet, and drops them.
 	OverriddenCount int                `json:"overriddenCount,omitempty"`
 	Overridden      []ReportOverridden `json:"overridden,omitempty"`
+	// Usage is what the reviewer's adapter reported using in this check; nil
+	// when it was never prompted, and on a reused review, which ran no model.
+	// The cost worked out on this machine is not sent.
+	Usage *Usage `json:"usage,omitempty"`
+	// Billing is how the reviewer's login pays, when known.
+	Billing string `json:"billing,omitempty"`
 }
 
 // ReportFinding is one finding read from a reply. Its text goes only with the
@@ -150,6 +178,7 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 		row := ReportReviewer{
 			Position: i + 1, Family: r.Family, Adapter: r.Adapter, Model: r.Model,
 			Effort: r.Effort, Status: r.Status, Findings: []ReportFinding{},
+			Usage: reportUsage(r.Usage), Billing: r.Billing,
 		}
 		if row.Status == "" {
 			row.Status = parseVerdict(r)
@@ -192,6 +221,73 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 	}
 	report.fit(maxReportBytes)
 	return report, true
+}
+
+// The service's bounds on a reviewer's usage. It drops a whole usage with a
+// count outside them, so one is cut to them here instead.
+const (
+	maxReportPrompts    = 1000
+	maxReportTokens     = 10_000_000_000
+	maxReportUSD        = 10_000
+	maxReportMultiplier = 1000
+)
+
+// reportUsage is a reviewer's usage as sent: what its adapter reported, cut
+// to the service's bounds and marked partial when a cut left some out. nil
+// for a reviewer that was never prompted.
+func reportUsage(u *Usage) *Usage {
+	if u == nil || u.Prompts < 1 {
+		return nil
+	}
+	out := *u
+	cut := false
+	count := func(n int64, limit int64) int64 {
+		if n > limit {
+			cut = true
+			return limit
+		}
+		return max(n, 0)
+	}
+	out.Prompts = int(count(int64(u.Prompts), maxReportPrompts))
+	out.Unreported = int(min(max(int64(u.Unreported), 0), int64(out.Prompts)))
+	out.InputTokens = count(u.InputTokens, maxReportTokens)
+	out.CachedReadTokens = count(u.CachedReadTokens, maxReportTokens)
+	out.CachedWriteTokens = count(u.CachedWriteTokens, maxReportTokens)
+	out.OutputTokens = count(u.OutputTokens, maxReportTokens)
+	out.ReasoningTokens = min(max(u.ReasoningTokens, 0), out.OutputTokens)
+	// An amount the service would not keep is left out, and the usage says
+	// it covers less than was used.
+	if u.ReportedUSD != nil && !(*u.ReportedUSD >= 0 && *u.ReportedUSD <= maxReportUSD) {
+		out.ReportedUSD, cut = nil, true
+	}
+	if u.RequestMultiplier != nil && !(*u.RequestMultiplier >= 0 && *u.RequestMultiplier <= maxReportMultiplier) {
+		out.RequestMultiplier = nil
+	}
+	out.Partial = u.Partial || cut
+	return &out
+}
+
+// NewRunID is a random id for Report.Run, "" when the system has no
+// randomness to give: the report then goes without one.
+func NewRunID() string {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(id[:])
+}
+
+// ChangeKey names a branch of a workspace without saying its name: the first
+// half of a SHA-256 over the workspace id and the branch, in hex. The
+// service only groups by it, together with the repository of the check the
+// report is for, so the same branch name in two repositories is two changes.
+// "" without either, as on a detached HEAD.
+func ChangeKey(workspace, branch string) string {
+	if workspace == "" || branch == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte("slopcop-change\x00" + strings.ToLower(workspace) + "\x00" + branch))
+	return hex.EncodeToString(sum[:16])
 }
 
 // fit drops the last findings of the longest lists until the report's JSON

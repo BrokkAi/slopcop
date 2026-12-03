@@ -647,7 +647,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if reportOptions.Approved && advisory > 0 && agenthooks.GateInstalled(prepared.repoRoot) {
 		fmt.Fprintln(cmd.ErrOrStderr(), advisoryNotice(advisory, blockLevel, prepared.repositoryFailOn))
 	}
-	reportReview(cmd, checkRef, prepared.client, prepared.repoRoot, verdict, settings, version, opts.verbose)
+	reportReview(cmd, checkRef, prepared.client, prepared.repoRoot, prepared.request.RepoURL, prepared.snapshot.Branch, verdict, settings, version, opts.verbose)
 	return silentExit{exit}
 }
 
