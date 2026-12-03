@@ -105,9 +105,11 @@ Changed files that `.bifrostignore` or `[check] exclude` in
 `.slopcop/config.toml` keep out of every check stay out of the upload and the
 local review too, whatever their size: the service would not check them
 anyway. `--include` brings matching ones back into this one check (see
-below), and the repository's
-[`[review] include`](/checks/false-positives/#have-the-reviewers-read-excluded-files)
-brings them into the local review only. The service then analyzes the
+below). The repository's `[review]` table brings some into the local review
+only: `non_code` has the reviewers read documentation as prose, and `include`
+has them read other excluded files as code. Together these sort every path
+into [three scopes](/checks/false-positives/#the-three-scopes): code review,
+non-code review and ignore always. The service then analyzes the
 rest of the change against the base versions of those files, so keep files
 the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`
@@ -116,9 +118,11 @@ always sent. A deleted file carries no content: the patch names the blob it
 deletes, so removing a large folder costs a few lines per file, and the
 service still deletes a file only when its content matches.
 
-Omitted files are unreviewed. Human output names each path with its size and
+Omitted files are unreviewed, except the excluded ones `[review]` brings into
+the local review. Human output names each path with its size and
 reason, plus the total count and size; for excluded files it gives the count
-and size and names the first ten. JSON always lists `omittedFiles` and
+and size and names the first ten, with the non-code files the review read
+listed apart from the ignored ones. JSON always lists `omittedFiles` and
 SARIF carries `slopcop.omittedFiles`. A passing check covers the retained scope;
 the full snapshot remains the push identity. If every change is omitted, the
 check is `skipped`: nothing is sent or analyzed and no push approval is recorded.

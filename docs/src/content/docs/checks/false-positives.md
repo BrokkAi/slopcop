@@ -271,7 +271,9 @@ still applies first; `[check]` only removes more.
 
 - `exclude` keeps the files it matches from every rule. The CLI leaves the
   changed files it matches out of the upload as well, and lists them in the
-  report's `omittedFiles` with reason `excluded`.
+  report's `omittedFiles` with reason `excluded`. The local reviewers skip
+  them too, unless `[review]` names them: see
+  [The three scopes](#the-three-scopes).
 - An `exclude_rules` entry drops only its rules' findings on its paths. Every
   other rule keeps checking those files.
 - An exclusion is never silent. Every report lists each scope with its reason,
@@ -281,10 +283,10 @@ still applies first; `[check]` only removes more.
   `properties["slopcop.exclusions"]`.
 - A rule that matches no rule the check runs, such as one that was renamed, is
   a warning.
-- A change that touches only excluded files is not sent: the CLI says `all N
-  changed files are excluded by …; nothing to check`, reports `status: skipped`
-  with `code: all_files_excluded` and `exclusions.onlyExcluded`, and starts no
-  reviewer. It exits `0`, and the [push gate](/agents/stop-hook/) lets its tree
+- A change that touches only excluded files is not sent. When `[review]`
+  names none of them either, the CLI says `all N changed files are excluded
+  by …; nothing to check`, reports `status: skipped` with `code:
+  all_files_excluded` and `exclusions.onlyExcluded`, and starts no reviewer. It exits `0`, and the [push gate](/agents/stop-hook/) lets its tree
   through, since nothing in it is in scope. A change that also has files the
   size filter left unread is not approved. (`slopcop enable` still sends its
   first check, which adds the repository; the service then says `Nothing
@@ -295,12 +297,92 @@ still applies first; `[check]` only removes more.
 - A `[check]` the service cannot read fails the check with
   `check_config_invalid` rather than check nothing.
 
+### The three scopes
+
+A check has two halves: the hosted static check, which runs the rules, and the
+local review. `[check] exclude` and `[review] non_code` together put every
+path in one of three scopes:
+
+| Scope | Static check | Local review | How a path gets there |
+| --- | --- | --- | --- |
+| Code review | runs | reads it as code | the default: no list names it |
+| Non-code review | skipped | reads it as documentation | `[check] exclude` (or `.bifrostignore`) and `[review] non_code` both match it |
+| Ignore always | skipped | skipped | `[check] exclude` (or `.bifrostignore`) matches it, and nothing in `[review]` does |
+
+Documentation is the usual non-code path: a rule written for code has nothing
+to say about a guide, but a guide can still describe a flag the change just
+renamed. Binaries, lock files, experiment and benchmark output, fixtures and
+vendored or generated code are the usual paths to ignore always.
+
+```toml
+[check]
+# Out of the static check. Ignored always, unless [review] names the path.
+exclude = [
+  "docs/**",
+  "experiments/results/**",
+  "vendor/**",
+  "*.lock",
+]
+
+[review]
+# Non-code review: of the paths above, the ones the reviewers read as prose.
+non_code = ["docs/**"]
+```
+
+- `non_code` is a list of gitignore lines, as `exclude` is, so a line means
+  the same paths in both lists. It takes at most 64 lines of 256 bytes.
+- `non_code` only picks among paths the static check already leaves out. A
+  path it matches that neither `[check] exclude` nor `.bifrostignore` matches
+  stays in the code review scope. So `non_code = ["*.md"]` is every excluded
+  Markdown file, and a Markdown file you left in the static check on purpose
+  is still reviewed as code.
+- The reviewers get a different brief for a non-code file. They report a
+  statement that is wrong or out of date against the code in the change or
+  the repository, a link, path or symbol that does not resolve, an
+  instruction a reader cannot follow, and wording unclear enough to mislead.
+  They do not report typos that mislead no one, or preferences of wording,
+  tone or formatting. Their findings fail the check like any other review
+  finding.
+- It applies wherever slopcop runs the local review: `slopcop check` in `both`
+  or `ai` mode, and the [GitHub Action](/checks/ci/) with `review: true`. The
+  hosted half, the Stop hook and the SlopCop pull request check do not review
+  locally, so there a non-code path is only left out of the static check.
+- A change that touches only non-code files is reviewed and sends no static
+  check, since its patch would be empty. The CLI says `all N changed files are
+  excluded by …, so no static check was sent`, and the report has `status:
+  skipped` with `code: all_files_excluded` beside the `review`. The review
+  decides the exit code and the push approval. A change that touches only
+  ignored files is skipped whole, as described above.
+- Every report says which scope each excluded file is in: `scope` in
+  `omittedFiles` is `non-code`, `ignored` or `review-only`, with `reviewed:
+  true` once a review has read the file. See
+  [Read a report](/checks/read-a-report/).
+- It does not override the 500,000-byte size filter: large JSON and binaries
+  it names stay unread, like any the filter leaves out.
+- `[review]` only brings files into the review. It cannot exclude anything, so
+  a change may set it for itself.
+- A config from before `non_code` means what it did: a `[check] exclude` path
+  is ignored always until `[review]` names it.
+- A slopcop from before `non_code` does not know the key, and stops a check
+  that reviews with `[review] has unknown key "non_code"`. Everyone who checks
+  the repository, and its CI, needs a release that has it before the key is
+  committed. `slopcop update` installs the newest.
+- `--include` still brings a path of any scope into one check, both halves.
+  It is the only way back for an ignored path, it lasts one check, and the
+  report lists what it brought back. See [Run a check](/checks/run-a-check/).
+
+Git already tells binary files apart, and they need no scope of their own: a
+reviewer is given no content for one, and the hosted check
+[verifies the ones in scope](/checks/read-a-report/) so that a change cannot
+hide one by excluding it. Exclude a folder of binaries when you do not want
+them uploaded at all.
+
 ### Have the reviewers read excluded files
 
-An excluded folder can hold code and docs that deserve a review beside the
-inputs that should stay away from the rules, such as a research folder of
-probe inputs with the scripts that run them. `[review] include` has the local
-reviewers read the files it matches, although `[check] exclude` or
+An excluded folder can also hold code that deserves a review beside the inputs
+that should stay away from the rules, such as a research folder of probe
+inputs with the scripts that run them. `[review] include` has the local
+reviewers read the files it matches as code, although `[check] exclude` or
 `.bifrostignore` keeps them out of the hosted rules:
 
 ```toml
@@ -308,27 +390,22 @@ reviewers read the files it matches, although `[check] exclude` or
 exclude = ["research/**"]
 
 [review]
-# The reviewers read these; no hosted rule does.
-include = ["research/**/*.py", "research/**/*.md"]
+# The reviewers read these as code; no hosted rule does.
+include = ["research/**/*.py"]
 ```
 
-- It applies wherever slopcop runs the local review: `slopcop check` in `both`
-  or `ai` mode, and the [GitHub Action](/checks/ci/) with `review: true`. The
-  hosted half, the Stop hook and the SlopCop pull request check do not review
-  locally, so it changes nothing there.
-- It only brings files back. It cannot exclude anything, so a change may set
-  it for itself.
-- Unlike `--include`, it does not override the 500,000-byte size filter:
-  large JSON and binaries it names stay unread, like any the filter leaves
-  out. Name one with `--include` to check it.
-- The report marks each file it brought back `reviewed: true` in
-  `omittedFiles`, once the review finishes.
-- In a check that reviews, a `[review]` table with a key other than
-  `include`, an `include` that is not a list of paths or globs, or a
+- Unlike `non_code`, `include` is a list of paths or globs: a literal path, or
+  a glob where `*` stays within a directory and `**` crosses directories.
+- The report gives each file it brought back `scope: review-only` in
+  `omittedFiles`, with `reviewed: true` once the review finishes.
+- Like `non_code`, it applies wherever slopcop runs the local review, only
+  brings files back, and leaves the 500,000-byte size filter as it is.
+- A path is reviewed as documentation or as code. A line in both lists, or a
+  changed file that both lists match, stops the check and names it.
+- In a check that reviews, a `[review]` table with a key other than `non_code`
+  or `include`, a list that is not a list of patterns, or a
   `.slopcop/config.toml` that does not parse or is over 64 KiB stops the
   check, so a mistake does not quietly review less.
-- `--include` brings excluded files back for one check, into the hosted rules
-  as well as the review. See [Run a check](/checks/run-a-check/).
 
 ## Alternatives
 

@@ -59,6 +59,32 @@ repository hooks and nothing else. See [The Stop hook](/agents/stop-hook/).
 | Path | Purpose |
 | --- | --- |
 | `.slopcop/policies/**/*.rqlp` | [repository rules](/checks/repository-rules/), evaluated by every check |
+| `.slopcop/config.toml` | what each half of a check reads, and the repository's threshold |
+| `.bifrostignore` | paths Bifrost never analyzes, read as a `.gitignore` in its own directory; every check leaves them out too |
+
+`.slopcop/config.toml` is committed at the root of the repository and read
+from the code a check checks, so a change to it is reviewed like any other.
+
+| Key | Value | Read by | Purpose |
+| --- | --- | --- | --- |
+| `[check] exclude` | gitignore lines | the service and the CLI | paths no static rule checks, which the CLI does not upload; see [Exclude paths from checks](/checks/false-positives/#exclude-paths-from-checks) |
+| `[[check.exclude_rules]]` | `paths`, `rules`, `reason` | the service | paths only the listed rules skip |
+| `[check] fail_on` | `never`, `finding`, `note`, `warning` or `error` | the service and the CLI | [the repository's threshold](/checks/exit-codes/#the-repositorys-threshold) |
+| `[review] non_code` | gitignore lines | the CLI | of the excluded paths, the ones the local reviewers read as documentation |
+| `[review] include` | paths or globs | the CLI | of the excluded paths, the ones the local reviewers read as code |
+
+`[check] exclude` and `[review] non_code` sort every path into one of
+[three scopes](/checks/false-positives/#the-three-scopes):
+
+| Scope | Static check | Local review | Config |
+| --- | --- | --- | --- |
+| Code review | runs | reads it as code | the default |
+| Non-code review | skipped | reads it as documentation | `[check] exclude` and `[review] non_code` |
+| Ignore always | skipped | skipped | `[check] exclude` alone |
+
+The service refuses a `[check]` table with a key it does not know, and never
+reads `[review]`. In a check that reviews, the CLI refuses a `[review]` table
+with a key other than `non_code` and `include`.
 
 The repository's URL for the static half comes from the `origin` remote.
 The review needs no supported origin.

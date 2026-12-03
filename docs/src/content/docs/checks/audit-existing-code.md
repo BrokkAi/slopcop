@@ -86,7 +86,17 @@ exclude = [
   "tests/fixtures/**",
   "third_party/**",
 ]
+
+[review]
+# The reviewers still read the documentation, as prose.
+non_code = ["docs/src/content/**"]
 ```
+
+A path under `[check] exclude` is ignored by both halves of every later
+check. Documentation is worth more than that: list it under
+`[review] non_code` too, and the local reviewers read it as prose whenever a
+change touches it, to catch a guide that no longer matches the code. See
+[The three scopes](/checks/false-positives/#the-three-scopes).
 
 Keep what the product ships in scope, whatever its extension: a prompt,
 rubric or template the code embeds, a skill or config file it installs, and
@@ -102,6 +112,11 @@ have not committed yet already counts: run `--plan` again and the excluded
 files and the number of checks change. An excluded path is checked by no
 rule, including the ones that find secret-like strings. Never exclude
 production source or its tests to save a check; audit it in stages instead.
+
+An audit runs the static check only, so it treats a path in the
+[non-code review scope](/checks/false-positives/#the-three-scopes) like any
+other excluded path: no slice holds it. Its documentation is reviewed when a
+change touches it.
 
 An audit also leaves out, on its own, what `.bifrostignore` excludes, binary
 files, files the repository's attributes mark `linguist-generated` or
@@ -219,7 +234,10 @@ for a false positive. An ignore made from an audit holds for later checks of tha
 ## Let an agent run it
 
 The `slopcop-audit` [skill](/agents/skill/) takes an agent through the whole
-of it: proposing what to exclude as a `.slopcop/config.toml`, proposing a
+of it: sorting the codebase into the
+[three scopes](/checks/false-positives/#the-three-scopes) as a
+`.slopcop/config.toml` (production code and its tests to check, documentation
+for the reviewers to read as prose, and the rest to ignore), proposing a
 module map, agreeing the cost, running the audit, and triaging every finding
 into a fix plan.
 

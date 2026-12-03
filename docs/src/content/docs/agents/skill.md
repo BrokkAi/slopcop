@@ -20,9 +20,13 @@ starts using SlopCop. It drives
 [`slopcop audit`](/checks/audit-existing-code/):
 
 - **It writes `.slopcop/config.toml` first.** Before it sends anything, it
-  reads the audit plan and keeps out everything that is not production code
-  or its tests: examples and demos, benchmarks and experiments, docs,
-  fixtures, generated and vendored code, and large data files. It shows you
+  reads the audit plan and sorts the codebase into the
+  [three scopes](/checks/false-positives/#the-three-scopes). Production code
+  and its tests stay in the code review scope. Documentation goes to the
+  non-code review scope, where no rule checks it and the reviewers read it
+  as prose. Examples and demos, benchmarks and experiments with their
+  output, fixtures, binaries, generated and vendored code, and large data
+  files are ignored always. It shows you
   the file and takes your edits, and leaves it uncommitted for you to commit.
 - **It proposes a module map** when the repository has none and the audit is
   large, so slices follow the architecture. You can check it in as

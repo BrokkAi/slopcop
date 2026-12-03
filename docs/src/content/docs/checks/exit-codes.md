@@ -268,7 +268,12 @@ set to `true` and `exclusions.excludedFiles` counting the files, and
 [push gate](/agents/stop-hook/) lets the tree through, since nothing in it is in
 scope, or excluding a path would block every push that touches only it. A
 change to `.slopcop/config.toml` or a `.bifrostignore` file is never excluded,
-so a change cannot exclude itself. A change that also has a file in scope, or
+so a change cannot exclude itself. When `[review]` has the reviewers read
+some of the excluded files, such as documentation in the
+[non-code review scope](/checks/false-positives/#the-three-scopes), the
+review still runs: no hosted check is sent, the report is the same `skipped`
+one with the `review` in place of `reviewSkipped`, and the review decides the
+exit code and `approved`. A change that also has a file in scope, or
 one the size filter left unread, is checked as usual, and so is one whose base
 is on no `origin` remote-tracking ref, such as an unpushed commit or one only
 on a fork, named with `--base-exact`: the service judges that base.

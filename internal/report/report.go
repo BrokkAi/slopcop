@@ -68,7 +68,8 @@ type Options struct {
 	AddedTo *AddedWorkspace
 	// OmittedFiles lists files left out of both hosted upload and local review
 	// because of their size or the repository's exclusions, and the excluded
-	// files --include or [review] include had the local review read. The report only describes
+	// files [review] non_code, [review] include or --include had the local
+	// review read. The report only describes
 	// this scope; it does not affect the check's status or approval.
 	OmittedFiles []OmittedFile
 	// BinaryFiles lists the changed binary files that stayed in scope. Like
@@ -148,14 +149,36 @@ const (
 	ExitReasonStaticAndReviewFindings = "static_and_review_findings"
 )
 
+// The scope of a changed file .bifrostignore or [check] exclude keeps out of
+// the static check, which says what the local review does with it. A file
+// in neither list is in the code review scope and is never an OmittedFile.
+const (
+	// ScopeNonCode is the non-code review scope: [review] non_code names
+	// the file, so the reviewers read it as documentation.
+	ScopeNonCode = "non-code"
+	// ScopeIgnored is the ignore-always scope: no reviewer reads the file.
+	ScopeIgnored = "ignored"
+	// ScopeReviewOnly is a file [review] include, or --include for one
+	// check, has the reviewers read as code.
+	ScopeReviewOnly = "review-only"
+)
+
 // OmittedFile is a file left out of both hosted upload and local review,
-// except that an excluded file --include or [review] include named is Reviewed: it is left out of
-// the upload, but the local reviewers read it.
+// except that an excluded file [review] non_code, [review] include or
+// --include named is Reviewed: it is left out of the upload, but the local
+// reviewers read it.
 type OmittedFile struct {
-	Path     string `json:"path"`
-	Bytes    int64  `json:"bytes"`
-	Reason   string `json:"reason"`
-	Reviewed bool   `json:"reviewed,omitempty"`
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
+	Reason string `json:"reason"`
+	// Scope is one of the Scope constants for a file whose Reason is
+	// excluded, and "" for a file the size filter left out or when the
+	// [review] table could not be read.
+	Scope string `json:"scope,omitempty"`
+	// Reviewed says the local review of this check read the file. A
+	// non-code file a static-only check leaves unread has its Scope and no
+	// Reviewed.
+	Reviewed bool `json:"reviewed,omitempty"`
 }
 
 // BinaryFile is a changed file git calls binary. Verified says every version
@@ -340,10 +363,16 @@ func human(response service.Response, options Options) string {
 // Files the repository's exclusions cover are counted and named only up to
 // listedExcluded, since removing an excluded folder can touch thousands.
 func omittedFilesHuman(options Options) string {
-	var large, excluded, reviewed []OmittedFile
-	var largeBytes, excludedBytes, reviewedBytes int64
+	var large, excluded, reviewed, nonCode, unreadNonCode []OmittedFile
+	var largeBytes, excludedBytes, reviewedBytes, nonCodeBytes, unreadNonCodeBytes int64
 	for _, file := range options.OmittedFiles {
 		switch {
+		case file.Reason == gitx.OmittedExcluded && file.Scope == ScopeNonCode && file.Reviewed:
+			nonCode = append(nonCode, file)
+			nonCodeBytes += file.Bytes
+		case file.Reason == gitx.OmittedExcluded && file.Scope == ScopeNonCode:
+			unreadNonCode = append(unreadNonCode, file)
+			unreadNonCodeBytes += file.Bytes
 		case file.Reason == gitx.OmittedExcluded && file.Reviewed:
 			reviewed = append(reviewed, file)
 			reviewedBytes += file.Bytes
@@ -379,6 +408,20 @@ func omittedFilesHuman(options Options) string {
 			len(reviewed), reviewedBytes,
 		)
 		listExcludedFiles(&out, reviewed)
+	}
+	if len(nonCode) > 0 {
+		fmt.Fprintf(&out,
+			"Non-code files the local review read as documentation because [review] non_code names them: %d file(s), %d bytes total. No hosted policy checked them.\n",
+			len(nonCode), nonCodeBytes,
+		)
+		listExcludedFiles(&out, nonCode)
+	}
+	if len(unreadNonCode) > 0 {
+		fmt.Fprintf(&out,
+			"Non-code files nothing read in this check: %d file(s), %d bytes total. [review] non_code names them for the local review, which did not run or did not finish, and no hosted policy checks them.\n",
+			len(unreadNonCode), unreadNonCodeBytes,
+		)
+		listExcludedFiles(&out, unreadNonCode)
 	}
 	if unverified := UnverifiedBinaryFiles(options.BinaryFiles); len(unverified) > 0 {
 		fmt.Fprintf(&out,

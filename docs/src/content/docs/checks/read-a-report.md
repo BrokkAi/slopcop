@@ -188,9 +188,15 @@ result covers.
   (`large-json`, `large-binary` or `excluded`). Those contents were not
   analyzed; a passing check covers the retained scope. Repeatable `--include`
   paths or globs opt particular files back in, excluded ones included. An
-  excluded file only the local review read, through the repository's
-  `[review] include` or a service that cannot check it yet, has `reviewed:
-  true`: no hosted rule checked it. See [Run a check](/checks/run-a-check/).
+  excluded file also has `scope`, which says what the local review does with
+  it: `non-code` when `[review] non_code` has the reviewers read it as
+  documentation, `review-only` when `[review] include` or `--include` has
+  them read it as code, and `ignored` when nothing reads it. No hosted rule
+  checked a file in any of the three. `reviewed: true` says the review of
+  this check read the file; a `non-code` file without it went unread, because
+  the check ran no review or the review did not finish. See
+  [The three scopes](/checks/false-positives/#the-three-scopes) and
+  [Run a check](/checks/run-a-check/).
 - **`exclusions.included`**: when `--include` brought excluded files back into
   the hosted check, the patterns (`paths`), the changed files it brought back
   (`files`, sorted, at most 300) and `fileCount`. `[[check.exclude_rules]]`
@@ -210,8 +216,11 @@ result covers.
   approval. If `.bifrostignore` or `[check] exclude` keeps every changed file
   out of checks, the result is `skipped` with `code: all_files_excluded`: nothing
   was sent or reviewed, and the tree is approved for push, since nothing in it is
-  in scope. Otherwise the working tree matches the base; rerun with `--base`
-  if you meant to check committed work.
+  in scope. When `[review]` has the reviewers read some of those files, such
+  as documentation in the non-code review scope, no static check is sent
+  either, but the review runs: the report carries its `review`, and the
+  review decides the exit code and the approval. Otherwise the working tree
+  matches the base; rerun with `--base` if you meant to check committed work.
 - **`repositorySize`**: how much of the checkout bounds (50,000 files and
   512 MiB) the check used. See [Repository size](#repository-size).
 - **`skillUpdated`**: present only when this run installed or replaced an

@@ -178,15 +178,46 @@ as gitignore lines from the repository root, lists what it brought back in
 `exclusions.included`, and still applies `[[check.exclude_rules]]` to those
 files. If stderr says the service cannot check them yet, only the local review
 read them, and `omittedFiles` marks them `reviewed: true`. At most 64 patterns
-of at most 256 bytes. A repository can have the reviewers read excluded
-files on every check with `[review] include` in `.slopcop/config.toml`, a list
-of paths or globs; unlike `--include` it reaches the local review only, never
-the hosted policies, and leaves the size filter alone. Suggest it to the user
-when the same excluded folder keeps needing `--include`; do not add it
-yourself. Quote globs so the shell does not
-expand them. Including either path of a rename includes the complete rename.
+of at most 256 bytes. Quote globs so the shell does not expand them. Including either path of a rename includes the complete rename.
 The service's overall payload limit still applies. Reviewers read the filtered
 captured diff; approval and overrides still bind the complete snapshot identity.
+
+A repository's `.slopcop/config.toml` sorts every path into one of three
+scopes, and each excluded file in `omittedFiles` carries its `scope`:
+
+| Scope | `scope` | Static check | Local review | Config |
+| --- | --- | --- | --- | --- |
+| Code review | (not in `omittedFiles`) | runs | reads it as code | the default |
+| Non-code review | `non-code` | skipped | reads it as documentation | `[check] exclude` and `[review] non_code` |
+| Ignore always | `ignored` | skipped | skipped | `[check] exclude` or `.bifrostignore` alone |
+
+- A `non-code` file is documentation. The reviewers check it against the code
+  in the change and the repository, and for links, paths and symbols that do
+  not resolve; they do not hunt for bugs in it. Their findings on it are
+  review findings like any other: fix them or override them the same way.
+  `reviewed: true` says the review of this check read the file. Without it
+  the file went unread, as in a static-only check, so do not tell the user
+  the documentation was reviewed.
+- An `ignored` file was read by nothing. A clean result says nothing about
+  it. Do not pass `--include` for one on your own: the repository chose to
+  ignore it, usually because it is data, a binary, generated or vendored.
+  Pass it only when the user asks, or when your change wrote hand-written
+  code or documentation into an ignored folder, and then say that you did.
+- `review-only` is a file `[review] include` (paths or globs), or `--include`
+  on a service that cannot check it yet, had the reviewers read as code.
+- `[review]` reaches the local review only, never the hosted policies, and
+  leaves the size filter alone. `[review] non_code` is gitignore lines and
+  only picks among paths the static check already leaves out.
+- A change that touches only non-code files sends no static check: stderr
+  says `so no static check was sent`, the report is `skipped` with `code:
+  all_files_excluded` and a `review`, and the review decides the exit code
+  and `approved`. Report it as documentation reviewed with no static check,
+  not as a clean check.
+- When your change adds documentation the reviewers will not read, because
+  an excluded folder holds it and `[review] non_code` does not name it,
+  suggest adding it to `[review] non_code`. Do not edit the scopes yourself
+  unless the user asks: moving a path between scopes changes what every later
+  check covers.
 
 Reviewers, in priority order, are GPT Terra (`terra`) and GPT Sol (`sol`) through
 Codex ACP, DeepSeek Flash (`flash`) through dsh ACP, and Claude Haiku (`haiku`),
@@ -546,7 +577,9 @@ Other bounds in the report:
   status is `skipped` with `code: all_files_excluded` and
   `exclusions.onlyExcluded: true`, it exits `0`, and the tree is approved for
   push, since nothing in it is in scope. Say that nothing was checked; never
-  report it as a clean check. If any
+  report it as a clean check. When the same report carries a `review`, the
+  change touched only files the reviewers read without a static check, such
+  as non-code files, and the review is the result. If any
   other reason is present, the size filter left files unread; this is never a
   clean analysis or push approval. Otherwise the working tree matches the
   base; rerun with `--base` if you meant to check committed work.

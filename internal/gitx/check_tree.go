@@ -62,19 +62,21 @@ type rawTreeChange struct {
 // caller's index and worktree are never changed, and tree itself remains the
 // original captured snapshot.
 func FilterCheckTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
-	return filterTree(root, base, tree, exclude, false, include, nil)
+	return filterTree(root, base, tree, exclude, false, include, nil, nil)
 }
 
 // FilterReviewTree is FilterCheckTree for the local review: include also
 // keeps in the paths exclude reports, so a check can have its reviewers read
 // files the repository keeps out of the hosted policies. reviewInclude, the
 // repository's [review] include, does the same for the paths exclude
-// reports, but leaves the size filter as it is.
-func FilterReviewTree(root, base, tree string, exclude Excluder, include, reviewInclude []string) (FilteredTree, error) {
-	return filterTree(root, base, tree, exclude, true, include, reviewInclude)
+// reports, but leaves the size filter as it is. reviewPaths are changed
+// paths treated as reviewInclude treats the ones it matches, named exactly:
+// the files the repository's [review] non_code matched.
+func FilterReviewTree(root, base, tree string, exclude Excluder, include, reviewInclude []string, reviewPaths ...string) (FilteredTree, error) {
+	return filterTree(root, base, tree, exclude, true, include, reviewInclude, reviewPaths)
 }
 
-func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool, include, reviewInclude []string) (FilteredTree, error) {
+func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool, include, reviewInclude, reviewPaths []string) (FilteredTree, error) {
 	includedPaths, err := resolveIncludedPaths(root, base, tree, include)
 	if err != nil {
 		return FilteredTree{}, err
@@ -82,6 +84,9 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 	reviewIncludedPaths, err := resolveIncludedPaths(root, base, tree, reviewInclude)
 	if err != nil {
 		return FilteredTree{}, err
+	}
+	for _, name := range reviewPaths {
+		reviewIncludedPaths[name] = true
 	}
 	// Attributes must not decide this: a large text file marked binary would
 	// otherwise be omitted from the check as a binary artifact.
@@ -389,6 +394,13 @@ func directoryFileChangeGroups(changes []rawTreeChange) [][]string {
 // diff. Each pattern is tried as an exact literal first, so metacharacters in
 // a real filename cannot accidentally broaden an exact-path inclusion; when
 // no literal path matches, Git's glob pathspec semantics are used.
+// IncludedPaths is the changed paths between base and tree that patterns
+// name, read as FilterReviewTree reads its include lists: each a literal
+// path, or a glob when no changed path is that literal.
+func IncludedPaths(root, base, tree string, patterns []string) (map[string]bool, error) {
+	return resolveIncludedPaths(root, base, tree, patterns)
+}
+
 func resolveIncludedPaths(root, base, tree string, patterns []string) (map[string]bool, error) {
 	included := make(map[string]bool)
 	for _, pattern := range patterns {

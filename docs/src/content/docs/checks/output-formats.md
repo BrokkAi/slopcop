@@ -150,7 +150,7 @@ slopcop check --format json
 | `repositoryAdded` | `true` when this check carried an approved add and the service added the repository to the workspace |
 | `addedToWorkspace` | with `repositoryAdded`: `id` and `name` of the workspace the repository was added to, `source` (`flag`, `env`, `mapping` or `login`) saying how it was chosen, and `change`, how a person checks it in another workspace instead |
 | `emptyChange` | `true` when the patch was empty |
-| `omittedFiles` | files omitted from both upload and local review by the size filter or because `.bifrostignore` or `[check] exclude` keeps them out of checks, each with `path`, `bytes` (the larger base/current size), and `reason` (`large-json`, `large-binary` or `excluded`); their contents were not analyzed, except that an excluded file `--include` or `[review] include` had the local review read has `reviewed: true` (no hosted rule checked it) |
+| `omittedFiles` | files omitted from both upload and local review by the size filter or because `.bifrostignore` or `[check] exclude` keeps them out of checks, each with `path`, `bytes` (the larger base/current size), and `reason` (`large-json`, `large-binary` or `excluded`); their contents were not analyzed, except that an excluded file `[review] non_code`, `[review] include` or `--include` had the local review read has `reviewed: true` (no hosted rule checked it). An excluded file also has `scope`: `non-code`, `review-only` or `ignored` (see [The three scopes](/checks/false-positives/#the-three-scopes)) |
 | `binaryFiles` | changed files Git treats as binary that stayed in scope, each with `path`, `bytes`, `format` when a parser decoded the image and found nothing after its end, in the new version and any version it replaces (`png` or `jpeg`), `verified`, and `deleted` for a file the change removes; a file with `verified: false` has not been fully reviewed. SARIF carries it as `slopcop.binaryFiles` |
 | `skillUpdated` | present when this run installed or updated an [agent skill](/agents/skill/): each entry's `dir`, `from` (absent for a skill new in this release), `to`, `changed`, and `backup` |
 | `repositorySize` | the service's measure of the check's checkout, as it sent it: `files`, `bytes`, `maxFiles`, `maxBytes`, `excludedFiles`, `excludedBytes`, and `nearLimit`; absent from an older service |
@@ -166,7 +166,10 @@ all_files_excluded`, `emptyChange: true`, `reviewSkipped: onlyExcluded` (in a mo
 with a review) and `exclusions` with `onlyExcluded: true`, `excludedFiles` counting
 the files and `config` naming where the exclusions came from (`.slopcop/config.toml`,
 `.bifrostignore`, or both). Nothing was sent or reviewed, it exits `0`, and
-`approved` is `true`, since nothing in the change is in scope. The first SARIF run has `slopcop.approved` in its
+`approved` is `true`, since nothing in the change is in scope. When `[review]`
+has the reviewers read some of those files, the same document carries
+`review` in place of `reviewSkipped`: no static check was sent, and the
+review decides `status`, `approved` and the exit code. The first SARIF run has `slopcop.approved` in its
 properties; `slopcop.omittedFiles` lists omissions on each run. A local review's
 `tree` identifies the complete snapshot, while optional `diffTree` identifies
 the filtered scope actually reviewed.
