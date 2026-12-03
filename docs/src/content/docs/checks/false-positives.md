@@ -12,6 +12,11 @@ positive, ignore it:
 slopcop ignore 0f8fad5b-d9cb-469f-a165-70867728950e
 ```
 
+Add `--reason "why it does not hold"` so a person who reads the ignore later
+can tell a mistake to undo; `slopcop ignored` lists it. A service that does
+not record reasons yet still ignores the finding, and the command says the
+reason was not kept.
+
 That finding is not reported again for this repository. Ignoring covers that
 one finding, its rule plus its place in the code, in its repository for your
 workspace; the rule keeps reporting everything else. Ignoring a finding twice

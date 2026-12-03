@@ -78,8 +78,10 @@ slopcop audit --plan --format json > <run>/plan.json
 | Field | Meaning |
 | --- | --- |
 | `checks` | How many billed checks the whole audit takes |
+| `workspace` | The workspace those checks are billed to: `name`, `id`, and the `source` that chose it |
 | `byExtension`, `byDirectory` | Where the audited bytes are; each directory has the `pattern` that would exclude it |
 | `excludedFiles`, `exclude` | What `.bifrostignore` and `[check] exclude` already leave out |
+| `embeddedExcluded` | Excluded files that code the audit keeps embeds (`//go:embed`, `include_str!`, a `?raw` import), with where. These ship, so they must stay |
 | `skipped` | Files left out as `binary`, `generated`, `large` or `config` |
 
 ### What stays
@@ -92,9 +94,34 @@ slopcop audit --plan --format json > <run>/plan.json
   stays with them.
 - Fuzz harnesses, and code vendored into the source tree that ships in the
   build. Their seed corpora and recorded inputs go.
+- Prose and data that ship. A prompt, rubric or template the code embeds,
+  a skill or config file the product installs, and the text a CLI prints
+  from a file are product code, whatever their extension. So is the code of
+  a deployed documentation site: its build config, components, scripts and
+  their tests. Exclude a docs site's content, not the site.
 - Tests of code that goes do not stay. A suite that runs the examples or the
   documentation's snippets (`tests/test_tutorial/`, `docs_src` tests) goes
   with them.
+
+### First, find the prose that ships
+
+Before you exclude any Markdown, text or docs path, find out which of those
+files the product ships or embeds. Excluding them hides product code from
+every later check too, so a change to a shipped prompt would be approved
+unreviewed.
+
+- **With a person there:** ask which Markdown or docs files the product
+  ships or embeds: prompts, skills, templates, help text, site code.
+- **Either way:** read `embeddedExcluded` in the plan, and search the
+  source for files it reads at build or run time: `git grep -nE
+  'go:embed|include_(str|bytes)!|\?raw|readFileSync|package_data'`.
+  Look at what installers, `package.json` `files`, `MANIFEST.in` and
+  `Cargo.toml` `include` ship.
+
+Keep every file you find in scope. Write the exclusion narrowly enough to
+leave them out of it (`docs/src/content/**` rather than `docs/**`, and
+`/README.md` rather than `*.md`), and say in a comment which shipped files
+stay and why. After writing the config, `embeddedExcluded` must be empty.
 
 ### What goes
 
@@ -105,7 +132,7 @@ directory that is one of these:
 | --- | --- |
 | Examples, demos, samples, tutorials, playgrounds, starters | `examples/`, `example/`, `demo/`, `demos/`, `samples/`, `tutorial/`, `playground/`, `starter*/`, `cookbook/` |
 | Benchmarks, experiments, prototypes, notebooks | `bench/`, `benchmarks/`, `experiments/`, `prototype/`, `sandbox/`, `notebooks/`, `*.ipynb` |
-| Documentation and its site, including code snippets in it | `docs/`, `doc/`, `website/`, `site/`, `book/`, `*.md`, `*.rst`, `*.mdx` |
+| Documentation content and its snippets, but not prose that ships (see above) nor a docs site's own code | `docs/content/`, `doc/`, `book/`, READMEs, `*.rst`, `*.mdx`; `*.md` only when no Markdown ships |
 | Fixtures, test data, snapshots, recorded inputs | `fixtures/`, `testdata/`, `test-data/`, `__snapshots__/`, `cassettes/`, `golden/`, `*.snap` |
 | Generated, vendored or third-party code | `vendor/`, `third_party/`, `node_modules/`, `dist/`, `build/`, generated clients, lockfiles, `*.min.js` |
 | Scratch, notes, agent plans and records of past runs | `scratch/`, `tmp/`, `.agents/`, `notes/` |
@@ -145,10 +172,11 @@ matches at any depth:
 exclude = [
   "examples/**",           # toy usage, not shipped
   "benchmarks/**",         # performance harness, not shipped
-  "docs/**",               # documentation site and snippets
+  # The docs site's own code (config, components, scripts) ships and stays.
+  "docs/src/content/**",   # documentation pages and their snippets
   "tests/fixtures/**",     # recorded inputs; the tests themselves stay
   "third_party/**",        # vendored code we do not maintain
-  "*.md",                  # prose, at any depth
+  "/README.md",            # project README; src/prompts/*.md ship and stay
   "uv.lock",               # generated lockfile
 ]
 ```
@@ -167,7 +195,7 @@ the kinds above.
 
 Write `.slopcop/config.toml` in the working tree and leave it uncommitted.
 The audit reads it from there. Run `--plan` again and confirm `configError`
-is empty and `excludedFiles` rose. `checks` falls when the excluded bytes
+and `embeddedExcluded` are empty and `excludedFiles` rose. `checks` falls when the excluded bytes
 were large; in a small repository it may not move, and the file is still
 worth writing, since every later check reads it.
 
@@ -193,7 +221,10 @@ is for:
 file belongs to the first module whose paths match it, so list narrow modules
 before broad ones. Slices follow the order of the map, so list the modules
 where the most can go wrong first. Files that no module matches are grouped
-by directory; the plan counts them in `unmappedFiles`.
+by directory; the plan counts them in `unmappedFiles` and lists them in
+`unmapped`. A map costs about the same number of checks as no map: the CLI
+fills the room a small module leaves with files from later ones. So a slice can carry a few files from
+outside its modules, and its `modules` names them all.
 
 Skip this step when the plan takes one or two checks. Otherwise, when the
 repository has no `.slopcop/audit-modules.json`, propose one:
@@ -224,10 +255,13 @@ when it was planned.
 slopcop audit --plan --format json [paths...] [--modules <file>] [--exclude <pattern>]... > <run>/plan.json
 ```
 
-`checks` is what the audit costs. With a person there, say that number and
-which workspace pays before sending anything. A run sends at most 8 checks
-and lists the rest in `remaining`; go on in stages, the riskiest modules
-first, and ask before each stage of a large audit.
+`checks` is what the audit costs, and `workspace.name` is who pays. With a
+person there, say both before sending anything, and stop if the workspace is
+not the one they expect. A run sends at most 8 checks and lists the rest in
+`remaining`; go on in stages, the riskiest modules first, and ask before each
+stage of a large audit. The CLI remembers which slices earlier runs sent: the
+plan marks each with `sent`, and a run's `remaining` leaves them out and
+names them in `sentEarlier`.
 
 ```bash
 slopcop audit --format json [the same arguments] > <run>/audit.json
@@ -254,7 +288,9 @@ local review, and it never approves a tree for push.
   incomplete too. `notStarted` counts the pending slices the service
   rate-limited until `--timeout` ran out: they never ran, so send them again
   with `--slice` later. The audit already waits out rate limits and keeps
-  asking for running slices, so do not rerun it at once. `remaining` names the slices not sent yet, and `scope`
+  asking for running slices, so do not rerun it at once. `workspace` names the workspace billed.
+  `remaining` names the slices no run has sent yet, `sentEarlier` those an
+  earlier run sent, and `scope`
   says what the plan left out: `excludedFiles`, `skippedFiles` and the
   largest `skipped` files.
 
@@ -302,8 +338,8 @@ Once every slice has returned, merge the triage files:
    finding. Keep each finding's id.
 2. **Confirm ignores.** Ignores are permanent for the repository and the
    workspace, so the orchestrator applies them, never a subagent. For each
-   `false_positive`, read the cited range yourself. Run `slopcop ignore <id>`
-   only when all of these hold:
+   `false_positive`, read the cited range yourself. Run `slopcop ignore <id>
+   --reason "<why the rule is wrong here>"` only when all of these hold:
    - the ignores setting is `verified`,
    - the finding's certainty is `possible` or `heuristic`, or its rule is
      clearly mis-firing (for example, a misspelled-identifier rule flagging
@@ -333,7 +369,8 @@ Once every slice has returned, merge the triage files:
 Write `<run>/report.md`:
 
 - **Header:** repository, commit (short SHA and date), files and bytes
-  audited, the number of checks sent, and the workspace billed.
+  audited, the number of checks sent, and the workspace billed, by the name
+  in `workspace`.
 - **Scope:** what was left out and why, the `.slopcop/config.toml` in full
   with the files and bytes each line left out, and that it is uncommitted.
   Say what `skipped` held.
@@ -343,7 +380,9 @@ Write `<run>/report.md`:
   them.
 - **Needs a human:** the `unsure` findings, each with what would settle it.
 - **Ignored:** each id with its reason, so a person can `slopcop unignore` a
-  mistake.
+  mistake. The reason also goes with the ignore when the service records
+  it; when `slopcop ignore` says it was not kept, the report is its only
+  record.
 - **Proposed ignores and rule exclusions:** the false positives that were
   not ignored, with the reason they were held back, and the `exclude_rules`
   entries proposed.

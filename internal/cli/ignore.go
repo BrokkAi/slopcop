@@ -21,7 +21,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 const ignoreTimeout = time.Minute
 
 func newIgnoreCommand(serviceURL *string, version string) *cobra.Command {
-	workspace := ""
+	workspace, reason := "", ""
 	command := &cobra.Command{
 		Use:   "ignore <finding-id>",
 		Short: "Stop reporting a false-positive finding",
@@ -33,18 +33,28 @@ the repository never report it again. Ignoring a finding twice is fine.
 
 Ignores belong to the workspace, and so do pull request checks: when another
 workspace checks the repository's pull requests, their check still reports
-the finding, and this command says so and names that workspace.`,
+the finding, and this command says so and names that workspace.
+
+--reason records why the finding does not hold, so a person reading
+` + "`slopcop ignored`" + ` later can tell a mistake to undo. A service that does
+not record reasons yet still ignores the finding, and this command says the
+reason was not kept.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runIgnore(cmd, *serviceURL, version, workspace, args[0])
+			return runIgnore(cmd, *serviceURL, version, workspace, args[0], reason)
 		},
 	}
+	command.Flags().StringVar(&reason, "reason", "", "why the finding is a false positive, kept with the ignore")
 	addWorkspaceFlag(command, false, &workspace)
 	return command
 }
 
-func runIgnore(cmd *cobra.Command, serviceFlag, version, workspace, findingID string) error {
-	response, client, err := sendFinding(cmd, serviceFlag, version, workspace, findingID, (*service.Client).Ignore)
+func runIgnore(cmd *cobra.Command, serviceFlag, version, workspace, findingID, reason string) error {
+	reason = strings.TrimSpace(reason)
+	response, client, err := sendFinding(cmd, serviceFlag, version, workspace, findingID,
+		func(client *service.Client, ctx context.Context, id string) (service.IgnoreResponse, error) {
+			return client.IgnoreBecause(ctx, id, reason)
+		})
 	if err != nil {
 		return err
 	}
@@ -54,6 +64,9 @@ func runIgnore(cmd *cobra.Command, serviceFlag, version, workspace, findingID st
 		"slopcop: ignored finding %s; later checks of this repository will not report it\n",
 		response.FindingID,
 	)
+	if reason != "" && response.Reason == "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: this service does not record ignore reasons yet, so the reason was not kept; keep it with your notes.")
+	}
 	ignoreElsewhereNotice(cmd, client, ".")
 	return nil
 }

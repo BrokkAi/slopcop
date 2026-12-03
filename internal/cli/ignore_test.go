@@ -122,3 +122,63 @@ func TestIgnoreRunsInTheWorkspaceNamed(t *testing.T) {
 		t.Errorf("exit = %d, workspace = %q, stderr = %s", code, workspace, stderr)
 	}
 }
+
+// --reason rides with the ignore, and a service that records it says so by
+// echoing it.
+func TestIgnoreSendsAReason(t *testing.T) {
+	isolateUserConfig(t)
+	var captured map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&captured); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"findingId": "` + findingID + `", "status": "ignored", "reason": "t.Fatalf never returns"}`))
+	}))
+	defer server.Close()
+
+	code, _, stderr := runCLI(t, "ignore", findingID, "--reason", " t.Fatalf never returns ", "--service", server.URL)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	if captured["reason"] != "t.Fatalf never returns" {
+		t.Errorf("body = %v", captured)
+	}
+	if strings.Contains(stderr, "not kept") {
+		t.Errorf("a recorded reason was reported lost: %s", stderr)
+	}
+}
+
+// A service from before reasons refuses a body with one as an unknown
+// finding. The ignore is sent again without it, and the person is told the
+// reason was not kept.
+func TestIgnoreWithAReasonOnAServiceWithoutReasons(t *testing.T) {
+	isolateUserConfig(t)
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		bodies = append(bodies, body)
+		w.Header().Set("Content-Type", "application/json")
+		if _, ok := body["reason"]; ok {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code": "finding_not_found", "message": "SlopCop has no such finding for this login.", "retryable": false}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"findingId": "` + findingID + `", "status": "ignored"}`))
+	}))
+	defer server.Close()
+
+	code, stdout, stderr := runCLI(t, "ignore", findingID, "--reason", "negative test input", "--service", server.URL)
+	if code != 0 {
+		t.Fatalf("exit = %d, stderr = %s", code, stderr)
+	}
+	if len(bodies) != 2 || len(bodies[1]) != 1 || bodies[1]["findingId"] != findingID {
+		t.Errorf("bodies = %v", bodies)
+	}
+	if !strings.Contains(stdout, "ignored finding") || !strings.Contains(stderr, "the reason was not kept") {
+		t.Errorf("stdout = %q, stderr = %q", stdout, stderr)
+	}
+}

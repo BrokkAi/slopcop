@@ -27,12 +27,13 @@ and its findings and ignores are the ones later checks see.
 slopcop audit --plan
 ```
 
-`--plan` sends nothing. It prints how many files are in scope, where the
-bytes are by extension and by top-level directory, and the slices the audit
-would send:
+`--plan` sends no check. It prints how many files are in scope, the workspace
+the checks would be billed to, where the bytes are by extension and by
+top-level directory, and the slices the audit would send:
 
 ```text
-Audit plan at 71f76b17ba29: 344 files, 3.5 MiB, in 9 checks. Nothing was sent.
+Audit plan at 71f76b17ba29: 344 files, 3.5 MiB, in 8 checks. No check was sent.
+Workspace: "Acme" (8ac61cfe-88a8-4d03-8fc2-fbb8e80ce308), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check billed to it.
 Each slice holds at most 300 files and 512.0 KiB.
 
 By top-level directory:
@@ -41,11 +42,16 @@ By top-level directory:
   ...
 
 Slices:
-  01-docs                                          32 files  435.7 KiB
-  02-docs                                          60 files  407.2 KiB
-  03-internal                                      27 files  141.2 KiB
+  01-docs-src                                      32 files  505.7 KiB
+  02-internal-gitx-and-internal-attribution        72 files  506.6 KiB
+  03-internal-cli                                  23 files  507.3 KiB
   ...
 ```
+
+A slice is named for the module, or the directory two levels deep, that
+holds most of its bytes, and for the next one too when the first holds less
+than half. With a login, the plan asks the service the workspace's name; that
+request bills nothing.
 
 Every slice is one hosted check, billed like any other, so the number of
 checks is what the audit costs. See [Credits](/account/credits/).
@@ -76,11 +82,20 @@ the audit, since each megabyte of it is another check.
 exclude = [
   "examples/**",
   "benchmarks/**",
-  "docs/**",
+  "docs/src/content/**",
   "tests/fixtures/**",
   "third_party/**",
 ]
 ```
+
+Keep what the product ships in scope, whatever its extension: a prompt,
+rubric or template the code embeds, a skill or config file it installs, and
+the code of a documentation site you deploy. Exclude a docs site's content,
+not the site, and prefer `/README.md` to `*.md`. The plan warns when an
+excluded file is embedded by code it keeps (a Go `//go:embed`, a Rust
+`include_str!` or `include_bytes!`, or a bundler's `?raw` import) and lists
+them under `embeddedExcluded` in JSON. Tests that embed their fixtures are
+not warned about.
 
 The audit reads `.slopcop/config.toml` from the working tree, so an edit you
 have not committed yet already counts: run `--plan` again and the excluded
@@ -103,7 +118,9 @@ a check that runs out of time answers `incomplete`. `--max-files` and
 is more likely to leave rules unanswered.
 
 Without a module map, files are grouped by directory. A directory over the
-limit is split one level deeper, and small ones share a slice.
+limit is split one level deeper, and small ones share a slice. A small group
+fills the room an earlier slice left, and when cutting groups at file
+boundaries saves a check, the audit does that instead.
 
 A module map makes the slices follow the architecture instead. Commit it as
 `.slopcop/audit-modules.json`, or pass a file with `--modules`:
@@ -118,7 +135,10 @@ A module map makes the slices follow the architecture instead. Commit it as
 `paths` are directory prefixes, or globs in which `*` also crosses `/`. A file
 belongs to the first module that matches it, and slices follow the order of
 the map, so list the riskiest modules first. Each slice says which modules it
-covers.
+covers. A map costs about the same number of checks as slicing by
+directory: a slice that a module leaves part empty takes files from later
+modules. The plan
+lists the files no module matches under `unmapped`.
 
 ## Run it
 
@@ -143,6 +163,11 @@ A slice name belongs to one plan. `--slice` finds it only when the paths,
 `--modules`, `--exclude`, `--max-bytes` and `--max-files` are the same as
 when it was planned.
 
+The CLI remembers, on this computer, which slices earlier runs sent and the
+service answered. A run names those under `sentEarlier` and leaves them out of
+`remaining`, and the plan marks each with when it was sent. A slice whose
+files changed since counts as never sent.
+
 An audit reads the files as the working tree has them, against a base commit
 the service can fetch, like a check. Audit a pushed, clean checkout. An
 uncommitted change is sent with every slice and comes out of each slice's
@@ -159,13 +184,15 @@ line for the whole audit. `--format json` prints:
 | Field | Meaning |
 | --- | --- |
 | `status` | `findings`, `failed`, `incomplete`, `pending` or `clean`, for the slices sent |
+| `workspace` | The workspace the checks were billed to: `id`, `name` and the `source` that chose it |
 | `scope` | What the whole plan audits (`files`, `bytes`) and what it leaves out: `excludedFiles`, `skippedFiles`, and `skipped`, the largest of those with the reason |
 | `summary.checks`, `summary.planned` | Checks sent by this run, and checks the whole audit takes |
 | `summary.newFindings` | Findings across the slices sent |
 | `summary.incomplete`, `summary.failed`, `summary.pending` | Slices that did not answer in full. A slice with findings and an unanswered rule counts as incomplete too |
 | `summary.notStarted` | Pending slices the service rate-limited until `--timeout` ran out, so they never started. Send each again with `--slice` |
 | `slices[]` | One entry per check: `name`, `modules`, `files`, `bytes`, `exit`, `status`, and `report`, the same document `slopcop check --format json` prints |
-| `remaining` | The names of the slices not sent yet |
+| `remaining` | The names of the slices no run has sent yet |
+| `sentEarlier` | The names of the slices this run did not send because an earlier run did |
 
 `--fail-on` defaults to `never`, so findings do not change the exit code:
 they are what an audit is for. The exit is `0` when every slice sent answered
@@ -176,8 +203,8 @@ running, and `4` when the service refused and a person must act. Pass
 
 Findings are listed with `definite` certainty by default; `--certainty all`
 adds `possible` and `heuristic` ones. Act on them as on any check's: fix the
-real ones as ordinary changes, and run `slopcop ignore <id>` for a false
-positive. An ignore made from an audit holds for later checks of that code.
+real ones as ordinary changes, and run `slopcop ignore <id> --reason "..."`
+for a false positive. An ignore made from an audit holds for later checks of that code.
 
 ## Let an agent run it
 

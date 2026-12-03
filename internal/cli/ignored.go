@@ -135,6 +135,9 @@ func ignoredLine(ignored service.IgnoredFinding) string {
 	}
 	parts = append(parts, policy)
 	parts = append(parts, fmt.Sprintf("(ignored %s by %s)", ignoredWhen(ignored.IgnoredAt), ignoredBy(ignored.IgnoredBy)))
+	if ignored.Reason != nil && strings.TrimSpace(*ignored.Reason) != "" {
+		parts = append(parts, "because: "+report.Printable(*ignored.Reason))
+	}
 	return strings.Join(parts, " ")
 }
 

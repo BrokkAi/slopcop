@@ -565,6 +565,8 @@ func (c *Client) workspaceRefusal(status int, payload []byte) []byte {
 // IgnoreRequest is the POST /v1/ignore and POST /v1/unignore body.
 type IgnoreRequest struct {
 	FindingID string `json:"findingId"`
+	// Reason says why the finding is ignored. Only an ignore sends it.
+	Reason string `json:"reason,omitempty"`
 }
 
 // IgnoreResponse is the successful POST /v1/ignore and POST /v1/unignore
@@ -572,23 +574,45 @@ type IgnoreRequest struct {
 type IgnoreResponse struct {
 	FindingID string `json:"findingId"`
 	Status    string `json:"status"`
+	// Reason is the reason the service recorded for an ignore. A service
+	// that records none leaves it empty.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Ignore asks the service to stop reporting one finding in its repository.
 // Ignoring a finding twice succeeds. Service failures come back as *Error.
 func (c *Client) Ignore(ctx context.Context, findingID string) (IgnoreResponse, error) {
-	return c.postFinding(ctx, ignorePath, "ignore", findingID)
+	return c.postFinding(ctx, ignorePath, "ignore", IgnoreRequest{FindingID: findingID})
+}
+
+// IgnoreBecause is Ignore with the reason the finding is ignored, for a
+// person who later reads the ignore. A service that does not take reasons
+// refuses a body that has one as it refuses an unknown finding, so on that
+// refusal the ignore is sent again without it. The response's Reason says
+// whether the service recorded it.
+func (c *Client) IgnoreBecause(ctx context.Context, findingID, reason string) (IgnoreResponse, error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return c.Ignore(ctx, findingID)
+	}
+	response, err := c.postFinding(ctx, ignorePath, "ignore", IgnoreRequest{FindingID: findingID, Reason: reason})
+	var refused *Error
+	if errors.As(err, &refused) && refused.Body.Code == "finding_not_found" {
+		return c.Ignore(ctx, findingID)
+	}
+	return response, err
 }
 
 // Unignore asks the service to report one ignored finding again in its
 // repository. Unignoring a finding that is not ignored succeeds. Service
 // failures come back as *Error.
 func (c *Client) Unignore(ctx context.Context, findingID string) (IgnoreResponse, error) {
-	return c.postFinding(ctx, unignorePath, "unignore", findingID)
+	return c.postFinding(ctx, unignorePath, "unignore", IgnoreRequest{FindingID: findingID})
 }
 
-func (c *Client) postFinding(ctx context.Context, path, name, findingID string) (IgnoreResponse, error) {
-	status, header, payload, err := c.postJSON(ctx, path, IgnoreRequest{FindingID: findingID})
+func (c *Client) postFinding(ctx context.Context, path, name string, request IgnoreRequest) (IgnoreResponse, error) {
+	findingID := request.FindingID
+	status, header, payload, err := c.postJSON(ctx, path, request)
 	if err != nil {
 		return IgnoreResponse{}, err
 	}
@@ -637,6 +661,8 @@ type IgnoredFinding struct {
 	IgnoredAt string `json:"ignoredAt"`
 	// IgnoredBy is nil when the service has no record of who ignored it.
 	IgnoredBy *IgnoredBy `json:"ignoredBy"`
+	// Reason is why it was ignored, when the service recorded one.
+	Reason *string `json:"reason,omitempty"`
 }
 
 // IgnoredBy is the account that ignored a finding.

@@ -274,7 +274,9 @@ answer, and refuse when stdin is not a terminal.
 Stop reporting one static finding that is a false positive. The id is the UUID
 a check printed. A local review finding's `rv-` id is refused with the
 `slopcop override` command to run instead. Ignoring covers that one finding in its repository for your workspace,
-not its rule. Takes `-w`/`--workspace`. Exits `0` with a confirmation, `2` with
+not its rule. `--reason "<text>"` keeps why with the ignore, where the service
+records reasons; otherwise the finding is still ignored and stderr says the
+reason was not kept. Takes `-w`/`--workspace`. Exits `0` with a confirmation, `2` with
 the service's message otherwise. When another workspace checks the
 repository's pull requests, it warns on stderr that their check still reports
 the finding, and how to ignore it there. See [False positives](/checks/false-positives/).
@@ -290,7 +292,8 @@ exits like `ignore`. See [False positives](/checks/false-positives/#undo-an-igno
 
 List the findings your workspace ignored in this repository (the one `origin`
 names), newest first, 25 per page: each one's finding id for `unignore`,
-severity, location, rule, title, and when and by whom. A finding the service no
+severity, location, rule, title, when and by whom, and the reason when one was
+recorded. A finding the service no
 longer records has no id. Flags: `--page <n>` (from 1), `--format human|json`,
 `--root <path>`, `-w`/`--workspace`. Exits `0`, or `2` with the service's
 message.

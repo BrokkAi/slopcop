@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/BrokkAi/slopcop/internal/service"
 )
 
 const ignoredPage = `{
@@ -286,5 +288,14 @@ func TestIgnoredRefusesBadInputLocally(t *testing.T) {
 	}
 	if request != nil {
 		t.Errorf("a refused command reached the service: %s", request.URL)
+	}
+}
+
+// An ignore's recorded reason is listed with it.
+func TestIgnoredLineShowsTheReason(t *testing.T) {
+	id, reason := findingID, "t.Fatalf never returns"
+	line := ignoredLine(service.IgnoredFinding{FindingID: &id, Severity: "error", PolicyID: "p", IgnoredAt: "2026-12-03T10:00:00Z", Reason: &reason})
+	if !strings.HasSuffix(line, "because: t.Fatalf never returns") {
+		t.Errorf("line = %q", line)
 	}
 }

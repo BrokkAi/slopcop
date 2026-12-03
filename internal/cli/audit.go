@@ -151,13 +151,64 @@ func auditScopeOf(plan *auditPlan) auditScope {
 
 // auditReport is `slopcop audit --format json`.
 type auditReport struct {
-	Status  string             `json:"status"`
-	Base    string             `json:"base"`
-	Scope   auditScope         `json:"scope"`
-	Summary auditSummary       `json:"summary"`
-	Slices  []auditSliceResult `json:"slices"`
-	// Remaining names the slices this run did not send, for --slice.
-	Remaining []string `json:"remaining"`
+	Status string `json:"status"`
+	Base   string `json:"base"`
+	// Workspace is the workspace the checks were billed to.
+	Workspace *auditWorkspace    `json:"workspace,omitempty"`
+	Scope     auditScope         `json:"scope"`
+	Summary   auditSummary       `json:"summary"`
+	Slices    []auditSliceResult `json:"slices"`
+	// Remaining names the slices of the plan no run has sent yet, for
+	// --slice. SentEarlier names those this run did not send because an
+	// earlier run of the same plan did.
+	Remaining   []string `json:"remaining"`
+	SentEarlier []string `json:"sentEarlier"`
+}
+
+// auditWhoamiTimeout bounds the one request that learns the workspace's
+// name. The audit goes on without the name when it runs out.
+const auditWhoamiTimeout = 10 * time.Second
+
+// resolveAuditWorkspace names the workspace an audit bills. It asks the
+// service only when ask is set and there is a login to ask with; otherwise
+// it says what the checkout's mapping, --workspace or the environment says.
+func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice workspaceChoice, ask bool) *auditWorkspace {
+	workspace := &auditWorkspace{Name: choice.Name, Source: choice.Source}
+	switch {
+	case client.Workspace != "":
+		workspace.ID = client.Workspace
+	case choice.Source == sourceMapping || uuidPattern.MatchString(choice.Value):
+		workspace.ID = choice.Value
+	case choice.Value != "":
+		// A name given by --workspace or $SLOPCOP_WORKSPACE.
+		workspace.Name = choice.Value
+	}
+	if !ask || client.Token == "" {
+		return workspace
+	}
+	whoami, err := client.BestEffort(auditWhoamiTimeout).Whoami(ctx)
+	if err != nil {
+		return workspace
+	}
+	if found, err := chosenWorkspace(whoami, choice); err == nil {
+		workspace.ID, workspace.Name = found.ID, found.Name
+	}
+	return workspace
+}
+
+// auditWorkspaceText names a workspace for a person.
+func auditWorkspaceText(workspace *auditWorkspace) string {
+	switch {
+	case workspace == nil:
+		return "your workspace"
+	case workspace.Name != "" && workspace.ID != "":
+		return fmt.Sprintf("%q (%s)", workspace.Name, workspace.ID)
+	case workspace.Name != "":
+		return fmt.Sprintf("%q", workspace.Name)
+	case workspace.ID != "":
+		return workspace.ID
+	}
+	return "this login's workspace"
 }
 
 func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFlag, version string) error {
@@ -227,15 +278,24 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	}
 	plan.ChangeFiles, plan.ChangeBytes = prepared.files, prepared.bytes
 	if opts.planOnly {
+		// A plan sends no check. With a login it asks the service the
+		// workspace's name, which bills nothing.
+		plan.Workspace = resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
+		ledger := loadAuditLedger(prepared.client.BaseURL, plan.Workspace.ID, prepared.request.RepoURL)
+		now := time.Now()
+		for i := range plan.Slices {
+			plan.Slices[i].Sent = ledger.sent(plan.Slices[i], now)
+		}
 		return writeAuditPlan(cmd.OutOrStdout(), plan, format)
 	}
+	warnEmbeddedExcluded(cmd.ErrOrStderr(), plan.EmbeddedExcluded)
 	selected, remaining, err := selectAuditSlices(plan.Slices, opts.slices, opts.maxChecks)
 	if err != nil {
 		return err
 	}
 	if len(selected) == 0 {
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: no file is in scope, so nothing was audited.")
-		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: "clean", Base: plan.Base, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: []string{}}, nil, format)
+		return writeAuditReport(cmd.OutOrStdout(), auditReport{Status: "clean", Base: plan.Base, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: []string{}, SentEarlier: []string{}}, nil, format)
 	}
 	if prepared.staticErr != nil {
 		return prepared.staticErr
@@ -269,8 +329,26 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	prepared.client.Pacer = newAuditPacer(auditRequestLimit, auditRequestWindow)
 	reportOptions.Workspace = prepared.client.Workspace
 	reportOptions.Service = reportedService(prepared.client.BaseURL)
-	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in %s, %d at a time. Each is one billed check.\n",
-		plural(len(selected), "slice"), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)))
+	workspace := resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
+	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check billed to that workspace.\n",
+		plural(len(selected), "slice"), auditWorkspaceText(workspace), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)))
+	// A staged audit sends its slices over several runs. The ledger says
+	// which ones earlier runs sent, so what is left is named right.
+	ledger := loadAuditLedger(prepared.client.BaseURL, workspace.ID, prepared.request.RepoURL)
+	now := time.Now()
+	byName := map[string]auditSlice{}
+	for _, slice := range plan.Slices {
+		byName[slice.Name] = slice
+	}
+	notSent, sentEarlier := []string{}, []string{}
+	for _, name := range remaining {
+		if ledger.sent(byName[name], now) != nil {
+			sentEarlier = append(sentEarlier, name)
+		} else {
+			notSent = append(notSent, name)
+		}
+	}
+	remaining = notSent
 
 	outcomes := make([]staticOutcome, len(selected))
 	work := make(chan int)
@@ -303,8 +381,8 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		return silentExit{interruptCode(cmd.Context())}
 	}
 
-	result := auditReport{Base: plan.Base, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: remaining,
-		Summary: auditSummary{Checks: len(selected), Planned: plan.Checks}}
+	result := auditReport{Base: plan.Base, Workspace: workspace, Scope: auditScopeOf(plan), Slices: []auditSliceResult{}, Remaining: remaining,
+		SentEarlier: sentEarlier, Summary: auditSummary{Checks: len(selected), Planned: plan.Checks}}
 	human := make([]string, len(selected))
 	exit := service.ExitClean
 	for i, slice := range selected {
@@ -351,10 +429,14 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 			result.Summary.Failed++
 		}
 		exit = auditExit(exit, outcome.exit)
+		if outcome.response != nil {
+			ledger.record(slice, outcome.status, time.Now())
+		}
 		result.Slices = append(result.Slices, auditSliceResult{Name: slice.Name, Modules: slice.Modules,
 			Files: slice.Files, Bytes: slice.Bytes, Exit: outcome.exit, Status: outcome.status, Report: bytes.TrimSpace(machine.Bytes())})
 	}
 	result.Status = auditStatus(result.Summary)
+	ledger.save()
 	if err := writeAuditReport(cmd.OutOrStdout(), result, human, format); err != nil {
 		return err
 	}
@@ -368,9 +450,15 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: the service rate-limited %s until --timeout ran out, so %s not start: %s. Run `slopcop audit --slice <name>` for each once the limit clears.\n",
 			plural(len(notStarted), "slice"), map[bool]string{true: "it did", false: "they did"}[len(notStarted) == 1], strings.Join(notStarted, ", "))
 	}
+	if len(sentEarlier) > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit %s sent by an earlier run: %s.\n",
+			plural(len(sentEarlier), "slice"), map[bool]string{true: "was", false: "were"}[len(sentEarlier) == 1], strings.Join(sentEarlier, ", "))
+	}
 	if len(remaining) > 0 {
-		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit not sent yet (--max-checks %d): %s. Run `slopcop audit --slice <name>` for each, or raise --max-checks.\n",
-			plural(len(remaining), "slice"), opts.maxChecks, strings.Join(remaining, ", "))
+		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: %s of the audit not sent yet: %s. Run `slopcop audit --slice <name>` for each, or raise --max-checks (%d now).\n",
+			plural(len(remaining), "slice"), strings.Join(remaining, ", "), opts.maxChecks)
+	} else if len(sentEarlier) > 0 {
+		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: with this run, every slice of the plan has been sent.")
 	}
 	if format == report.FormatHuman {
 		for i := len(outcomes) - 1; i >= 0; i-- {
@@ -513,6 +601,15 @@ func writeAuditReport(w io.Writer, result auditReport, human []string, format st
 		}
 	}
 	fmt.Fprintln(w, ".")
+	if result.Workspace != nil {
+		fmt.Fprintf(w, "Billed to workspace %s.\n", auditWorkspaceText(result.Workspace))
+	}
+	if len(result.SentEarlier) > 0 {
+		fmt.Fprintf(w, "Sent by an earlier run: %s.\n", strings.Join(result.SentEarlier, ", "))
+	}
+	if len(result.Remaining) > 0 {
+		fmt.Fprintf(w, "Not sent yet: %s.\n", strings.Join(result.Remaining, ", "))
+	}
 	scope := result.Scope
 	if scope.ExcludedFiles > 0 || scope.SkippedFiles > 0 {
 		fmt.Fprintf(w, "Not audited: %s excluded, %s skipped as binary, generated, large or config. `slopcop audit --plan` lists them.\n",
@@ -527,8 +624,20 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(plan)
 	}
-	fmt.Fprintf(w, "Audit plan at %s: %s, %s, in %s. Nothing was sent.\n",
+	fmt.Fprintf(w, "Audit plan at %s: %s, %s, in %s. No check was sent.\n",
 		shortSHA(plan.Base), plural(plan.Files, "file"), auditSize(plan.Bytes), plural(plan.Checks, "check"))
+	if plan.Workspace != nil {
+		fmt.Fprintf(w, "Workspace: %s, chosen by %s. Each slice is one check billed to it.\n", auditWorkspaceText(plan.Workspace), sourceText(plan.Workspace.Source))
+	}
+	sent := 0
+	for _, slice := range plan.Slices {
+		if slice.Sent != nil {
+			sent++
+		}
+	}
+	if sent > 0 {
+		fmt.Fprintf(w, "Earlier runs sent %d of the %s; %d not sent yet.\n", sent, plural(len(plan.Slices), "slice"), len(plan.Slices)-sent)
+	}
 	fmt.Fprintf(w, "Each slice holds at most %s and %s.\n", plural(plan.MaxFiles, "file"), auditSize(plan.MaxBytes))
 	if plan.ChangeFiles > 0 {
 		fmt.Fprintf(w, "The working-tree change (%s, %s) rides with every slice.\n", plural(plan.ChangeFiles, "file"), auditSize(int64(plan.ChangeBytes)))
@@ -542,8 +651,16 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 	if plan.ConfigError != "" {
 		fmt.Fprintf(w, "Warning: %s, so its [check] exclusions were not read.\n", plan.ConfigError)
 	}
+	warnEmbeddedExcluded(w, plan.EmbeddedExcluded)
 	if plan.ModuleMap != "" {
-		fmt.Fprintf(w, "Module map: %s (%s matched no module).\n", plan.ModuleMap, plural(*plan.UnmappedFiles, "file"))
+		fmt.Fprintf(w, "Module map: %s (%s matched no module", plan.ModuleMap, plural(*plan.UnmappedFiles, "file"))
+		if len(plan.Unmapped) > 0 {
+			fmt.Fprintf(w, ": %s", strings.Join(plan.Unmapped, ", "))
+			if more := *plan.UnmappedFiles - len(plan.Unmapped); more > 0 {
+				fmt.Fprintf(w, " and %d more", more)
+			}
+		}
+		fmt.Fprintln(w, ").")
 	}
 	auditTable(w, "By extension", plan.ByExtension, false)
 	auditTable(w, "By top-level directory", plan.ByDirectory, true)
@@ -557,12 +674,27 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 			}
 			fmt.Fprintf(w, "  modules: %s", strings.Join(names, ", "))
 		}
+		if slice.Sent != nil {
+			fmt.Fprintf(w, "  sent %s (%s)", slice.Sent.At.Local().Format("2006-01-02 15:04"), slice.Sent.Status)
+		}
 		fmt.Fprintln(w)
 		for _, name := range slice.Paths {
 			fmt.Fprintf(w, "      %s\n", name)
 		}
 	}
 	return nil
+}
+
+// warnEmbeddedExcluded says which excluded files audited code embeds.
+func warnEmbeddedExcluded(w io.Writer, embedded []auditEmbedded) {
+	if len(embedded) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "Warning: code that ships embeds %s the audit excludes, so no check reads that product code. Narrow the exclude pattern that matches:\n",
+		plural(len(embedded), "file"))
+	for _, file := range embedded {
+		fmt.Fprintf(w, "  %s (%s)\n", file.Path, file.By)
+	}
 }
 
 func auditTable(w io.Writer, title string, rows []auditCount, patterns bool) {
