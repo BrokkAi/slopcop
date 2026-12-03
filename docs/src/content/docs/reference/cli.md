@@ -264,8 +264,8 @@ names, or enable or disable one. See [Repositories](/account/repositories/).
 | Command | Meaning |
 | --- | --- |
 | `repo list [--format human\|json]` | the workspace's repositories and whether each is active, disabled, or enabled over the limit |
-| `repo enable <owner/name\|id>` | enable a repository, within the workspace's active limit (owner only; asks you to type the name) |
-| `repo disable <owner/name\|id>` | disable a repository: it is not checked (owner only; asks you to type the name) |
+| `repo enable <owner/name\|id>...` | enable repositories, within the workspace's active limit (owner only; asks `[y/N]` at a terminal) |
+| `repo disable <owner/name\|id>...` | disable repositories: they are not checked (owner only; asks `[y/N]` at a terminal) |
 
 All take `-w`/`--workspace`. `enable` and `disable` take `--format` for their
 answer, and refuse when stdin is not a terminal.
