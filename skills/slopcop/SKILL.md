@@ -827,7 +827,9 @@ reason: there, a push "Denied by preToolUse hook" is the gate. Never write, read
 or `.git/slopcop` yourself; the gate blocks any command that could, and blocks
 `slopcop override --accept`, which only the user runs. Naming them as text is
 fine: a `grep` pattern, `echo`, a `gh` body, a commit message, an override's
-`--reason`. So is `git push` or `slopcop override --accept` in a Python or
+`--reason`, as long as every path and command on the line is written out:
+`f=/tmp/out.txt; grep refs/slopcop $f` is blocked, because the gate cannot
+read `$f`, and `grep refs/slopcop /tmp/out.txt` is not. Naming `git push` or `slopcop override --accept` is fine too in a Python or
 Node edit script that starts no process, whether it comes from a heredoc or a file the command writes with
 `cat > edit.py <<'EOF'` just before running it.
 After checking a dirty tree, commit exactly that state,
