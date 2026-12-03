@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -441,8 +443,8 @@ func TestAuditFilesSplitByDirectoryThenByFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unmapped != len(files) {
-		t.Errorf("unmapped = %d", unmapped)
+	if len(unmapped) != len(files) || !sort.StringsAreSorted(unmapped) {
+		t.Errorf("unmapped = %v", unmapped)
 	}
 	total := 0
 	for _, piece := range pieces {
@@ -678,5 +680,292 @@ func TestAuditPacerKeepsUnderTheLimit(t *testing.T) {
 	slept = nil
 	if err := pacer.Wait(short); !errors.Is(err, context.DeadlineExceeded) || len(slept) != 0 {
 		t.Errorf("a wait past the deadline = %v after sleeping %v", err, slept)
+	}
+}
+
+// An excluded file that shipping code embeds is product code, and the plan
+// says so. A test that embeds its fixtures is not warned about.
+func TestAuditPlanWarnsWhenAnExcludedFileIsEmbedded(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	writeFile(t, repo, "server/prompt/prompt.go", "package prompt\n\nimport _ \"embed\"\n\n//go:embed rubric.md \"skills/*\"\nvar rubric string\n")
+	writeFile(t, repo, "server/prompt/rubric.md", "# Rubric\n")
+	writeFile(t, repo, "server/prompt/skills/a/SKILL.md", "# Skill\n")
+	writeFile(t, repo, "server/prompt/prompt_test.go", "package prompt\n\n//go:embed testdata/case.md\nvar golden string\n")
+	writeFile(t, repo, "server/prompt/testdata/case.md", "case\n")
+	writeFile(t, repo, "runner/src/lib.rs", "const TEMPLATE: &str = include_str!(\"../template.md\");\n")
+	writeFile(t, repo, "runner/template.md", "template\n")
+	writeFile(t, repo, "site/src/page.ts", "import text from \"../content/intro.md?raw\";\n")
+	writeFile(t, repo, "site/content/intro.md", "intro\n")
+	writeFile(t, repo, "site/content/other.md", "not embedded\n")
+	writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"*.md\"]\n")
+	runGit(t, repo, "add", "-A")
+	runGit(t, repo, "commit", "-qm", "embeds")
+	plan := auditPlanOf(t, "--root", repo)
+	got := map[string]string{}
+	for _, file := range plan.EmbeddedExcluded {
+		got[file.Path] = file.By
+	}
+	want := map[string]string{
+		"server/prompt/rubric.md":         "go:embed in server/prompt/prompt.go:5",
+		"server/prompt/skills/a/SKILL.md": "go:embed in server/prompt/prompt.go:5",
+		"runner/template.md":              "include_str! in runner/src/lib.rs:1",
+		"site/content/intro.md":           "?raw import in site/src/page.ts:1",
+	}
+	if len(got) != len(want) {
+		t.Errorf("embedded = %v, want %v", got, want)
+	}
+	for name, by := range want {
+		if got[name] != by {
+			t.Errorf("%s: by %q, want %q", name, got[name], by)
+		}
+	}
+	code, out, stderr := runCLI(t, "audit", "--plan", "--root", repo)
+	if code != 0 || !strings.Contains(out, "Warning: code that ships embeds 4 files") || !strings.Contains(out, "server/prompt/rubric.md (go:embed") {
+		t.Errorf("exit %d, plan:\n%s\n%s", code, out, stderr)
+	}
+}
+
+// A slice an earlier run sent is not named as left to send, and the plan
+// says when it went.
+func TestAuditRemembersTheSlicesEarlierRunsSent(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, requests := auditServer(t, cleanAudit)
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54", "--max-files", "3"}
+	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	first := auditReportOf(t, out)
+	if len(first.Remaining) < 2 || len(first.SentEarlier) != 0 {
+		t.Fatalf("first run = %+v", first)
+	}
+	sentFirst := first.Slices[0].Name
+	code, out, stderr = runCLI(t, append(base, "--slice", first.Remaining[0])...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	second := auditReportOf(t, out)
+	if strings.Join(second.SentEarlier, " ") != sentFirst || len(second.Remaining) != len(first.Remaining)-1 {
+		t.Errorf("second run: sent earlier %v, remaining %v", second.SentEarlier, second.Remaining)
+	}
+	for _, name := range second.Remaining {
+		if name == sentFirst || name == first.Remaining[0] {
+			t.Errorf("%s is named as not sent", name)
+		}
+	}
+	if strings.Contains(stderr, "not sent yet: "+sentFirst) || !strings.Contains(stderr, "sent by an earlier run: "+sentFirst) {
+		t.Errorf("stderr misnames what was sent: %s", stderr)
+	}
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54", "--max-files", "3")
+	sent := 0
+	for _, slice := range plan.Slices {
+		if slice.Sent != nil {
+			sent++
+			if slice.Sent.Status != "clean" || slice.Sent.At.IsZero() {
+				t.Errorf("%s sent = %+v", slice.Name, slice.Sent)
+			}
+		}
+	}
+	if sent != 2 || len(requests()) != 2 {
+		t.Errorf("plan marks %d slices sent after %d requests", sent, len(requests()))
+	}
+}
+
+// The audit report names the workspace its checks were billed to.
+func TestAuditReportNamesTheWorkspace(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, cleanAudit)
+	workspace := "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"
+	code, out, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", workspace)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	result := auditReportOf(t, out)
+	if result.Workspace == nil || result.Workspace.ID != workspace || result.Workspace.Source != sourceFlag {
+		t.Errorf("workspace = %+v", result.Workspace)
+	}
+	if !strings.Contains(stderr, "in workspace "+workspace) {
+		t.Errorf("stderr does not name the workspace: %s", stderr)
+	}
+	plan := auditPlanOf(t, "--root", repo, "--workspace", "Acme")
+	if plan.Workspace == nil || plan.Workspace.Name != "Acme" {
+		t.Errorf("plan workspace = %+v", plan.Workspace)
+	}
+}
+
+// With a module map, the plan lists the files no module matched and keeps
+// configError, empty, in its JSON.
+func TestAuditPlanListsUnmappedFilesAndKeepsConfigError(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	writeFile(t, repo, ".slopcop/audit-modules.json", `{"modules":[{"name":"server","paths":["server"]}]}`)
+	code, out, stderr := runCLI(t, "audit", "--plan", "--format", "json", "--root", repo)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(out), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := raw["configError"]; !ok || value != "" {
+		t.Errorf("configError = %v (present %v)", value, ok)
+	}
+	plan := auditPlanOf(t, "--root", repo)
+	if strings.Join(plan.Unmapped, " ") != "README.md client/app.ts docs/guide.md scratch/notes.md" {
+		t.Errorf("unmapped = %v", plan.Unmapped)
+	}
+	if _, out, _ := runCLI(t, "audit", "--plan", "--root", repo); !strings.Contains(out, "4 files matched no module: README.md, client/app.ts") {
+		t.Errorf("plan:\n%s", out)
+	}
+}
+
+// Packing backfills: a small piece after a nearly full slice joins an
+// earlier slice with room, and filling across pieces wins when it saves a
+// check.
+func TestAuditPackingSavesChecks(t *testing.T) {
+	file := func(name string, size int64) auditFile { return auditFile{path: name, bytes: size} }
+	piece := func(label string, files ...auditFile) auditPiece {
+		return auditPiece{label: label, module: &auditModule{Name: label}, files: files}
+	}
+	budget := auditBudget{bytes: 100, files: 10}
+	// First fit: the 10-byte piece fills the room the first slice left.
+	slices := packAuditSlices([]auditPiece{
+		piece("a", file("a/1", 60)), piece("b", file("b/1", 90)), piece("c", file("c/1", 10)),
+	}, budget, true)
+	if len(slices) != 2 || strings.Join(slices[0].Paths, " ") != "a/1 c/1" {
+		t.Errorf("first fit = %+v", slices)
+	}
+	// Three modules of 60 bytes, each in two files: whole, they take three
+	// slices; cut, two.
+	slices = packAuditSlices([]auditPiece{
+		piece("a", file("a/1", 30), file("a/2", 30)),
+		piece("b", file("b/1", 30), file("b/2", 30)),
+		piece("c", file("c/1", 30), file("c/2", 30)),
+	}, budget, true)
+	if len(slices) != 2 {
+		t.Fatalf("filled = %+v", slices)
+	}
+	total := 0
+	for _, slice := range slices {
+		if slice.Bytes > budget.bytes {
+			t.Errorf("%s holds %d bytes", slice.Name, slice.Bytes)
+		}
+		total += slice.Files
+	}
+	if total != 6 {
+		t.Errorf("slices hold %d files", total)
+	}
+}
+
+// A slice is named for what holds most of it, two directories deep, and for
+// the next part too when the first holds less than half.
+func TestAuditSliceNamesSayWhatTheyHold(t *testing.T) {
+	file := func(name string, size int64) auditFile { return auditFile{path: name, bytes: size} }
+	slice := newAuditSlice(1, []auditPiece{
+		{label: "internal", files: []auditFile{file("internal/cli/a.go", 80), file("internal/cli/b.go", 80), file("internal/gitx/c.go", 10)}},
+	}, false)
+	if slice.Name != "01-internal-cli" {
+		t.Errorf("name = %q", slice.Name)
+	}
+	slice = newAuditSlice(2, []auditPiece{
+		{label: "(root)", files: []auditFile{file("go.mod", 30)}},
+		{label: ".github", files: []auditFile{file(".github/workflows/ci.yml", 40)}},
+		{label: "internal", files: []auditFile{file("internal/auth/hook.go", 45)}},
+	}, false)
+	if slice.Name != "02-internal-auth-and-github-workflows" {
+		t.Errorf("name = %q", slice.Name)
+	}
+}
+
+// --rest sends the slices no earlier run sent, and once every slice has
+// been sent it sends nothing and names none as left.
+func TestAuditRestSendsOnlyWhatIsLeft(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, requests := auditServer(t, cleanAudit)
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54", "--max-files", "3"}
+	code, out, stderr := runCLI(t, append(base, "--max-checks", "1")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	first := auditReportOf(t, out)
+	code, out, stderr = runCLI(t, append(base, "--rest")...)
+	if code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	second := auditReportOf(t, out)
+	if len(second.Slices) != len(first.Remaining) || len(second.Remaining) != 0 || strings.Join(second.SentEarlier, " ") != first.Slices[0].Name {
+		t.Errorf("--rest run = %+v", second)
+	}
+	if strings.Contains(stderr, "not sent yet") || !strings.Contains(stderr, "every slice of the plan has been sent") {
+		t.Errorf("stderr = %s", stderr)
+	}
+	sent := len(requests())
+	// A --slice rerun of a sent slice leaves nothing named as unsent.
+	code, out, stderr = runCLI(t, append(base, "--slice", first.Slices[0].Name)...)
+	if code != 0 || len(auditReportOf(t, out).Remaining) != 0 || strings.Contains(stderr, "not sent yet") {
+		t.Errorf("--slice rerun: exit %d, %s\n%s", code, out, stderr)
+	}
+	code, out, stderr = runCLI(t, append(base, "--rest")...)
+	if code != 0 || len(requests()) != sent+1 || len(auditReportOf(t, out).Slices) != 0 || auditReportOf(t, out).Status != auditStatusNothingSent || !strings.Contains(stderr, "nothing was sent") {
+		t.Errorf("--rest with nothing left: exit %d after %d requests: %s\n%s", code, len(requests()), out, stderr)
+	}
+	if code, _, stderr := runCLI(t, append(base, "--rest", "--slice", "x")...); code == 0 || !strings.Contains(stderr, "cannot be combined") {
+		t.Errorf("--rest with --slice exited %d: %s", code, stderr)
+	}
+}
+
+// Editing a file starts its slice over: a send of the old contents does not
+// cover the new ones.
+func TestAuditLedgerForgetsASliceWhoseFilesChanged(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, _ := auditServer(t, cleanAudit)
+	base := []string{"audit", "--root", repo, "--service", server.URL, "--format", "json", "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"}
+	if code, out, stderr := runCLI(t, base...); code != 0 {
+		t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+	}
+	plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54")
+	if plan.Slices[0].Sent == nil {
+		t.Fatalf("the sent slice is not marked: %+v", plan.Slices[0])
+	}
+	// A new repository rule has checked no slice yet.
+	writeFile(t, repo, ".slopcop/policies/rule.rqlp", "rule\n")
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"); plan.Slices[0].Sent != nil {
+		t.Errorf("a slice is marked sent under a policy that never checked it: %+v", plan.Slices[0].Sent)
+	}
+	if err := os.Remove(filepath.Join(repo, ".slopcop", "policies", "rule.rqlp")); err != nil {
+		t.Fatal(err)
+	}
+	// Same size, same path, new contents.
+	writeFile(t, repo, "server/auth/login.go", "package auth\n\nfunc Logon() {}\n")
+	runGit(t, repo, "commit", "-qam", "edit")
+	if plan := auditPlanOf(t, "--root", repo, "--service", server.URL, "--workspace", "0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54"); plan.Slices[0].Sent != nil {
+		t.Errorf("a slice whose file changed is still marked sent: %+v", plan.Slices[0].Sent)
+	}
+}
+
+// A plan of a checkout with no origin still prints, with no service.
+func TestAuditPlanWithoutAnOrigin(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	runGit(t, repo, "remote", "remove", "origin")
+	if code, out, stderr := runCLI(t, "audit", "--plan", "--root", repo, "--base-exact", "HEAD"); code != 0 || !strings.Contains(out, "Audit plan at") {
+		t.Errorf("exit %d: %s\n%s", code, out, stderr)
+	}
+}
+
+// Without a known workspace, --rest has no ledger to read and refuses
+// rather than send again what earlier runs sent.
+func TestAuditRestNeedsTheWorkspace(t *testing.T) {
+	isolateUserConfig(t)
+	repo := auditRepo(t)
+	server, requests := auditServer(t, cleanAudit)
+	code, _, stderr := runCLI(t, "audit", "--root", repo, "--service", server.URL, "--rest")
+	if code == 0 || len(requests()) != 0 || !strings.Contains(stderr, "--workspace") {
+		t.Errorf("exit %d after %d requests: %s", code, len(requests()), stderr)
 	}
 }

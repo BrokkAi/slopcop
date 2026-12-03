@@ -57,6 +57,9 @@ type auditFile struct {
 	path  string
 	bytes int64
 	lines int
+	// blob is the file's git object id, so a slice can tell its contents
+	// changed.
+	blob string
 }
 
 // auditModule is one entry of a module map: a named part of the codebase,
@@ -102,7 +105,12 @@ type auditSlice struct {
 	Directories []auditCount `json:"directories"`
 	// Paths lists every file, under --verbose.
 	Paths []string `json:"paths,omitempty"`
+	// Sent says when an earlier audit run sent this same slice, if one did.
+	Sent  *auditSent `json:"sent,omitempty"`
 	paths []string
+	// contents is a digest of the slice's paths and their blobs: the same
+	// slice, in the ledger, is the same files with the same contents.
+	contents string
 }
 
 // auditPlan is what an audit would send: the files in scope, split into
@@ -129,7 +137,12 @@ type auditPlan struct {
 	ExcludedBytes int64    `json:"excludedBytes"`
 	Exclude       []string `json:"exclude,omitempty"`
 	HasCheck      bool     `json:"hasCheck,omitempty"`
-	ConfigError   string   `json:"configError,omitempty"`
+	// ConfigError is always present, empty when the config was read.
+	ConfigError string `json:"configError"`
+	// EmbeddedExcluded lists excluded files that audited code embeds, such
+	// as a prompt a `//go:embed` compiles into the binary: they ship, so an
+	// exclusion that leaves them out hides product code from every check.
+	EmbeddedExcluded []auditEmbedded `json:"embeddedExcluded,omitempty"`
 	// SkippedFiles counts the files left out for another reason; Skipped
 	// names the largest.
 	SkippedFiles int            `json:"skippedFiles"`
@@ -138,11 +151,29 @@ type auditPlan struct {
 	// reader can see what is worth excluding before paying to check it.
 	ByExtension []auditCount `json:"byExtension"`
 	ByDirectory []auditCount `json:"byDirectory"`
-	// ModuleMap is the module map read, and UnmappedFiles how many files no
-	// module matched.
-	ModuleMap     string       `json:"moduleMap,omitempty"`
-	UnmappedFiles *int         `json:"unmappedFiles,omitempty"`
-	Slices        []auditSlice `json:"slices"`
+	// ModuleMap is the module map read, UnmappedFiles how many files no
+	// module matched, and Unmapped every one of them by path.
+	ModuleMap     string   `json:"moduleMap,omitempty"`
+	UnmappedFiles *int     `json:"unmappedFiles,omitempty"`
+	Unmapped      []string `json:"unmapped,omitempty"`
+	// Workspace is the workspace the audit's checks would be billed to.
+	Workspace *auditWorkspace `json:"workspace,omitempty"`
+	Slices    []auditSlice    `json:"slices"`
+}
+
+// auditWorkspace names the workspace an audit bills, and how it was chosen.
+// Name is empty when it could not be learned without asking the service.
+type auditWorkspace struct {
+	ID     string `json:"id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Source string `json:"source"`
+}
+
+// auditEmbedded is an excluded file that code the audit keeps embeds.
+type auditEmbedded struct {
+	Path string `json:"path"`
+	// By is where it is embedded: the kind of reference, then file:line.
+	By string `json:"by"`
 }
 
 // auditBudget is the room one slice has.
@@ -218,6 +249,7 @@ func planAudit(ctx context.Context, in auditPlanInput) (*auditPlan, error) {
 	}
 	var kept []auditFile
 	var skipped []auditSkipped
+	var excludedNames []string
 	for _, file := range files {
 		lines, isText := text[file.path]
 		top, _, _ := strings.Cut(file.path, "/")
@@ -226,6 +258,7 @@ func planAudit(ctx context.Context, in auditPlanInput) (*auditPlan, error) {
 		case excluded[file.path]:
 			plan.ExcludedFiles++
 			plan.ExcludedBytes += file.bytes
+			excludedNames = append(excludedNames, file.path)
 			continue
 		case top == ".slopcop" || top == ".bifrost" || path.Base(file.path) == ".bifrostignore":
 			// The files that steer a check are read from the change, never
@@ -251,6 +284,7 @@ func planAudit(ctx context.Context, in auditPlanInput) (*auditPlan, error) {
 		skipped = skipped[:auditSkippedListed]
 	}
 	plan.Skipped = skipped
+	plan.EmbeddedExcluded = auditEmbeddedExcluded(in.root, in.tree, excludedNames, kept)
 	for _, file := range kept {
 		plan.Files++
 		plan.Bytes += file.bytes
@@ -279,7 +313,9 @@ func planAudit(ctx context.Context, in auditPlanInput) (*auditPlan, error) {
 		return nil, err
 	}
 	if modules != nil {
-		plan.UnmappedFiles = &unmapped
+		count := len(unmapped)
+		plan.UnmappedFiles = &count
+		plan.Unmapped = unmapped
 	}
 	plan.Slices = packAuditSlices(pieces, in.budget, in.verbose)
 	plan.Checks = len(plan.Slices)
@@ -311,7 +347,7 @@ func auditTreeFiles(root, tree string, pathspecs []string) ([]auditFile, error) 
 		if err != nil {
 			continue
 		}
-		files = append(files, auditFile{path: name, bytes: size})
+		files = append(files, auditFile{path: name, bytes: size, blob: fields[2]})
 	}
 	return files, nil
 }
@@ -489,9 +525,9 @@ type auditPiece struct {
 // A file belongs to the first module that matches it. A group over the
 // budget is split along its directories, and by file where one directory
 // alone is over it.
-func auditPieces(files []auditFile, modules []auditModule, budget auditBudget) ([]auditPiece, int, error) {
+func auditPieces(files []auditFile, modules []auditModule, budget auditBudget) ([]auditPiece, []string, error) {
 	if budget.files < 1 || budget.bytes < 1 {
-		return nil, 0, errors.New("the working-tree change alone fills a check's budget, so no file can be audited beside it; commit and push the change first")
+		return nil, nil, errors.New("the working-tree change alone fills a check's budget, so no file can be audited beside it; commit and push the change first")
 	}
 	matchers := make([]auditMatcher, len(modules))
 	for i, module := range modules {
@@ -499,7 +535,7 @@ func auditPieces(files []auditFile, modules []auditModule, budget auditBudget) (
 	}
 	byModule := make([][]auditFile, len(modules))
 	byDirectory := map[string][]auditFile{}
-	unmapped := 0
+	var unmapped []string
 	for _, file := range files {
 		placed := false
 		for i := range modules {
@@ -512,7 +548,7 @@ func auditPieces(files []auditFile, modules []auditModule, budget auditBudget) (
 		if placed {
 			continue
 		}
-		unmapped++
+		unmapped = append(unmapped, file.path)
 		top, _, nested := strings.Cut(file.path, "/")
 		if !nested {
 			top = "(root)"
@@ -539,6 +575,7 @@ func auditPieces(files []auditFile, modules []auditModule, budget auditBudget) (
 	for _, name := range directories {
 		add(name, nil, byDirectory[name])
 	}
+	sort.Strings(unmapped)
 	return pieces, unmapped, nil
 }
 
@@ -598,49 +635,151 @@ func chunkAuditFiles(files []auditFile, budget auditBudget) [][]auditFile {
 	return result
 }
 
-// packAuditSlices fills each slice with consecutive pieces while they fit, so
-// small modules and directories share a check instead of costing one each.
+// packAuditSlices groups the pieces, in order, into slices. Two packings
+// are tried. First fit puts each piece in the first slice it fits in, so a
+// small module or directory fills the room an earlier slice left instead of
+// costing a check of its own. Filling cuts pieces at file boundaries to pack
+// every slice to the budget, which along module lines can save a check first
+// fit cannot. The one with fewer slices wins; first fit, which keeps each
+// piece whole, wins a tie.
 func packAuditSlices(pieces []auditPiece, budget auditBudget, verbose bool) []auditSlice {
-	slices := []auditSlice{}
-	var current []auditPiece
-	var held []auditFile
-	flush := func() {
-		if len(current) == 0 {
-			return
-		}
-		slices = append(slices, newAuditSlice(len(slices)+1, current, held, verbose))
-		current, held = nil, nil
+	packed := firstFitAuditPieces(pieces, budget)
+	if filled := fillAuditPieces(pieces, budget); len(filled) < len(packed) {
+		packed = filled
 	}
+	slices := make([]auditSlice, len(packed))
+	for i, group := range packed {
+		slices[i] = newAuditSlice(i+1, group, verbose)
+	}
+	return slices
+}
+
+// auditBudgetOf is the room files take.
+func auditBudgetOf(files []auditFile) auditBudget {
+	used := auditBudget{files: len(files)}
+	for _, file := range files {
+		used.bytes += file.bytes
+	}
+	return used
+}
+
+// firstFitAuditPieces puts each piece in the first slice with room for it.
+// Every piece fits a slice on its own: auditPieces split the larger ones.
+func firstFitAuditPieces(pieces []auditPiece, budget auditBudget) [][]auditPiece {
+	var slices [][]auditPiece
+	var used []auditBudget
 	for _, piece := range pieces {
-		if len(current) > 0 && !budget.fits(append(held[:len(held):len(held)], piece.files...)) {
-			flush()
+		size := auditBudgetOf(piece.files)
+		placed := false
+		for i := range slices {
+			if used[i].files+size.files <= budget.files && used[i].bytes+size.bytes <= budget.bytes {
+				slices[i] = append(slices[i], piece)
+				used[i].files += size.files
+				used[i].bytes += size.bytes
+				placed = true
+				break
+			}
 		}
-		current = append(current, piece)
-		held = append(held, piece.files...)
+		if !placed {
+			slices = append(slices, []auditPiece{piece})
+			used = append(used, size)
+		}
 	}
-	flush()
+	return slices
+}
+
+// fillAuditPieces fills each slice to the budget with the pieces' files in
+// order, cutting a piece where the slice is full.
+func fillAuditPieces(pieces []auditPiece, budget auditBudget) [][]auditPiece {
+	var slices [][]auditPiece
+	var used auditBudget
+	for _, piece := range pieces {
+		rest := piece.files
+		for len(rest) > 0 {
+			taken := 0
+			var bytes int64
+			for taken < len(rest) && used.files+taken+1 <= budget.files && used.bytes+bytes+rest[taken].bytes <= budget.bytes {
+				bytes += rest[taken].bytes
+				taken++
+			}
+			if taken == 0 || len(slices) == 0 {
+				// The slice is full, or there is none yet.
+				slices = append(slices, nil)
+				used = auditBudget{}
+				if taken == 0 {
+					continue
+				}
+			}
+			last := len(slices) - 1
+			slices[last] = append(slices[last], auditPiece{label: piece.label, module: piece.module, files: rest[:taken]})
+			used.files += taken
+			used.bytes += bytes
+			rest = rest[taken:]
+		}
+	}
 	return slices
 }
 
 var auditSlugUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 
+// auditSlugMax bounds the part of a slice name after its number.
+const auditSlugMax = 40
+
+// auditSlug is a name part made of lowercase letters, digits and dashes.
+func auditSlug(name string) string {
+	return strings.Trim(auditSlugUnsafe.ReplaceAllString(strings.ToLower(name), "-"), "-")
+}
+
+// auditSliceLabel is what a file is called in a slice's name: its module,
+// else its directory two levels deep, so a slice of `internal/` says which
+// part of it.
+func auditSliceLabel(piece auditPiece, file auditFile) string {
+	if piece.module != nil {
+		return piece.module.Name
+	}
+	dir := path.Dir(file.path)
+	if dir == "." {
+		return "root"
+	}
+	if parts := strings.Split(dir, "/"); len(parts) > 2 {
+		dir = strings.Join(parts[:2], "/")
+	}
+	return dir
+}
+
 // newAuditSlice names a slice after its position and the module or directory
-// that holds most of its bytes, and says which modules and directories it
-// covers.
-func newAuditSlice(number int, pieces []auditPiece, files []auditFile, verbose bool) auditSlice {
+// that holds most of its bytes, adding the next one when the first holds
+// less than half, and says which modules and directories it covers.
+func newAuditSlice(number int, pieces []auditPiece, verbose bool) auditSlice {
+	var files []auditFile
 	weight := map[string]int64{}
-	largest := pieces[0].label
+	var total int64
 	for _, piece := range pieces {
+		files = append(files, piece.files...)
 		for _, file := range piece.files {
-			weight[piece.label] += file.bytes
-		}
-		if weight[piece.label] > weight[largest] {
-			largest = piece.label
+			// An empty file still counts, so a slice of them gets a name.
+			weight[auditSliceLabel(piece, file)] += file.bytes + 1
+			total += file.bytes + 1
 		}
 	}
-	slug := strings.Trim(auditSlugUnsafe.ReplaceAllString(strings.ToLower(largest), "-"), "-")
-	if len(slug) > 40 {
-		slug = strings.Trim(slug[:40], "-")
+	labels := make([]string, 0, len(weight))
+	for label := range weight {
+		labels = append(labels, label)
+	}
+	sort.Slice(labels, func(i, j int) bool {
+		if weight[labels[i]] != weight[labels[j]] {
+			return weight[labels[i]] > weight[labels[j]]
+		}
+		return labels[i] < labels[j]
+	})
+	slug := auditSlug(labels[0])
+	if len(labels) > 1 && weight[labels[0]]*2 < total {
+		if next := auditSlug(labels[1]); next != "" && len(slug)+len("-and-")+len(next) <= auditSlugMax {
+			slug += "-and-" + next
+		}
+	}
+	if len(slug) > auditSlugMax {
+		slug = strings.Trim(slug[:auditSlugMax], "-")
 	}
 	if slug == "" {
 		slug = "files"
@@ -660,6 +799,7 @@ func newAuditSlice(number int, pieces []auditPiece, files []auditFile, verbose b
 		slice.paths = append(slice.paths, file.path)
 	}
 	sort.Strings(slice.paths)
+	slice.contents = auditContentsDigest(files)
 	slice.Directories = auditBreakdown(files, func(file auditFile) string {
 		parts := strings.Split(path.Dir(file.path), "/")
 		if len(parts) > 2 {
