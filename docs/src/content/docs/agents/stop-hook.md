@@ -44,7 +44,11 @@ judges a command line before any of it runs, and lets
 `slopcop override --reason "..." && git push` through when the latest review
 is of HEAD's tree, so the override approves exactly what the push sends; a line
 joined by `;` or a newline, or with another command between the override and
-the push, is refused, and the override has to run as its own command first. The Stop
+the push, is refused, and the override has to run as its own command first.
+A line that commits and then pushes, such as
+`git add -A && git commit -m "..." && git push`, is judged on the tree the
+commit will create when the gate can replay it exactly, and refused otherwise
+([Claude Code](/agents/claude-code/) lists the forms). The Stop
 hook itself remains hosted static-only; it does not run the local review.
 
 ## When it checks

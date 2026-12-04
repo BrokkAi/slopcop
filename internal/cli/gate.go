@@ -871,15 +871,21 @@ func gateTree(root string) error {
 	if err != nil {
 		return nil
 	}
+	return judgeTree(root, tree, "HEAD's tree "+tree)
+}
+
+// judgeTree allows a push of tree from the armed checkout root only when
+// tree has an approval ref. what names the tree in a message.
+func judgeTree(root, tree, what string) error {
 	reviewed, err := gitx.Run(root, "rev-parse", "--verify", "refs/slopcop/reviewed/"+tree)
 	if err == nil && reviewed == tree {
-		return treeReviewStands(root, tree, "HEAD's tree "+tree)
+		return treeReviewStands(root, tree, what)
 	}
 	if p, ok := pendingProposal(root, tree); ok {
 		accept := acceptCommandFor(root)
-		return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s has no passing slopcop check, and override %s proposed for it waits for the user (reason: %s). Ask the user to accept it by running `%s` (in Claude Code: `! %s`; never put `cd ... &&` after the !, which keeps slopcop from running); you cannot run it yourself. Then push", tree, root, p.ID, report.Printable(p.Reason), accept, accept)
+		return fmt.Errorf("slopcop: push blocked: %s in %s has no passing slopcop check, and override %s proposed for it waits for the user (reason: %s). Ask the user to accept it by running `%s` (in Claude Code: `! %s`; never put `cd ... &&` after the !, which keeps slopcop from running); you cannot run it yourself. Then push", what, root, p.ID, report.Printable(p.Reason), accept, accept)
 	}
-	return fmt.Errorf("slopcop: push blocked: HEAD's tree %s in %s has no passing slopcop check. The check approves exactly the content it saw: commit the checked state unchanged (or check the committed state), run `slopcop check` in %s until it approves the tree (see the slopcop skill), or for review findings that are wrong, or a static analyzer run that keeps failing, run `slopcop override --reason \"...\"` there, then push: as its own command, or joined to the push with && (`slopcop override --reason \"...\" && git push`). An agent that may not run it proposes one with `slopcop override --propose --reason \"...\"` for the user to accept", tree, root, root)
+	return fmt.Errorf("slopcop: push blocked: %s in %s has no passing slopcop check. The check approves exactly the content it saw: commit the checked state unchanged (or check the committed state), run `slopcop check` in %s until it approves the tree (see the slopcop skill), or for review findings that are wrong, or a static analyzer run that keeps failing, run `slopcop override --reason \"...\"` there, then push: as its own command, or joined to the push with && (`slopcop override --reason \"...\" && git push`). An agent that may not run it proposes one with `slopcop override --propose --reason \"...\"` for the user to accept", what, root, root)
 }
 
 // pendingProposal returns the newest proposed override for tree that waits
@@ -937,10 +943,13 @@ as when a release tags a merged commit, and any other needs its own tree
 checked. A shell command line that runs
 slopcop override --reason "..." joined by && to the push passes when the latest
 review is of HEAD's tree, since the override approves that tree before the
-push runs. A command line that runs git commit, or another git command that
-may move HEAD (merge, rebase, reset, pull, checkout), before it pushes is
-refused wherever the gate is armed: the hook runs before the line does, so
-it would judge the HEAD the line starts from. Run the push as its own
+push runs. The hook runs before the line does, so a line that commits and
+then pushes is judged on the tree the commit will create when the gate can
+replay it exactly: git add -A, -u or literal paths, then git commit or
+git commit -a with no paths, --amend or commit hooks, then a push of HEAD,
+all joined by &&. Any other command line that runs git commit, or another git
+command that may move HEAD (merge, rebase, reset, pull, checkout), before it
+pushes is refused wherever the gate is armed. Run the push as its own
 command. The hook reads its payload from stdin and blocks malformed input
 rather than allowing an unchecked push.`,
 		Args:          cobra.NoArgs,
@@ -1057,11 +1066,12 @@ func gateDecision(hook string, input gateInput) error {
 		}
 	}
 	// A line that commits, or otherwise moves HEAD, before it pushes would
-	// be judged on the HEAD it starts from, so it is refused wherever the
-	// gate guards the push, whatever that HEAD's approval.
+	// be judged on the HEAD it starts from. Where the gate guards the push,
+	// it judges instead the tree a commit it can follow will create, and
+	// refuses any other such line, whatever that HEAD's approval (#347).
 	if shellTools[input.ToolName] {
 		if mover := headMoverBeforePush(input.ToolInput.Command); mover != "" && slices.ContainsFunc(roots, gateArmed) {
-			return errors.New(commitThenPushText(mover))
+			return gateCommitThenPush(input.CWD, input.ToolInput.Command, roots, mover)
 		}
 	}
 	for _, target := range roots {

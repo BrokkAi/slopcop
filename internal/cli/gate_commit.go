@@ -136,7 +136,8 @@ func newBranchHere(sub string, args []string) bool {
 	return false
 }
 
-// commitThenPushText refuses a line that changes HEAD before it pushes.
-func commitThenPushText(mover string) string {
-	return fmt.Sprintf("slopcop: push blocked: this command line runs `%s` before it pushes, and the push gate judges the repository before the line runs, so it would judge HEAD as it was before `%s`, not what the push sends. Run the push as its own command: first the rest of the line, then, once `slopcop check` approves the committed tree, `git push` (or `gh pr create`) on its own", mover, mover)
+// commitThenPushText refuses a line that changes HEAD before it pushes, in a
+// way the gate cannot follow: why says how.
+func commitThenPushText(mover, why string) string {
+	return fmt.Sprintf("slopcop: push blocked: this command line runs `%s` before it pushes, and the push gate judges the repository before the line runs, so it would judge HEAD as it was before `%s`, not what the push sends. The gate judges the tree a commit on the line will create only when it can replay the line exactly (`git add` of -A, -u or literal paths, then `git commit` or `git commit -a` with no paths, --amend or hooks, then `git push` of HEAD, all joined by &&), and here %s. Run the push as its own command: first the rest of the line, then, once `slopcop check` approves the committed tree, `git push` (or `gh pr create`) on its own", mover, mover, why)
 }
