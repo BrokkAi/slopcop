@@ -94,10 +94,12 @@ type ReportReviewer struct {
 	Adapter        string `json:"adapter,omitempty"`
 	AdapterVersion string `json:"adapterVersion,omitempty"`
 	Model          string `json:"model,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	Status         Status `json:"status"`
-	DurationMs     *int64 `json:"durationMs,omitempty"`
-	ParseQuality   string `json:"parseQuality,omitempty"`
+	// ModelVersion is Reviewer.ModelVersion: what an alias Model stood for.
+	ModelVersion string `json:"modelVersion,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Status       Status `json:"status"`
+	DurationMs   *int64 `json:"durationMs,omitempty"`
+	ParseQuality string `json:"parseQuality,omitempty"`
 	// FindingCount is how many findings the CLI read in the reply, those cut
 	// from Findings and those a standing override left out included.
 	FindingCount int             `json:"findingCount"`
@@ -177,7 +179,7 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 	for i, r := range v.Reviewers[:min(len(v.Reviewers), maxReportReviewers)] {
 		row := ReportReviewer{
 			Position: i + 1, Family: r.Family, Adapter: r.Adapter, Model: r.Model,
-			Effort: r.Effort, Status: r.Status, Findings: []ReportFinding{},
+			ModelVersion: r.ModelVersion, Effort: r.Effort, Status: r.Status, Findings: []ReportFinding{},
 			Usage: reportUsage(r.Usage), Billing: r.Billing,
 		}
 		if row.Status == "" {

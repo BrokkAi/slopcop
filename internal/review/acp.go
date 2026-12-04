@@ -785,6 +785,7 @@ func (s *runner) prepare(root string, efforts ...string) error {
 		return fmt.Errorf("select model: %w", err)
 	}
 	s.result.Model = model
+	s.result.ModelVersion = aliasVersion(model, choices(modelOpt))
 	effortOptions := response.ConfigOptions
 	if len(effortOptions) == 0 {
 		effortOptions = session.ConfigOptions

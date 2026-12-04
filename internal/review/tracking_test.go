@@ -31,7 +31,7 @@ func TestBuildReportFromVerdicts(t *testing.T) {
 		Reviewers: []Reviewer{
 			{Name: "1-terra", Family: Terra, Adapter: "codex", Model: "gpt-terra-5", Effort: "high", Status: StatusFindings, Text: reply},
 			{Name: "2-flash", Family: Flash, Status: StatusFindings, Text: "I looked around and this seems off to me.\nSecond line."},
-			{Name: "3-haiku", Family: Haiku, Status: StatusClean, Text: CleanReply},
+			{Name: "3-haiku", Family: Haiku, Model: "haiku", ModelVersion: "5.5", Status: StatusClean, Text: CleanReply},
 			{Name: "fallback1-sol", Family: Sol, Status: StatusFailed, Error: "boom", StandsInFor: "1-terra"},
 		},
 	}
@@ -63,7 +63,14 @@ func TestBuildReportFromVerdicts(t *testing.T) {
 	if failed := report.Reviewers[3]; failed.Position != 4 || failed.Status != StatusFailed || failed.ParseQuality != "" {
 		t.Fatalf("fallback = %+v", failed)
 	}
+	// An alias goes with the version it stood for, which prices it later.
+	if haiku := report.Reviewers[2]; haiku.Model != "haiku" || haiku.ModelVersion != "5.5" {
+		t.Fatalf("haiku = %+v", haiku)
+	}
 	body, _ := json.Marshal(report)
+	if !strings.Contains(string(body), `"model":"haiku","modelVersion":"5.5"`) {
+		t.Fatalf("body = %s", body)
+	}
 	for _, never := range []string{"looked around", "boom", "actual user messages"} {
 		if strings.Contains(string(body), never) {
 			t.Fatalf("body holds %q: %s", never, body)

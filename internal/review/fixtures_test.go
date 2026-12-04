@@ -114,6 +114,22 @@ func TestBestClaudeModel(t *testing.T) {
 	}
 }
 
+// TestAliasVersion keeps what an alias stood for: Claude ACP lists "opus" as
+// "Opus 5.5", and a value that names its own version needs nothing kept.
+func TestAliasVersion(t *testing.T) {
+	options := []acp.SessionConfigSelectOption{
+		{Value: "default", Name: "Default (recommended)"},
+		{Value: "opus", Name: "Opus 5.5"},
+		{Value: "sonnet", Name: "Sonnet"},
+		{Value: "claude-opus-4-6", Name: "Opus 4.6"},
+	}
+	for value, want := range map[string]string{"opus": "5.5", "sonnet": "", "default": "", "claude-opus-4-6": "", "haiku": ""} {
+		if got := aliasVersion(value, options); got != want {
+			t.Errorf("%s: %q, want %q", value, got, want)
+		}
+	}
+}
+
 func TestFamilyOfRejectsOtherModels(t *testing.T) {
 	for _, m := range []string{"gpt-6-astra", "gpt-6-luna", "deepseek-v4-pro", "gpt-6-solar", "claude-haikuish", "claude-sonnetish", "opus-5", "claude-opus-4.6-fast", "claude-sonnet-5.5-fast"} {
 		if f, ok := FamilyOf(m); ok {

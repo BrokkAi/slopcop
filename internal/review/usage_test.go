@@ -427,25 +427,31 @@ func TestListPriceIsOfTheModelThatRan(t *testing.T) {
 	}
 	usage := &Usage{Prompts: 1, InputTokens: 1_000_000, OutputTokens: 100_000}
 	for _, tc := range []struct {
-		family Family
-		model  string
-		price  string
-		usd    float64
+		family  Family
+		model   string
+		version string
+		price   string
+		usd     float64
 	}{
-		{Haiku, "claude-haiku-5-5", "haiku 5.5", 0.10 + 0.05},
-		{Haiku, "claude-haiku-4.5", "haiku 4.5", 1 + 0.5},
-		{Sonnet, "claude-sonnet-4-6", "sonnet 4.6", 3 + 1.5},
-		{Sol, "gpt-6.2-sol", "sol 6.2", 2 + 1},
+		// An alias is priced as the version it stood for when it ran, and
+		// an id that names its own version is priced as that one.
+		{Sonnet, "sonnet", "4.6", "sonnet 4.6", 3 + 1.5},
+		{Sonnet, "claude-sonnet-5", "4.6", "sonnet 5", 2 + 1},
+		{Sonnet, "sonnet", "6", "", 0},
+		{Haiku, "claude-haiku-5-5", "", "haiku 5.5", 0.10 + 0.05},
+		{Haiku, "claude-haiku-4.5", "", "haiku 4.5", 1 + 0.5},
+		{Sonnet, "claude-sonnet-4-6", "", "sonnet 4.6", 3 + 1.5},
+		{Sol, "gpt-6.2-sol", "", "sol 6.2", 2 + 1},
 		// An id with no version is the adapter's current model.
-		{Flash, "deepseek-flash", "flash 4.1", 0.02 + 0.02},
-		{Sonnet, "sonnet", "sonnet 5.5", 2 + 1},
-		{Ollama, "ollama/qwen3:8b", "ollama", 0},
+		{Flash, "deepseek-flash", "", "flash 4.1", 0.02 + 0.02},
+		{Sonnet, "sonnet", "", "sonnet 5.5", 2 + 1},
+		{Ollama, "ollama/qwen3:8b", "", "ollama", 0},
 		// No listed price for this generation: no figure.
-		{Haiku, "claude-haiku-6", "", 0},
-		{Terra, "gpt-6.10-terra", "", 0},
-		{Kimi, "kimi-k3", "", 0},
+		{Haiku, "claude-haiku-6", "", "", 0},
+		{Terra, "gpt-6.10-terra", "", "", 0},
+		{Kimi, "kimi-k3", "", "", 0},
 	} {
-		c := (Reviewer{Family: tc.family, Model: tc.model, Usage: usage}).price(nil)
+		c := (Reviewer{Family: tc.family, Model: tc.model, ModelVersion: tc.version, Usage: usage}).price(nil)
 		if tc.price == "" {
 			if c != nil {
 				t.Errorf("%s: %+v, want no figure", tc.model, c)
@@ -471,18 +477,18 @@ func fixedListPrices(t *testing.T) {
 	live := listPrices
 	t.Cleanup(func() { listPrices = live })
 	listPrices = []ListedPrice{
-		{Terra, "6.1", Price{Input: 1, CachedRead: dollars(0.05), CachedWrite: dollars(1.25), Output: 5}},
-		{Terra, "5.6", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 12}},
-		{Sol, "6.2", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
-		{Sol, "6.1", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
-		{Flash, "4.1", Price{Input: 0.02, CachedRead: dollars(0.001), Output: 0.20}},
-		{Haiku, "5.5", Price{Input: 0.10, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.50}},
-		{Haiku, "4.5", Price{Input: 1, CachedRead: dollars(0.10), CachedWrite: dollars(1.25), Output: 5}},
-		{Sonnet, "5.5", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
-		{Sonnet, "5", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
-		{Sonnet, "4.6", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
-		{Opus, "5.5", Price{Input: 4, CachedRead: dollars(0.20), CachedWrite: dollars(5), Output: 20}},
-		{Ollama, "", Price{}},
+		{Terra, "6.1", "", Price{Input: 1, CachedRead: dollars(0.05), CachedWrite: dollars(1.25), Output: 5}},
+		{Terra, "5.6", "", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 12}},
+		{Sol, "6.2", "", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+		{Sol, "6.1", "", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+		{Flash, "4.1", "", Price{Input: 0.02, CachedRead: dollars(0.001), Output: 0.20}},
+		{Haiku, "5.5", "", Price{Input: 0.10, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.50}},
+		{Haiku, "4.5", "", Price{Input: 1, CachedRead: dollars(0.10), CachedWrite: dollars(1.25), Output: 5}},
+		{Sonnet, "5.5", "", Price{Input: 2, CachedRead: dollars(0.10), CachedWrite: dollars(2.50), Output: 10}},
+		{Sonnet, "5", "", Price{Input: 2, CachedRead: dollars(0.20), CachedWrite: dollars(2.50), Output: 10}},
+		{Sonnet, "4.6", "", Price{Input: 3, CachedRead: dollars(0.30), CachedWrite: dollars(3.75), Output: 15}},
+		{Opus, "5.5", "", Price{Input: 4, CachedRead: dollars(0.20), CachedWrite: dollars(5), Output: 20}},
+		{Ollama, "", "", Price{}},
 	}
 }
 
@@ -504,6 +510,11 @@ func TestListPrices(t *testing.T) {
 				t.Errorf("a local model is not free: %+v", l)
 			}
 			continue
+		}
+		// The service prices a stored review of an alias as the newest
+		// generation listed by the review's day.
+		if _, err := time.Parse(time.DateOnly, l.Since); err != nil {
+			t.Errorf("%s: listed since %q, not a day", l.Name(), l.Since)
 		}
 		p := l.Price
 		if p.Check() != nil || p.Input <= 0 || p.Output <= 0 || p.Request != 0 {
@@ -533,7 +544,7 @@ func TestListPrices(t *testing.T) {
 		}
 	}
 	// The Kimi reviewer runs one model, and its price is found by that id.
-	if l, ok := listPrice(Kimi, kimiModel); !ok || l.Version != modelVersion(kimiModel) {
+	if l, ok := listPrice(Kimi, modelVersion(kimiModel)); !ok || l.Version != modelVersion(kimiModel) {
 		t.Errorf("%s has no list price: %+v", kimiModel, l)
 	}
 	// The reviewers of these choose among models at different prices.

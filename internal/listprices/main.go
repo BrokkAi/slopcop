@@ -14,6 +14,13 @@
 // A generation the vendor has retired keeps the price the table last had for
 // it while the source still lists the model, and leaves the table after.
 //
+// Each generation also records the day the source first listed it, the
+// earliest of its models' dates, and keeps the earliest day the table ever
+// had for it when the source drops the model that gave it. A reviewer that ran on an adapter's alias
+// for the family's current model, such as "opus", names no version, and the
+// service prices a stored review of one as the newest generation listed by
+// the review's day, so a later release does not reprice it.
+//
 // The file is written only when a price or a generation changed, so its date
 // is the day of the last change. Nothing is written, and the command fails,
 // when a family's newest model or its vendor's endpoint is missing, a price
@@ -236,6 +243,26 @@ type generation struct {
 	// listed last first. Only DeepSeek lists more than one, a release under
 	// each of its dates.
 	ids []string
+	// since is the day the source first listed one of the models, empty
+	// when it gives no date.
+	since string
+}
+
+// day is the UTC day of a source's model date, which counts seconds since
+// 1970; empty for none.
+func day(created int64) string {
+	if created <= 0 {
+		return ""
+	}
+	return time.Unix(created, 0).UTC().Format(time.DateOnly)
+}
+
+// earlier is the earlier of two days, either of which may be empty.
+func earlier(a, b string) string {
+	if a == "" || b != "" && b < a {
+		return b
+	}
+	return a
 }
 
 // newer orders versions such as "6.10" and "6.9" by their numbers.
@@ -257,10 +284,11 @@ func newer(a, b string) int {
 func generations(f family, models []model) ([]generation, error) {
 	prefix := f.vendor + "/"
 	if pinned, ok := review.PinnedModel(f.name); ok {
-		if !slices.ContainsFunc(models, func(m model) bool { return m.ID == prefix+pinned }) {
+		at := slices.IndexFunc(models, func(m model) bool { return m.ID == prefix+pinned })
+		if at < 0 {
 			return nil, fmt.Errorf("%s: the source does not list %s%s, the model the reviewer runs", f.name, prefix, pinned)
 		}
-		return []generation{{review.ModelVersion(pinned), []string{pinned}}}, nil
+		return []generation{{review.ModelVersion(pinned), []string{pinned}, day(models[at].Created)}}, nil
 	}
 	var plain []model
 	odd := ""
@@ -309,9 +337,10 @@ func generations(f family, models []model) ([]generation, error) {
 		version := review.ModelVersion(m.ID)
 		if n := len(out); n > 0 && out[n-1].version == version {
 			out[n-1].ids = append(out[n-1].ids, m.ID)
+			out[n-1].since = earlier(out[n-1].since, day(m.Created))
 			continue
 		}
-		out = append(out, generation{version, []string{m.ID}})
+		out = append(out, generation{version, []string{m.ID}, day(m.Created)})
 	}
 	return out, nil
 }
@@ -455,7 +484,7 @@ func (s source) price(ctx context.Context, f family, g generation) (row, error) 
 		if errors.Is(err, errNotSold) {
 			continue
 		}
-		return row{review.ListedPrice{Family: f.name, Version: g.version, Price: price}, id}, err
+		return row{review.ListedPrice{Family: f.name, Version: g.version, Since: g.since, Price: price}, id}, err
 	}
 	return row{}, fmt.Errorf("%s %s (%s): %w", f.name, g.version, strings.Join(g.ids, ", "), errNotSold)
 }
@@ -477,9 +506,18 @@ func find(table []review.ListedPrice, f review.Family, version string) (review.L
 // acceptance is given to one run. The text is only searched, never compiled.
 type proposal string
 
-// prices says whether the proposal gives a generation exactly this price.
+// prices says whether the proposal gives a generation exactly this price,
+// whatever day it says the generation was first listed: the day does not
+// need a person's acceptance, and a proposal from before the days were
+// recorded has none.
 func (p proposal) prices(l review.ListedPrice) bool {
-	return strings.Contains(string(p), "\n\t"+entry(l)+"\n")
+	start := fmt.Sprintf("\t{%q, %q, ", string(l.Family), l.Version)
+	for _, line := range strings.Split(string(p), "\n") {
+		if strings.HasPrefix(line, start) && strings.HasSuffix(line, " "+priceLiteral(l)+"},") {
+			return true
+		}
+	}
+	return false
 }
 
 // lists says whether the proposal has a generation at all.
@@ -525,6 +563,7 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			// is made up from the other hosts'.
 			if errors.Is(err, errNotSold) && i > 0 {
 				if kept, ok := find(last, f.name, g.version); ok {
+					kept.Since = earlier(kept.Since, g.since)
 					rows = append(rows, row{ListedPrice: kept})
 				}
 				continue
@@ -545,6 +584,12 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			if err != nil {
 				errs = append(errs, err)
 				continue
+			}
+			// A generation keeps the first day it was ever listed: the
+			// source may drop the model that gave it, and a stored review of
+			// an alias from before would then be priced as an older one.
+			if before, ok := find(last, f.name, g.version); ok {
+				r.Since = earlier(r.Since, before.Since)
 			}
 			rows = append(rows, r)
 		}
@@ -568,9 +613,10 @@ func render(date string, table []review.ListedPrice) ([]byte, error) {
 // tokens, of each generation of a family a reviewer may run on: the newest
 // first, which is the one the family's own adapter reviews on, then the older
 // ones another adapter, such as Copilot, may still offer. Generations differ
-// in price, so one's price is never used for another. A model on the user's
-// own machine costs nothing. Gemini and Grok are left out: their reviewers
-// choose among models that cost different amounts.
+// in price, so one's price is never used for another. Since is the day the
+// source first listed a generation. A model on the user's own machine costs
+// nothing. Gemini and Grok are left out: their reviewers choose among models
+// that cost different amounts.
 `)
 	b.WriteString("var listPrices = []ListedPrice{\n")
 	for _, l := range table {
@@ -583,6 +629,11 @@ func render(date string, table []review.ListedPrice) ([]byte, error) {
 // entry is a generation's line of the table, as gofmt leaves it but for the
 // indent.
 func entry(l review.ListedPrice) string {
+	return fmt.Sprintf("{%q, %q, %q, %s},", string(l.Family), l.Version, l.Since, priceLiteral(l))
+}
+
+// priceLiteral is the Price literal of an entry.
+func priceLiteral(l review.ListedPrice) string {
 	var parts []string
 	if l.Price.String() != (review.Price{}).String() {
 		parts = append(parts, "Input: "+number(l.Price.Input))
@@ -594,7 +645,7 @@ func entry(l review.ListedPrice) string {
 		}
 		parts = append(parts, "Output: "+number(l.Price.Output))
 	}
-	return fmt.Sprintf("{%q, %q, Price{%s}},", string(l.Family), l.Version, strings.Join(parts, ", "))
+	return "Price{" + strings.Join(parts, ", ") + "}"
 }
 
 // changes lists what differs from the last table, as Markdown for a pull
@@ -608,6 +659,8 @@ func changes(rows []row, last []review.ListedPrice) string {
 			fmt.Fprintf(&b, "- `%s`: new, `%s` (`%s`)\n", r.Name(), r.Price, r.model)
 		case was.Price.String() != r.Price.String():
 			fmt.Fprintf(&b, "- `%s`: `%s`, was `%s` (`%s`)\n", r.Name(), r.Price, was.Price, r.model)
+		case was.Since != r.Since:
+			fmt.Fprintf(&b, "- `%s`: listed since `%s`, was `%s` (`%s`)\n", r.Name(), r.Since, was.Since, r.model)
 		}
 	}
 	for _, l := range last {

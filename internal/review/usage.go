@@ -257,7 +257,13 @@ type ListedPrice struct {
 	// Version is the model's version as its id gives it, such as "5.5".
 	// Empty for a family whose every model costs the same.
 	Version string
-	Price   Price
+	// Since is the day the vendor's models first listed this generation,
+	// such as "2026-11-24", and empty when the source gave none. The
+	// service prices a stored review whose model id names no version, an
+	// adapter's alias for the family's current model, as the newest
+	// generation listed by the review's day.
+	Since string
+	Price Price
 }
 
 // Name is how a cost names the entry, such as "sonnet 5.5".
@@ -297,13 +303,21 @@ func modelVersion(model string) string {
 	return strings.Join(parts, ".")
 }
 
+// version is the version of the model a reviewer ran: the one its model id
+// names, else the one the adapter's alias stood for, else empty.
+func (r Reviewer) version() string {
+	if v := modelVersion(r.Model); v != "" {
+		return v
+	}
+	return r.ModelVersion
+}
+
 // listPrice is the built-in price of the model a reviewer ran: its family's,
-// for the version the model id names. An id that names no version is the
-// adapter's name for the family's current model, priced as the newest listed.
-// A version with no listed price has none: another generation's price would
-// be a guess, and generations of one family have differed tenfold.
-func listPrice(f Family, model string) (ListedPrice, bool) {
-	version := modelVersion(model)
+// for the model's version. A model of no known version is the adapter's
+// alias for the family's current model, priced as the newest listed. A
+// version with no listed price has none: another generation's price would be
+// a guess, and generations of one family have differed tenfold.
+func listPrice(f Family, version string) (ListedPrice, bool) {
 	for _, l := range listPrices {
 		if l.Family == f && (version == "" || l.Version == "" || l.Version == version) {
 			return l, true
@@ -366,7 +380,7 @@ func (r Reviewer) price(configured PriceTable) *Cost {
 	if u.Unreported == u.Prompts || r.Model == copilotAuto {
 		return nil
 	}
-	if l, ok := listPrice(r.Family, r.Model); ok {
+	if l, ok := listPrice(r.Family, r.version()); ok {
 		return &Cost{USD: l.Price.usd(*u), Source: CostList, Price: l.Name(), Partial: u.Unreported > 0 || u.Partial}
 	}
 	return nil

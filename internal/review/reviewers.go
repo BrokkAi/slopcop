@@ -180,7 +180,7 @@ func (p *panel) review(name string, f Family, s *runner, startErr error) Reviewe
 			r.Adapter = first.Adapter
 		}
 		if r.Model == "" {
-			r.Model = first.Model
+			r.Model, r.ModelVersion = first.Model, first.ModelVersion
 		}
 	}
 	r.Status = parseVerdict(r)

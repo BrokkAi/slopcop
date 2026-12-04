@@ -227,6 +227,23 @@ func bestModel(f Family, options []acp.SessionConfigSelectOption) (string, bool)
 	return best, best != ""
 }
 
+// aliasVersion is the version a model value that names none stands for, as
+// the adapter's list names the option: Claude Code lists "opus" as "Opus
+// 5.5". It is kept with the reviewer, since the alias will stand for a newer
+// model later. Empty when the value names its own version, or the option's
+// name gives none.
+func aliasVersion(value string, options []acp.SessionConfigSelectOption) string {
+	if modelVersion(value) != "" {
+		return ""
+	}
+	for _, o := range options {
+		if string(o.Value) == value {
+			return modelVersion(o.Name)
+		}
+	}
+	return ""
+}
+
 func reviewerMode(f Family) (string, string) {
 	// Grok has no mode option; its profile and sandbox restrict it instead.
 	if f == Grok {
