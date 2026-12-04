@@ -12,14 +12,17 @@
 // Every generation of a family that the vendor still sells gets a price, the
 // newest first, since a reviewer is priced as the version its model id names.
 // A generation the vendor has retired keeps the price the table last had for
-// it while the source still lists the model, and leaves the table after.
+// it, whether or not the source still lists the model, so a stored review of
+// an alias from its time keeps its price. Only a family's newest, when its
+// vendor withdraws it and a person accepts that, leaves the table.
 //
 // Each generation also records the day the source first listed it, the
 // earliest of its models' dates, and keeps the earliest day the table ever
-// had for it when the source drops the model that gave it. A reviewer that ran on an adapter's alias
-// for the family's current model, such as "opus", names no version, and the
-// service prices a stored review of one as the newest generation listed by
-// the review's day, so a later release does not reprice it.
+// had for it when the source drops the model that gave it. A reviewer that
+// ran on an adapter's alias for the family's current model, such as "opus",
+// names no version, and the service prices a stored review of one as the
+// newest generation listed by the review's day, so a later release does not
+// reprice it.
 //
 // The file is written only when a price or a generation changed, so its date
 // is the day of the last change. Nothing is written, and the command fails,
@@ -554,6 +557,7 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			errs = append(errs, fmt.Errorf("%s: the source's newest is %s, older than %s priced before; if the vendor withdrew it, run again with -accept %s", f.name, all[0].ids[0], last[was].Name(), f.name))
 			continue
 		}
+		start := len(rows)
 		for i, g := range all {
 			r, err := s.price(ctx, f, g)
 			// A vendor stops selling an old generation; the newest it must
@@ -593,6 +597,18 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			}
 			rows = append(rows, r)
 		}
+		// A generation the source no longer lists at all stays with the last
+		// price and day the table had for it: a stored review of an alias
+		// from its time is priced as it, not as an older one. One newer than
+		// the source's newest was withdrawn, which a person accepted above,
+		// and leaves the table.
+		for _, l := range last {
+			listed := slices.ContainsFunc(all, func(g generation) bool { return g.version == l.Version })
+			if l.Family == f.name && !listed && newer(l.Version, all[0].version) < 0 {
+				rows = append(rows, row{ListedPrice: l})
+			}
+		}
+		slices.SortStableFunc(rows[start:], func(a, b row) int { return newer(b.Version, a.Version) })
 	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
