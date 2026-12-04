@@ -161,6 +161,18 @@ func TestReadRecordedSample(t *testing.T) {
 		t.Fatalf("a price an open proposal holds was refused: %v", err)
 	}
 	sameRows(t, rows, sample)
+	// The day a generation was first listed is no price: a proposal that
+	// gives another day, or none, as one from before the days did, still
+	// holds the accepted price.
+	for _, day := range []string{`"2026-01-01", `, ""} {
+		redated := strings.Replace(string(file), `"4.1", "2026-09-10", `, `"4.1", `+day, 1)
+		if redated == string(file) {
+			t.Fatal("the sample table has no dated flash line")
+		}
+		if _, err = read(context.Background(), s, typed, nil, proposal(redated)); err != nil {
+			t.Fatalf("a proposal with another day refused its price: %v", err)
+		}
+	}
 	other := strings.Replace(string(file), "Input: 0.3, CachedRead: dollars(0.006)", "Input: 0.6, CachedRead: dollars(0.006)", 1)
 	if other == string(file) {
 		t.Fatal("the sample table has no flash line to change")

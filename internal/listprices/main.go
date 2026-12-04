@@ -506,9 +506,18 @@ func find(table []review.ListedPrice, f review.Family, version string) (review.L
 // acceptance is given to one run. The text is only searched, never compiled.
 type proposal string
 
-// prices says whether the proposal gives a generation exactly this price.
+// prices says whether the proposal gives a generation exactly this price,
+// whatever day it says the generation was first listed: the day does not
+// need a person's acceptance, and a proposal from before the days were
+// recorded has none.
 func (p proposal) prices(l review.ListedPrice) bool {
-	return strings.Contains(string(p), "\n\t"+entry(l)+"\n")
+	start := fmt.Sprintf("\t{%q, %q, ", string(l.Family), l.Version)
+	for _, line := range strings.Split(string(p), "\n") {
+		if strings.HasPrefix(line, start) && strings.HasSuffix(line, " "+priceLiteral(l)+"},") {
+			return true
+		}
+	}
+	return false
 }
 
 // lists says whether the proposal has a generation at all.
@@ -620,6 +629,11 @@ func render(date string, table []review.ListedPrice) ([]byte, error) {
 // entry is a generation's line of the table, as gofmt leaves it but for the
 // indent.
 func entry(l review.ListedPrice) string {
+	return fmt.Sprintf("{%q, %q, %q, %s},", string(l.Family), l.Version, l.Since, priceLiteral(l))
+}
+
+// priceLiteral is the Price literal of an entry.
+func priceLiteral(l review.ListedPrice) string {
 	var parts []string
 	if l.Price.String() != (review.Price{}).String() {
 		parts = append(parts, "Input: "+number(l.Price.Input))
@@ -631,7 +645,7 @@ func entry(l review.ListedPrice) string {
 		}
 		parts = append(parts, "Output: "+number(l.Price.Output))
 	}
-	return fmt.Sprintf("{%q, %q, %q, Price{%s}},", string(l.Family), l.Version, l.Since, strings.Join(parts, ", "))
+	return "Price{" + strings.Join(parts, ", ") + "}"
 }
 
 // changes lists what differs from the last table, as Markdown for a pull
