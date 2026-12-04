@@ -274,7 +274,7 @@ lets the tree through. A review that read only part of the change, as when the
 branch merged in upstream changes that only the static check was to read, or
 that had nothing to read, approves nothing. With a clean review `status` is `skipped`; with review findings it is
 `findings`, with `"staticStatus": "skipped"`, and the check exits `1` (under
-`--fail-on never`, `0`).
+`--fail-on never`, `0` when the review completed).
 
 A static-only check has no review to fall back on. It exits `0` with
 `"status": "skipped"` and `"approved": false`, because nothing checked the
