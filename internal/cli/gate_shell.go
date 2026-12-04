@@ -179,6 +179,11 @@ func parseShell(src string, pipe bool) ([]*shellCmd, error) {
 type cmdCollector struct {
 	src  string
 	cmds []*shellCmd
+	// vars are the uses of variables the line fixes to a literal (see
+	// literalVars), which words render as their values while literal is
+	// set.
+	vars    map[*syntax.ParamExp]string
+	literal bool
 }
 
 // text is the source of a node.
@@ -502,6 +507,14 @@ func (c *cmdCollector) parts(b *strings.Builder, parts []syntax.WordPart, quoted
 				dyn = true
 			}
 		default:
+			if pe, ok := p.(*syntax.ParamExp); ok && c.literal {
+				// Unquoted, a value with a blank would split into
+				// words.
+				if v, ok := c.vars[pe]; ok && (quoted || !strings.ContainsAny(v, " \t\n")) {
+					b.WriteString(v)
+					break
+				}
+			}
 			// $x, $(...), $((...)), <(...), an extended glob.
 			b.WriteString(c.text(p))
 			switch p.(type) {
