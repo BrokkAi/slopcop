@@ -3289,7 +3289,10 @@ func TestFailedStaticHalfStillRefusesAnOverride(t *testing.T) {
 		_, _ = w.Write([]byte(`{"code":"service_unavailable","message":"The service is unavailable.","remedy":"Retry.","retryable":true}`))
 	}))
 	defer server.Close()
-	_, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms")
+	// The 503 comes back at once, so the timeout only has to outlast the
+	// request: at 50ms a slow runner ran out first and left the static half
+	// pending, not failed.
+	_, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "30s")
 	if strings.Contains(stderr, "slopcop override") {
 		t.Errorf("an unavailable service offers an override: %s", stderr)
 	}
