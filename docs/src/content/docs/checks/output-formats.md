@@ -185,7 +185,8 @@ repository prints `{"status": "skipped", "code": "repository_not_enabled",
 "state": …, "repository": …, "message": …}` and exits `0`, because it sent
 nothing. A check in a workspace with no checks left prints `{"status":
 "skipped", "code": "no_checks_left", "state": "out-of-checks", "repository": …,
-"message": …, "remedy": …, "topUpUrl": …}` with the `review` beside it;
+"message": …, "remedy": …}`, plus `topUpUrl` when the service sent one and the
+`review` beside it in `both` mode;
 `status` is `findings`, with `"staticStatus": "skipped"`, when the review found
 something. See [Exit codes](/checks/exit-codes/#a-workspace-with-no-checks-left).
 

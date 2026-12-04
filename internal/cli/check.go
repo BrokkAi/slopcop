@@ -355,7 +355,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if outOfChecks(static) {
 		// Said once the review has ended, so the line claims a review only
 		// when one finished.
-		static.skipped.Message = noChecksLeftMessage(mode != modeStatic && (verdict.Status == review.StatusClean || verdict.Status == review.StatusFindings))
+		static.skipped.Message = noChecksLeftMessage(mode, mode != modeStatic && (verdict.Status == review.StatusClean || verdict.Status == review.StatusFindings))
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
 	}
 	// A review-only check approves nothing where the static half could have
@@ -1002,19 +1002,22 @@ func noChecksLeftOutcome(repoURL string, refusal *service.Error) staticOutcome {
 	}
 	return staticOutcome{status: "skipped", skipped: &report.Skipped{
 		Code: report.NoChecksLeftCode, State: "out-of-checks", Repository: repoURL,
-		Message: noChecksLeftMessage(false), Remedy: remedy, TopUpURL: topUp,
+		Message: noChecksLeftMessage(modeStatic, false), Remedy: remedy, TopUpURL: topUp,
 	}}
 }
 
 // noChecksLeftMessage says the static half was skipped for a workspace out
 // of checks, and whether a local review that finished checked the change all
 // the same.
-func noChecksLeftMessage(reviewed bool) string {
+func noChecksLeftMessage(mode string, reviewed bool) string {
 	message := "Your SlopCop workspace has no checks left, so the static check was skipped."
 	if reviewed {
 		return message + " The local review still ran, and its result is this check's result."
 	}
-	return message + " No local review finished, so nothing checked this change."
+	if mode == modeStatic {
+		return message + " No local review runs in static mode, so nothing checked this change."
+	}
+	return message + " The local review did not complete, so the change is not checked."
 }
 
 // outOfChecks says the static half was skipped because the workspace has no
