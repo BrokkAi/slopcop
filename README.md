@@ -1038,10 +1038,14 @@ refusal (`auth_required`, `auth_expired`, `account_required`,
 so a script can stop instead of retrying, and `2` otherwise. A check the
 service refuses because the workspace has no checks or credits left
 (`insufficient_credits`) is not a failure: `slopcop check` reports the static
-half as skipped, with `"status": "skipped"`, `"code": "no_checks_left"`,
+half as skipped, with `"code": "no_checks_left"`,
 `"state": "out-of-checks"`, a `remedy`, and `topUpUrl` when the service sent one, and says
 so on stderr and in the text report. The local review still runs and decides
-the exit code, and a passing review approves the tree for push; in `static`
+the exit code. `status` is `skipped` beside a clean review and `findings` (with
+`"staticStatus": "skipped"`) beside review findings. A clean review of the
+whole change approves the tree for push; one that read only part of it, as
+after merging upstream changes only the static check was to read, does not.
+In `static`
 mode the check exits `0` and approves nothing. `slopcop audit`, which is static
 only, still fails with `insufficient_credits` and exits `4`. The CLI refuses a
 check of a repository the workspace has disabled locally, as
