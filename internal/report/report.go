@@ -1484,13 +1484,23 @@ func writePendingBase(w io.Writer, pending service.Pending, format string, optio
 	}
 }
 
-// Skipped is a check the CLI did not send because the repository is inactive
-// or no changed files remain in scope. Nothing was checked; it is not a pass.
+// NoChecksLeftCode is the skip of a static check the service refused because
+// the workspace has no checks or credits left to pay for it.
+const NoChecksLeftCode = "no_checks_left"
+
+// Skipped is a static check that did not run: the CLI did not send it because
+// the repository is inactive or no changed files remain in scope, or the
+// service refused it because the workspace is out of checks. Nothing was
+// checked statically; it is not a pass.
 type Skipped struct {
 	Code       string
 	State      string
 	Repository string
 	Message    string
+	// Remedy says what to do about the skip, for one a person can clear.
+	Remedy string
+	// TopUpURL is where to add checks or upgrade, when the service named it.
+	TopUpURL string
 	// Exclusions is set on a check whose every changed file .bifrostignore
 	// or [check] exclude keeps out of checks: what the CLI found locally,
 	// with OnlyExcluded set, in the shape the service reports it.
@@ -1511,6 +1521,10 @@ type skippedReport struct {
 	State         string        `json:"state"`
 	Repository    string        `json:"repository"`
 	Message       string        `json:"message"`
+	// Remedy and TopUpURL are set on a skip a person can clear, such as a
+	// workspace out of checks.
+	Remedy   string `json:"remedy,omitempty"`
+	TopUpURL string `json:"topUpUrl,omitempty"`
 	// EmptyChange marks a skip with nothing left to send.
 	EmptyChange bool `json:"emptyChange,omitempty"`
 	// Exclusions is set when every changed file was excluded from checks.
@@ -1540,6 +1554,8 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 			State:         skipped.State,
 			Repository:    skipped.Repository,
 			Message:       skipped.Message,
+			Remedy:        skipped.Remedy,
+			TopUpURL:      skipped.TopUpURL,
 			EmptyChange:   options.EmptyChange,
 			Exclusions:    skipped.Exclusions,
 			SkillUpdated:  options.SkillUpdated,
@@ -1552,7 +1568,7 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 				ExecutionSuccessful: false,
 				ToolExecutionNotifications: []sarifNotification{{
 					Level:      "note",
-					Message:    sarifMessage{Text: skipped.Message},
+					Message:    sarifMessage{Text: skippedText(skipped)},
 					Descriptor: &sarifDescriptor{ID: skipped.Code},
 					Properties: map[string]any{"slopcop.state": skipped.State},
 				}},
@@ -1564,11 +1580,22 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 	}
 }
 
+// skippedText is a skip's message and, when it has one, its remedy.
+func skippedText(skipped Skipped) string {
+	if skipped.Remedy == "" {
+		return skipped.Message
+	}
+	return skipped.Message + " " + skipped.Remedy
+}
+
 // skippedProperties are a skipped run's SARIF properties: its status, and
 // for a change every file of which is excluded, the same slopcop.onlyExcluded
 // and slopcop.exclusions a service report carries.
 func skippedProperties(skipped Skipped) map[string]any {
 	properties := map[string]any{"slopcop.status": "skipped"}
+	if skipped.TopUpURL != "" {
+		properties["slopcop.topUpUrl"] = skipped.TopUpURL
+	}
 	if skipped.Exclusions != nil {
 		properties["slopcop.onlyExcluded"] = skipped.Exclusions.OnlyExcluded
 		properties["slopcop.exclusions"] = skipped.Exclusions
@@ -2227,6 +2254,13 @@ func WritePending(w io.Writer, pending service.Pending, format string, options O
 // WriteSkipped renders a skipped static check and optional review.
 func WriteSkipped(w io.Writer, skipped Skipped, format string, options Options) error {
 	if format == "" || format == FormatHuman {
+		// The other skips say why on stderr alone, as an automatic path
+		// asked. This one a person has to act on, so the report says it too.
+		if skipped.Code == NoChecksLeftCode {
+			if _, err := fmt.Fprintf(w, "Static check: skipped\n%s\n", printable(skippedText(skipped))); err != nil {
+				return err
+			}
+		}
 		return writeHumanOmittedAndReview(w, options)
 	}
 	return writeSkippedBase(w, skipped, format, options)

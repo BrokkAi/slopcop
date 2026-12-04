@@ -21,7 +21,7 @@ completed.
 | `incomplete` | The change has no new finding, but some rule could not answer for the changed files, or the analysis failed. Neither a pass nor a fault in the code. Exit `2`. |
 | `pending` | Not a result yet: the check was still running when `--timeout` ran out. Run the same check again. Exit `3`. |
 | `failed` | The service refused or could not run the check. Carries a `code`, `message`, and `remedy`. Exit `4` when only a person can clear it, `2` otherwise. |
-| `skipped` | The CLI sent nothing, so this is not a check result. Carries a `code`: `repository_not_enabled` when `--if-enabled` found the repository disabled or past the active limit (with the repository and its state); `all_files_excluded` when `.bifrostignore` or `[check] exclude` keeps every changed file out of checks (with `exclusions.onlyExcluded`, and approved for push); `all_files_omitted` when the size filter omitted every changed file (not approved). Exit `0`. |
+| `skipped` | The static check did not run, so this is not a static result. Carries a `code`: `no_checks_left` when the workspace has no checks left (with a `remedy` and `topUpUrl`; the local review still ran and decides `approved`); `repository_not_enabled` when `--if-enabled` found the repository disabled or past the active limit (with the repository and its state); `all_files_excluded` when `.bifrostignore` or `[check] exclude` keeps every changed file out of checks (with `exclusions.onlyExcluded`, and approved for push); `all_files_omitted` when the size filter omitted every changed file (not approved). Exit `0`. |
 
 The CLI merges static and review statuses. Top-level JSON `status` matches
 the exit code, except that new findings below `--fail-on` (or with

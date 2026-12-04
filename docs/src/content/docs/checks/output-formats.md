@@ -129,7 +129,7 @@ slopcop check --format json
 | `approved` | whether the checked tree got push approval; always present |
 | `advisoryFindings` | present when the change has new findings below the push level: how many, counting `summary.omittedFindings`; under `--certainty all` those can include less certain findings, which a pull request check does not fail on, so the count can run high. They do not keep `approved` from being `true`, but a [pull request check fails on them](/checks/exit-codes/#the-push-gate-and-pull-request-checks). In `sarif`, `properties["slopcop.advisoryFindings"]` on the first run |
 | `repositoryFailOn` | present when the checked tree or its base sets `[check] fail_on`: `config`, `level` (the checked tree's, absent when the change removed it), `baseLevel` (the base's, absent when it sets none), `changed` (`true` when the change set, removed or altered it) and `applied` (`true` when it decided the status; the CLI sends the threshold itself, so this is absent from its checks). In `sarif`, `properties["slopcop.repositoryFailOn"]`; in `human`, a `Threshold:` line. See [The repository's threshold](/checks/exit-codes/#the-repositorys-threshold) |
-| `status` | merged result: `clean`, `findings`, `incomplete`, `pending`, `failed`, or `skipped` (nothing was sent: see `code`). It is `findings` whenever the change has new findings, whatever `--fail-on` is; `--fail-on` decides only the exit code |
+| `status` | merged result: `clean`, `findings`, `incomplete`, `pending`, `failed`, or `skipped` (the static check did not run: see `code`). It is `findings` whenever the change has new findings, whatever `--fail-on` is; `--fail-on` decides only the exit code |
 | `baseCommit` | the commit the patch was applied to |
 | `certainty` | `all` when the check ran with `--certainty all`; absent for `definite`. `slopcop comment` reads it, and `summary.failOn`, so it comments what the check listed |
 | `workspace` | the id of the workspace the check ran in, when `--workspace`, `$SLOPCOP_WORKSPACE` or a mapping chose it; absent for the login's own. `slopcop comment` asks in it |
@@ -183,7 +183,11 @@ retrying (as it does for `rate_limited`; SARIF carries it as
 "retryAfter": 5, "message": …, "remedy": …}`. `--if-enabled` with a disabled
 repository prints `{"status": "skipped", "code": "repository_not_enabled",
 "state": …, "repository": …, "message": …}` and exits `0`, because it sent
-nothing.
+nothing. A check in a workspace with no checks left prints `{"status":
+"skipped", "code": "no_checks_left", "state": "out-of-checks", "repository": …,
+"message": …, "remedy": …, "topUpUrl": …}` with the `review` beside it;
+`status` is `findings`, with `"staticStatus": "skipped"`, when the review found
+something. See [Exit codes](/checks/exit-codes/#a-workspace-with-no-checks-left).
 
 [Read a report](/checks/read-a-report/) explains what each field claims.
 
@@ -242,7 +246,8 @@ unsuccessful and carries an `error` notification whose descriptor id is the
 code. A pending check prints a run with `slopcop.status` `pending`; a skipped
 one prints `skipped` with a `note` notification. One skipped because every
 changed file is excluded also sets `slopcop.onlyExcluded` and
-`slopcop.exclusions`.
+`slopcop.exclusions`, and one skipped because the workspace has no checks left
+sets `slopcop.topUpUrl` when the service sent it.
 
 SARIF is what GitHub code scanning and most CI annotators read; see
 [Run checks in CI](/checks/ci/).

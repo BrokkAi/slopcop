@@ -1031,11 +1031,19 @@ disabled it is the one this login is bound to, and `--workspace` after
 refusal (`auth_required`, `auth_expired`, `account_required`,
 `repo_not_indexed`, `app_not_installed`, `app_no_repo_access`,
 `gitlab_not_connected`, `gitlab_login_required`, `bitbucket_not_connected`,
-`bitbucket_not_added`, `no_access`, `insufficient_credits`,
+`bitbucket_not_added`, `no_access`,
 `repository_disabled`, `repository_add_unconfirmed`, `repository_not_allowed`,
 `workspace_repository_limit_reached`,
 `active_repository_limit_reached`, `owner_required`, and `browser_required`),
-so a script can stop instead of retrying, and `2` otherwise. The CLI refuses a
+so a script can stop instead of retrying, and `2` otherwise. A check the
+service refuses because the workspace has no checks or credits left
+(`insufficient_credits`) is not a failure: `slopcop check` reports the static
+half as skipped, with `"status": "skipped"`, `"code": "no_checks_left"`,
+`"state": "out-of-checks"`, a `remedy`, and the service's `topUpUrl`, and says
+so on stderr and in the text report. The local review still runs and decides
+the exit code, and a passing review approves the tree for push; in `static`
+mode the check exits `0` and approves nothing. `slopcop audit`, which is static
+only, still fails with `insufficient_credits` and exits `4`. The CLI refuses a
 check of a repository the workspace has disabled locally, as
 `repository_disabled`, and one past the active limit as
 `active_repository_limit_reached`, before sending anything or starting the

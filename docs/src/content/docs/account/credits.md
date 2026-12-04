@@ -56,8 +56,14 @@ credits are added. The workspace's pull request checks pause, and the
 workspace's owner is emailed. Checks resume once credits are added or the next
 month's free checks arrive.
 
-An agent that hits `insufficient_credits` stops and tells you; the printed link
-opens the Credits page. Only the workspace's owner buys credits.
+`slopcop check` does not fail while the workspace is out of checks. It reports
+the static check as skipped, with `code: no_checks_left` and the link, and the
+local review, which runs on your own model subscription, still runs and
+decides the result. See [Exit codes](/checks/exit-codes/#a-workspace-with-no-checks-left).
+`slopcop audit` has no review, so it stops with `insufficient_credits`.
+
+An agent that sees either tells you; the printed link opens the Credits page.
+Only the workspace's owner buys credits.
 
 ## Who pays nothing
 
