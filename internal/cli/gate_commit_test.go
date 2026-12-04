@@ -58,18 +58,28 @@ func TestHeadMoverBeforePush(t *testing.T) {
 	}
 }
 
-// The gate judges a line before it runs, so a commit-then-push line is
-// refused the same way whether or not HEAD before the commit was approved,
-// and says to push on its own. Where SlopCop guards nothing it is left alone.
+// The gate judges a line before it runs, so a commit-then-push line is judged
+// on the tree the commit will create, not on HEAD before it: refused whether
+// or not that HEAD was approved when the new tree was not. A line it cannot
+// replay is refused and says to push on its own. Where SlopCop guards nothing
+// it is left alone.
 func TestGateRefusesCommitThenPush(t *testing.T) {
 	unapproved, _ := overrideGateRepo(t)
 	approved, tree := overrideGateRepo(t)
 	gitAt(t, approved, "update-ref", "refs/slopcop/reviewed/"+tree, tree)
 	command := `git add -A && git commit -qm "fix" && git push origin HEAD`
 	for name, repo := range map[string]string{"unapproved HEAD": unapproved, "approved HEAD": approved} {
+		writeFile(t, repo, "new.txt", "new\n")
 		blocked, stderr := runGateHook(t, repo, command)
 		if !blocked {
-			t.Fatalf("%s: commit-then-push let through", name)
+			t.Fatalf("%s: commit-then-push of an unchecked tree let through", name)
+		}
+		if !strings.Contains(stderr, "that `git commit` on this line will create") {
+			t.Errorf("%s: stderr does not name the tree the commit creates: %s", name, stderr)
+		}
+		blocked, stderr = runGateHook(t, repo, `git commit -qm "fix" --amend && git push origin HEAD`)
+		if !blocked {
+			t.Fatalf("%s: amend-then-push let through", name)
 		}
 		for _, want := range []string{"runs `git commit` before it pushes", "Run the push as its own command"} {
 			if !strings.Contains(stderr, want) {

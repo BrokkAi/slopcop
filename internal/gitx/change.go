@@ -55,18 +55,34 @@ func CaptureWorkingTree(root string, policyFiles []string, keep SecretKeeper) (S
 // removed afterwards, with the repository's own objects readable through it.
 // keep is as for CaptureWorkingTree.
 func WorkingTreeID(root string, keep SecretKeeper) (string, error) {
-	objects, err := Run(root, "rev-parse", "--git-path", "objects")
+	env, cleanup, err := ScratchObjectsEnv(root)
 	if err != nil {
 		return "", err
+	}
+	defer cleanup()
+	snapshot, err := captureWorkingTree(root, nil, keep, env)
+	if err != nil {
+		return "", err
+	}
+	return snapshot.Tree, nil
+}
+
+// ScratchObjectsEnv is the environment for git commands that may write
+// objects but must leave the repository at root as it is: new objects go to
+// a temporary directory, with the repository's own objects readable through
+// it. cleanup removes the directory.
+func ScratchObjectsEnv(root string) (env []string, cleanup func(), err error) {
+	objects, err := Run(root, "rev-parse", "--git-path", "objects")
+	if err != nil {
+		return nil, nil, err
 	}
 	if !filepath.IsAbs(objects) {
 		objects = filepath.Join(root, objects)
 	}
 	scratch, err := os.MkdirTemp("", "slopcop-objects-")
 	if err != nil {
-		return "", fmt.Errorf("create temporary object directory: %w", err)
+		return nil, nil, fmt.Errorf("create temporary object directory: %w", err)
 	}
-	defer os.RemoveAll(scratch)
 	// Git reads a quoted entry whole, so a separator in the path cannot split it.
 	alternates := objects
 	if strings.ContainsRune(objects, os.PathListSeparator) || strings.HasPrefix(objects, `"`) {
@@ -75,12 +91,13 @@ func WorkingTreeID(root string, keep SecretKeeper) (string, error) {
 	if existing := os.Getenv("GIT_ALTERNATE_OBJECT_DIRECTORIES"); existing != "" {
 		alternates += string(os.PathListSeparator) + existing
 	}
-	env := withEnv(withEnv(os.Environ(), "GIT_OBJECT_DIRECTORY", scratch), "GIT_ALTERNATE_OBJECT_DIRECTORIES", alternates)
-	snapshot, err := captureWorkingTree(root, nil, keep, env)
-	if err != nil {
-		return "", err
-	}
-	return snapshot.Tree, nil
+	env = withEnv(withEnv(os.Environ(), "GIT_OBJECT_DIRECTORY", scratch), "GIT_ALTERNATE_OBJECT_DIRECTORIES", alternates)
+	return env, func() { os.RemoveAll(scratch) }, nil
+}
+
+// WithEnv is env with key set to value, replacing any earlier value.
+func WithEnv(env []string, key, value string) []string {
+	return withEnv(env, key, value)
 }
 
 // captureWorkingTree is CaptureWorkingTree with git run in baseEnv.

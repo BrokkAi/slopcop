@@ -66,12 +66,44 @@ checking a dirty tree, commit exactly that state before pushing.
 The gate runs before the command line it judges, so it sees the repository as
 the line finds it. A line that commits and then pushes, such as
 `git commit -m "..." && git push`, would be judged on HEAD before the commit.
-The gate therefore refuses any line that runs `git commit`, or another git
-command that may move HEAD (`merge`, `rebase`, `reset`, `pull`, `checkout`, an
-alias), before it pushes or runs `gh pr create`. It does this in every guarded
-repository, whatever the old HEAD's approval, and says to run the push as its
-own command. Commit first, then push in a separate command once the
-committed tree is approved. `git checkout -b <branch>` or
+So when the gate can tell exactly which tree the commit will create, it
+judges that tree instead, and lets the push through when that tree has a
+passing check or override. It can tell when the line, up to its last push, is
+only these commands joined by `&&`, each written out with no `$`, backtick,
+glob, `cd`, `git -C` or redirection other than `2>&1`:
+
+- `git add -A`, `git add -u` or `git add` of literal paths, before the commit;
+- `git commit` or `git commit -a`, with `-m`, `-q`, `-s`, `-n`, `-S` and
+  similar options, and only `user.name`, `user.email` or `commit.gpgsign` set
+  with `git -c`;
+- `git status`, `git push` of HEAD (no refspec, `HEAD`, or the current branch,
+  optionally with `:<destination>`), and `gh pr create`, after it.
+
+It replays the adds, and `-a`, on a copy of the index, with new objects going
+to a temporary directory, so your index and object store stay as they are.
+For example, after `slopcop check` approves the working tree,
+`git add -A && git commit -m "..." && git push` goes through.
+
+Any other line that runs `git commit`, or another git command that may move
+HEAD (`merge`, `rebase`, `reset`, `pull`, `checkout`, an alias), before it
+pushes or runs `gh pr create` is refused in every guarded repository, whatever
+the old HEAD's approval, with the reason. That covers `--amend`, a commit
+with paths, `--only`, `--include`, `--patch`, `--allow-empty`, a `-c` that
+could change what is committed or pushed, `;` or `||` between the commands,
+anything before the commit that may change files, and a merge, cherry-pick,
+revert or rebase in progress, and a line that stages files when a changed or
+untracked file has a `filter` attribute, whose clean filter might give other
+bytes the second time. It also
+covers every repository with a hook
+that runs during a commit (`pre-commit`, `prepare-commit-msg`, `commit-msg`,
+`post-commit`, `post-index-change` or `reference-transaction`, in the hooks
+directory, `core.hooksPath` or a `hook.*` config). Such a hook could change
+what the commit holds, and the gate judges a command line once, before it
+runs, so nothing would judge the push again afterwards. For the same reason,
+a line that pushes twice (or pushes, then runs `gh pr create`) is refused in a
+repository with a `pre-push` hook, which could move HEAD before the second. For those, commit
+first, then push in a separate command once the committed tree is approved.
+`git checkout -b <branch>` or
 `git switch -c <branch>` with no start point leaves HEAD's commit as it is,
 so it may come before the push.
 

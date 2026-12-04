@@ -906,13 +906,20 @@ through when the latest review is of HEAD's tree, so commit the reviewed state
 first. It refuses the override joined by `;` or a newline (the push would run
 even if the override failed), with a finding id, `--root`, or a `$`, backtick, brace or glob the shell
 would expand, or with any other command between the override and the push; then run the override as its own
-command first, and push after it. The gate refuses a line that runs
-`git commit`, or another git command that may move HEAD (`merge`, `rebase`,
-`reset`, `pull`, `checkout`, an alias), before it pushes or runs
-`gh pr create`: it would judge HEAD as it was before the commit, not what the
-push sends. This holds in every guarded repository, whatever the old HEAD's
-approval. Never write `git commit ... && git push`: commit in one command, and
-push in its own command once the committed tree is approved.
+command first, and push after it. A line that commits and then pushes is
+judged on the tree the commit will create when the gate can replay it
+exactly: only `git add -A`, `git add -u` or `git add <literal paths>`, then
+`git commit -m "..."` or `git commit -am "..."` with no paths, then
+`git push` of HEAD (or `gh pr create`), all joined by `&&`, with no `$`,
+backtick, glob, `cd` or `git -C`. So after a check approves the working tree,
+`git add -A && git commit -m "..." && git push` goes through. The gate refuses
+any other line that runs `git commit`, or another git command that may move
+HEAD (`merge`, `rebase`, `reset`, `pull`, `checkout`, an alias), before it
+pushes or runs `gh pr create`, and says why: `--amend`, paths, `--allow-empty`,
+a commit hook in the repository (it could change what is committed after the
+gate judged the line), a merge or rebase in progress, `;` between the
+commands, and so on. Then commit in one command, and push in its own command
+once the committed tree is approved.
 `git checkout -b <branch>` with no start point may come before the push. Gate approval does not authorize a push the user did not request. The
 gate checks HEAD in each repository the push runs in, following `cd` and
 `git -C`. A `git push` that names its refspecs is judged on the commits it
