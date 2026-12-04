@@ -201,8 +201,14 @@ func TestReadRecordedSample(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "sonnet: the source's newest is claude-sonnet-5.5, older than sonnet 6 priced before") {
 		t.Fatalf("%v", err)
 	}
-	if _, err = read(context.Background(), s, ahead, []string{"sonnet"}, ""); err != nil {
+	withdrawn, err := read(context.Background(), s, ahead, []string{"sonnet"}, "")
+	if err != nil {
 		t.Fatal(err)
+	}
+	// A withdrawn newest is not kept as a retired generation: it would be
+	// the first entry, which prices the family's current model.
+	if slices.ContainsFunc(withdrawn, func(r row) bool { return r.Name() == "sonnet 6" }) {
+		t.Fatalf("the withdrawn sonnet 6 was kept: %v", withdrawn)
 	}
 	// So is a withdrawal: the proposal has the family from the source's
 	// newest on, without the version priced before.
@@ -407,10 +413,12 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		t.Fatalf("%q %q", summary, stdout.String())
 	}
 
-	// A price, a new generation, one no host serves any more and a
-	// generation's first day each make a change. The day is the earliest
-	// the source dates any of the generation's models: DeepSeek's 4.1
-	// before its dated release.
+	// A price, a new generation and a generation's first day each make a
+	// change. The day is the earliest the source dates any of the
+	// generation's models: DeepSeek's 4.1 before its dated release. An older
+	// generation the source no longer lists at all is no change: it keeps
+	// its price, after the family's newer ones, so a stored review of an
+	// alias from its time keeps that price.
 	var last []review.ListedPrice
 	for _, r := range sample {
 		switch r.Name() {
@@ -432,21 +440,23 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		"- `terra 6.1`: new, `input=1,cachedRead=0.05,cachedWrite=1.25,output=5` (`gpt-6.1-terra`)\n",
 		"- `sonnet 5.5`: `input=2,cachedRead=0.1,cachedWrite=2.5,output=10`, was `input=2,cachedRead=0.1,cachedWrite=2.5,output=12` (`claude-sonnet-5.5`)\n",
 		"- `kimi 3`: new, `input=3,cachedRead=0.3,output=15` (`kimi-k3`)\n",
-		"- `flash 3`: dropped, the source no longer lists it; was `input=0.1,output=0.2`\n",
 		"- `flash 4.1`: listed since `2026-09-10`, was `` (`deepseek-v4.1-flash-1017`)\n",
 	} {
 		if !strings.Contains(string(summary), want) {
 			t.Errorf("the summary lacks %q:\n%s", want, summary)
 		}
 	}
-	if strings.Count(string(summary), "\n") != 5 {
+	if strings.Count(string(summary), "\n") != 4 {
 		t.Errorf("the summary lists an entry that did not change:\n%s", summary)
 	}
 	written, err := os.ReadFile(o.out)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := render("2027-01-02", tableOf(sample))
+	kept := tableOf(sample)
+	at := slices.IndexFunc(kept, func(l review.ListedPrice) bool { return l.Name() == "flash 4.1" })
+	kept = slices.Insert(kept, at+1, listed(review.Flash, "3", review.Price{Input: 0.1, Output: 0.2}))
+	want, err := render("2027-01-02", kept)
 	if err != nil || !bytes.Equal(written, want) {
 		t.Fatalf("%v\n%s", err, written)
 	}
@@ -492,8 +502,11 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 	if err := sync(context.Background(), o, table{"2026-12-03", high}, &stdout); err != nil {
 		t.Fatalf("a price the open proposal holds was refused: %v", err)
 	}
+	// The last table had no flash 3 to keep, so the source's table is
+	// written: the proposal's prices, without its retired generation.
 	again, err := os.ReadFile(o.out)
-	if err != nil || string(again) != string(written) {
+	fromSource, _ := render("2027-01-02", tableOf(sample))
+	if err != nil || string(again) != string(fromSource) {
 		t.Fatalf("the table written is not the proposal's: %v\n%s", err, again)
 	}
 }
