@@ -132,6 +132,16 @@ func TestReadRecordedSample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A generation keeps the first day the table had for it, which the
+	// source can lose with the model that gave it.
+	first := on("2026-08-01", listed(review.Flash, "4.1", review.Price{Input: 0.3, CachedRead: usd(0.006), Output: 1.2}))
+	dated, err := read(context.Background(), s, []review.ListedPrice{first}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(dated, func(r row) bool { return r.Name() == "flash 4.1" }); i < 0 || dated[i].Since != "2026-08-01" {
+		t.Fatalf("flash 4.1 lost its first day: %+v", dated)
+	}
 	at := slices.IndexFunc(rows, func(r row) bool { return r.Family == review.Sonnet && r.Version == "4.5" })
 	if at < 1 || rows[at-1].Name() != "sonnet 5.5" || rows[at].Price.String() != retired.Price.String() {
 		t.Fatalf("the retired generation did not keep its last price after the newer one: %v", rows)

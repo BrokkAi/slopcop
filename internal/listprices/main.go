@@ -15,7 +15,8 @@
 // it while the source still lists the model, and leaves the table after.
 //
 // Each generation also records the day the source first listed it, the
-// earliest of its models' dates. A reviewer that ran on an adapter's alias
+// earliest of its models' dates, and keeps the earliest day the table ever
+// had for it when the source drops the model that gave it. A reviewer that ran on an adapter's alias
 // for the family's current model, such as "opus", names no version, and the
 // service prices a stored review of one as the newest generation listed by
 // the review's day, so a later release does not reprice it.
@@ -553,9 +554,7 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			// is made up from the other hosts'.
 			if errors.Is(err, errNotSold) && i > 0 {
 				if kept, ok := find(last, f.name, g.version); ok {
-					if g.since != "" {
-						kept.Since = g.since
-					}
+					kept.Since = earlier(kept.Since, g.since)
 					rows = append(rows, row{ListedPrice: kept})
 				}
 				continue
@@ -576,6 +575,12 @@ func read(ctx context.Context, s source, last []review.ListedPrice, accept []str
 			if err != nil {
 				errs = append(errs, err)
 				continue
+			}
+			// A generation keeps the first day it was ever listed: the
+			// source may drop the model that gave it, and a stored review of
+			// an alias from before would then be priced as an older one.
+			if before, ok := find(last, f.name, g.version); ok {
+				r.Since = earlier(r.Since, before.Since)
 			}
 			rows = append(rows, r)
 		}
