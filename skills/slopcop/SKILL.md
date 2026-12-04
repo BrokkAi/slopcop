@@ -43,6 +43,25 @@ the change as checked. Mention it only when the user asks about SlopCop.
 Never turn a disabled repository back on. `slopcop enable` does that, and only
 a person at a terminal runs it.
 
+### When the workspace has no checks left
+
+When the workspace has used its checks and has no credits to pay for another,
+`slopcop check` skips the static half and does not fail. Stderr says
+`slopcop: Your SlopCop workspace has no checks left, so the static check was
+skipped.`, and `json` has `"code": "no_checks_left"`, `"state":
+"out-of-checks"`, a `remedy`, and `topUpUrl` when the service named where to
+add checks. In `both` mode the local review still runs and decides the result:
+the exit code is the review's, `status` is `skipped` beside a clean review (or
+`findings`, with `"staticStatus": "skipped"`), and a clean review of the whole
+change approves the tree for push (not one that read only part of it, as after
+merging upstream; the message says so). In `static` mode nothing checked the change: the check exits
+`0` with `"status": "skipped"` and `"approved": false`.
+
+Carry on with the review's result, and tell the user once, in your summary,
+that the static check was skipped because the workspace is out of checks, with
+the link. Do not describe the change as statically checked, and do not retry
+the check to get a static result: only a person adds checks or upgrades.
+
 ## Sign in
 
 - `slopcop login` runs the browser device flow.
@@ -420,7 +439,7 @@ to get exit `0`; that is the user's call.
 
 | Exit | Meaning |
 | --- | --- |
-| `0` | Every half that ran completed and nothing crossed `--fail-on`. The static check is clean, has only findings below `--fail-on` (`status` then says `findings`), or was skipped (by `--if-enabled`, or because every changed file is excluded); the review is clean, or had nothing to review. Check `status` for `skipped` and `review.status` for `empty` before you call the change checked. |
+| `0` | Every half that ran completed and nothing crossed `--fail-on`. The static check is clean, has only findings below `--fail-on` (`status` then says `findings`), or was skipped (by `--if-enabled`, because every changed file is excluded, or because the workspace has no checks left: `code: no_checks_left`); the review is clean, or had nothing to review. Check `status` for `skipped` and `review.status` for `empty` before you call the change checked. |
 | `1` | A new static finding crossed `--fail-on`, or a reviewer reported findings (under any `--fail-on` but `never`). JSON `exitReason` is `static_findings`, `review_findings` or `static_and_review_findings`. Fix the real ones the change causes or makes worse and run the check again; a real one outside the change's scope is a follow-up to raise with the user (see "Know when to stop"). |
 | `2` | Nothing crossed `--fail-on`, but a static check did not complete, the review failed or was incomplete (fewer than `review.minCompleted` reviewers finished after retries and fallbacks; with findings this exits `2` only under `--fail-on never`), or the CLI or service failed. Read the errors and log paths. |
 | `3` | The static check was still running when `--timeout` ran out. Run the same check again; a complete review of the same content is reused. |
@@ -472,7 +491,7 @@ the usual codes mean:
 | `payload_too_large` | The change is over the service's limit; check a smaller change. |
 | `repository_too_large` | The repository is over the service's size limit (50,000 files or 512 MiB, on every plan), so nothing was checked, and retrying as is will not help. The lines after the remedy (and `sizeBreakdown` in `--format json`) name the base tree's largest paths, measured locally, and a ready `[check] exclude` snippet. Act on it as for `repositorySize.nearLimit`. |
 | `finding_not_found` | `slopcop ignore`, `unignore` or `dictionary add` got an id that is not from a check run with this login; use one a check printed. |
-| `insufficient_credits` | The workspace is out of credits, so no new check runs. Tell the user; they add credits at the printed link. |
+| `insufficient_credits` | The workspace is out of checks, so no new static check runs. `slopcop audit` and the automatic check fail with this code. `slopcop check` does not fail: it skips the static half (see "When the workspace has no checks left"). Tell the user; they add checks at the printed link. |
 | `repository_disabled` | The workspace has the repository disabled, by a person or past its active limit. Do not re-enable or re-add it; run `slopcop whoami` to name that workspace, and tell the user that only a person can turn it back on. |
 | `workspace_not_found` | Pick a name from `slopcop workspace list`. |
 | `repository_add_unconfirmed` | An older slopcop reached a repository the workspace does not have without adding it. Update slopcop and check again. |

@@ -11,7 +11,8 @@ failure or incompleteness, static pending, a failed review, and clean. A
 failed review with a pending static half exits `3`, because running the check
 again also runs the review again; `review.status` still says `failed`.
 `--if-enabled` can skip one locally, with `status: skipped` and exit `0`; so
-is a change whose every changed file is excluded from checks. A
+is a change whose every changed file is excluded from checks, and the static
+half of a check in a [workspace with no checks left](#a-workspace-with-no-checks-left). A
 script or an agent can act on the code alone for check completion; use
 `approved` or the approval ref to decide whether the tree may be pushed.
 
@@ -229,7 +230,8 @@ A check exits `4` when the service refused it and only a person can clear the
 refusal: signing in (`auth_required`, `auth_expired`), access to the repository
 (`repo_not_indexed`, `app_not_installed`, `app_no_repo_access`,
 `gitlab_not_connected`, `gitlab_login_required`, `bitbucket_not_connected`,
-`bitbucket_not_added`, `no_access`), credits (`insufficient_credits`), what the
+`bitbucket_not_added`, `no_access`), credits (`insufficient_credits`, from
+`slopcop audit` only: a check [skips its static half](#a-workspace-with-no-checks-left) instead), what the
 workspace checks (`repository_disabled`, `repository_add_unconfirmed`,
 `repository_not_allowed`,
 `workspace_repository_limit_reached`, `active_repository_limit_reached`,
@@ -255,6 +257,30 @@ work passes `--base`; an agent reads the flag and does the same. See
 disabled the repository or has it past the active limit. The machine formats
 carry `"status": "skipped"` and the reason, so it cannot be mistaken for a
 clean check. A plain check of such a repository exits `4` instead.
+
+## A workspace with no checks left
+
+When the workspace has used its checks and has no credits to pay for another,
+the service refuses the static check. `slopcop check` reports that half as
+skipped, not failed. It says so on stderr and in the text report, with where
+to add checks or upgrade, and the machine formats carry `"code":
+"no_checks_left"`, `"state": "out-of-checks"`, a `remedy`, and `topUpUrl` when
+the service sent one.
+
+The local review runs on your own model subscription, so it still runs and
+decides the result: the exit code is the review's, and a clean review of the
+whole change sets `approved` to `true`, so the [push gate](/agents/stop-hook/)
+lets the tree through. A review that read only part of the change, as when the
+branch merged in upstream changes that only the static check was to read, or
+that had nothing to read, approves nothing. With a clean review `status` is `skipped`; with review findings it is
+`findings`, with `"staticStatus": "skipped"`, and the check exits `1` (under
+`--fail-on never`, `0` when the review completed).
+
+A static-only check has no review to fall back on. It exits `0` with
+`"status": "skipped"` and `"approved": false`, because nothing checked the
+change, and it leaves in place an approval an earlier check gave the same
+tree. `slopcop audit` is static only and still fails with
+`insufficient_credits` and exit `4`.
 
 ## A change with only excluded files
 

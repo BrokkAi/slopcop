@@ -52,6 +52,11 @@ const (
 	// activeLimitCode is the refusal of a check of a repository past the
 	// workspace's active-repository limit.
 	activeLimitCode = "active_repository_limit_reached"
+	// insufficientCreditsCode is the service's refusal (HTTP 402) of a check
+	// the workspace has no checks or credits left to pay for.
+	insufficientCreditsCode = "insufficient_credits"
+	// supportContact is where a customer writes for help.
+	supportContact = "support@slopcop.com"
 	// reviewBusyCode is a check that gave up waiting for another review or
 	// override in the same checkout.
 	reviewBusyCode = "review_busy"
@@ -89,7 +94,9 @@ type staticOutcome struct {
 	failure *service.Error
 	// pending means the service is still running.
 	pending *service.Pending
-	// skipped is an inactive repository bypassed by --if-enabled.
+	// skipped is a static half that did not run and is not a failure: an
+	// inactive repository bypassed by --if-enabled, a change with nothing
+	// in scope, or a workspace out of checks.
 	skipped *report.Skipped
 	// exit is the static half's exit code.
 	exit int
@@ -319,7 +326,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		static = omittedOnlyOutcome(prepared)
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message)
 	case mode != modeAI:
-		static = runStaticCheck(cmd, opts, &prepared, failOn)
+		static = runStaticCheck(cmd, opts, &prepared, failOn, true)
 		reportOptions.OmittedFiles = prepared.omittedFor(mode)
 		reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
 	default:
@@ -344,6 +351,12 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		if unread || verdict.Incomplete || (verdict.Status != review.StatusClean && verdict.Status != review.StatusFindings) {
 			reportOptions.OmittedFiles = prepared.omittedFor(modeStatic)
 		}
+	}
+	if outOfChecks(static) {
+		// Said once the review has ended, so the line claims a review only
+		// when one finished.
+		static.skipped.Message = noChecksLeftMessage(mode, verdict.Status, prepared.reviewBaseTree != "")
+		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
 	}
 	// A review-only check approves nothing where the static half could have
 	// run, or `--mode ai` would be a way past the static half at the push
@@ -370,7 +383,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			if reviewPasses(mode, verdict, prepared) || verdict.Overridable() {
 				notRun = staticNotRun(static, mode, blockLevel)
 			}
-			if err := store.SetStatic(static.exit, static.status, !staticPasses(static, mode, blockLevel), notRun); err != nil {
+			if err := store.SetStatic(static.exit, static.status, !staticAccepts(static, prepared.reviewBaseTree != "", mode, blockLevel), notRun); err != nil {
 				verdict.Status = review.StatusFailed
 				verdict.Error = err.Error()
 			}
@@ -500,7 +513,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	// scope but went unread, so it stays unapproved.
 	excludedOnly := prepared.onlyExcluded()
 	reviewPassed := reviewPasses(mode, verdict, prepared)
-	staticPassed := staticPasses(static, mode, blockLevel)
+	staticPassed := staticApproves(static, verdict, prepared.reviewBaseTree != "", mode, blockLevel)
 	nonempty := (prepared.bytes > 0 || excludedOnly) && (static.response != nil || (reviewPassed && mode != modeStatic))
 	if prepared.bytes > 0 && (static.response != nil || static.pending != nil || mode != modeStatic) {
 		// A static-only check keeps no review record; this note tells an
@@ -553,6 +566,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				}
 			}
 		}
+	} else if mode == modeStatic && outOfChecks(static) {
+		// Nothing judged the tree this time, so an approval an earlier
+		// check gave this same tree stands, and none is given.
 	} else if prepared.bytes > 0 || len(prepared.omittedFiles) > 0 {
 		// A later failed decision also withdraws an override for this tree,
 		// unless this check found nothing against the tree and the approval
@@ -614,7 +630,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if err := writeSARIFFile(opts.sarifFile, render); err != nil {
 		return err
 	}
-	overridable := verdict.Overridable() && (staticPasses(static, mode, blockLevel) || staticNotRun(static, mode, blockLevel) != review.StaticRan)
+	overridable := verdict.Overridable() && (staticAccepts(static, prepared.reviewBaseTree != "", mode, blockLevel) || staticNotRun(static, mode, blockLevel) != review.StaticRan)
 	if notice := reviewFailureNotice(reportOptions.ExitReason, failingReviewFindings(verdict), failOn, format, overridable); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
@@ -642,7 +658,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	judged := static.response != nil || mode != modeStatic
 	if judged && agenthooks.GateInstalled(prepared.repoRoot) {
 		tree := shortSHA(prepared.snapshot.Tree)
-		if reportOptions.Approved {
+		if reportOptions.Approved && outOfChecks(static) {
+			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: it passed the local review. The static check was skipped, as the workspace has no checks left.\n", tree)
+		} else if reportOptions.Approved {
 			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: it passed the check.\n", tree)
 		} else if keptApproval {
 			fmt.Fprintf(cmd.ErrOrStderr(), keptApprovalNotice+"\n", tree)
@@ -869,8 +887,10 @@ func repositoryOverLimit(repository statusRepository) *service.Error {
 }
 
 // runStaticCheck sends the hosted half, which gateCheck already let through,
-// and returns its outcome.
-func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCheck, failOn string) staticOutcome {
+// and returns its outcome. skipOutOfChecks makes the refusal of a workspace
+// out of checks a skip, for a check a local review can still decide; an
+// audit, which is static only, keeps it a failure.
+func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCheck, failOn string, skipOutOfChecks bool) staticOutcome {
 	client, request := prepared.client, prepared.request
 	if opts.verbose {
 		fmt.Fprintf(
@@ -921,6 +941,9 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 		if errors.Is(err, context.Canceled) {
 			return staticOutcome{exit: service.ExitInterrupted, status: "failed"}
 		}
+		if skipOutOfChecks && errors.As(err, &rejected) && rejected.Body.Code == insufficientCreditsCode {
+			return noChecksLeftOutcome(request.RepoURL, rejected)
+		}
 		return staticFailure(cmd, err)
 	}
 	var addedTo *report.AddedWorkspace
@@ -964,6 +987,47 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 		response.Status = service.StatusFindings
 	}
 	return staticOutcome{response: &response, exit: exit, status: response.Status, sizeBreakdown: breakdown, addedTo: addedTo}
+}
+
+// noChecksLeftOutcome is the static half of a check the service refused
+// because the workspace has no checks or credits left. The half is skipped,
+// not failed: the local review costs the service nothing, so it still decides
+// the check, and a person adds checks when they choose to. Every other
+// refusal, a billing one included, stays a failure.
+func noChecksLeftOutcome(repoURL string, refusal *service.Error) staticOutcome {
+	topUp := strings.TrimSpace(refusal.Body.TopUpURL)
+	remedy := "A workspace owner can add checks or upgrade the plan in SlopCop; for help, write to " + supportContact + "."
+	if topUp != "" {
+		remedy = "Add checks or upgrade at " + topUp
+	}
+	return staticOutcome{status: "skipped", skipped: &report.Skipped{
+		Code: report.NoChecksLeftCode, State: "out-of-checks", Repository: repoURL,
+		Message: noChecksLeftMessage(modeStatic, "", false), Remedy: remedy, TopUpURL: topUp,
+	}}
+}
+
+// noChecksLeftMessage says the static half was skipped for a workspace out
+// of checks, and what of the local review, whose verdict is reviewed, checked
+// the change all the same.
+func noChecksLeftMessage(mode string, reviewed review.Status, partial bool) string {
+	message := "Your SlopCop workspace has no checks left, so the static check was skipped."
+	switch {
+	case mode == modeStatic:
+		return message + " No local review runs in static mode, so nothing checked this change."
+	case !partial && (reviewed == review.StatusClean || reviewed == review.StatusFindings):
+		return message + " The local review still ran, and its result is this check's result."
+	case reviewed == review.StatusEmpty:
+		return message + " The local review had nothing of its own to read, so nothing checked this change and it is not approved."
+	case reviewed == review.StatusClean || reviewed == review.StatusFindings:
+		return message + " The local review read only part of the change (not the changes merged in from upstream), so it is not approved."
+	}
+	return message + " The local review did not complete, so this check does not pass."
+}
+
+// outOfChecks says the static half was skipped because the workspace has no
+// checks left.
+func outOfChecks(static staticOutcome) bool {
+	return static.skipped != nil && static.skipped.Code == report.NoChecksLeftCode
 }
 
 // measureTimeout bounds the local measure of a large repository, which only
@@ -2557,6 +2621,23 @@ func staticPasses(static staticOutcome, mode, level string) bool {
 			staticBlockingCount(*static.response, level) == 0 && len(static.response.RunFailures) == 0)
 }
 
+// staticApproves is staticPasses for the approval of a tree. A skip for a
+// workspace out of checks leaves the review alone to judge the change, so
+// only a clean review of the whole change approves beside it. syntheticBase
+// says the review read from a base that absorbed merged-in changes, which
+// only the static half was to check; an empty review, as of a clean
+// upstream merge, likewise relies on that half.
+func staticApproves(static staticOutcome, verdict review.Verdict, syntheticBase bool, mode, level string) bool {
+	return staticAccepts(static, syntheticBase, mode, level) && (!outOfChecks(static) || verdict.Status == review.StatusClean)
+}
+
+// staticAccepts is staticPasses for what an override may build on: a skip
+// for a workspace out of checks beside a review from a synthetic base left
+// the merged-in changes unread by either half, so no override accepts it.
+func staticAccepts(static staticOutcome, syntheticBase bool, mode, level string) bool {
+	return staticPasses(static, mode, level) && !(outOfChecks(static) && syntheticBase)
+}
+
 // reviewPasses says whether the review half allows the tree to be approved.
 // A change the repository's own exclusions emptied leaves the reviewers
 // nothing to read, so an empty review passes it, as the service's "Nothing
@@ -2708,6 +2789,9 @@ func approvalReason(empty, reviewPassed bool, verdict review.Verdict, static sta
 			}
 			return fmt.Sprintf("the static analyzer run failed (%s), so it checked nothing; %s", failures[0].Reason, remedy)
 		}
+	}
+	if outOfChecks(static) {
+		return "the workspace has no checks left, so the static check was skipped, and the local review did not check the change on its own"
 	}
 	if staticRateLimited(static, mode) {
 		remedy := "wait and run the check again"
