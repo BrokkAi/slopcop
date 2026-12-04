@@ -159,7 +159,7 @@ func TestNoChecksLeftStaticOnlyIsSkippedAndApprovesNothing(t *testing.T) {
 		doc.Review != nil || doc.ReviewSkipped != report.ReviewSkippedStaticMode || doc.TopUpURL != topUp {
 		t.Fatalf("exit = %d, json = %+v: %s %s", code, doc, out, stderr)
 	}
-	if !strings.Contains(doc.Message, "No local review ran, so nothing checked this change.") || strings.Contains(doc.Message, "still ran") {
+	if !strings.Contains(doc.Message, "No local review finished, so nothing checked this change.") || strings.Contains(doc.Message, "still ran") {
 		t.Errorf("message = %q", doc.Message)
 	}
 	if !strings.Contains(stderr, "slopcop: Your SlopCop workspace has no checks left") || strings.Contains(stderr, "may be pushed") {
@@ -198,5 +198,24 @@ func TestOtherRefusalsStillFailTheStaticHalf(t *testing.T) {
 		if code != service.ExitNeedsPerson || doc.Status != "failed" || doc.Code != refusal || doc.Approved {
 			t.Errorf("%s: exit = %d, json = %+v: %s", refusal, code, doc, stderr)
 		}
+	}
+}
+
+// A review that did not finish checked nothing either, so the skip does not
+// say the review ran, and the check fails as a failed review does.
+func TestNoChecksLeftWithAFailedReviewClaimsNoReview(t *testing.T) {
+	repo, serviceURL := noChecksLeftRepo(t, "auth-required", "")
+
+	code, out, stderr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "json", "--timeout", "30s")
+	doc := decodeNoChecksLeft(t, out, stderr)
+	if code != service.ExitIncomplete || doc.Approved || doc.Code != report.NoChecksLeftCode ||
+		doc.Review == nil || doc.Review.Status != string(review.StatusFailed) {
+		t.Fatalf("exit = %d, json = %+v: %s %s", code, doc, out, stderr)
+	}
+	if !strings.Contains(doc.Message, "No local review finished") || strings.Contains(doc.Message+stderr, "still ran") {
+		t.Errorf("message = %q, stderr = %s", doc.Message, stderr)
+	}
+	if approvedTree(t, repo) {
+		t.Error("the tree is approved after a failed review")
 	}
 }

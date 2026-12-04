@@ -327,12 +327,6 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message)
 	case mode != modeAI:
 		static = runStaticCheck(cmd, opts, &prepared, failOn, true)
-		if outOfChecks(static) {
-			// The service refused the check before the reviewers finished,
-			// so the skip's own line names what still checks the change.
-			static.skipped.Message = noChecksLeftMessage(mode != modeStatic)
-			fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
-		}
 		reportOptions.OmittedFiles = prepared.omittedFor(mode)
 		reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
 	default:
@@ -357,6 +351,12 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		if unread || verdict.Incomplete || (verdict.Status != review.StatusClean && verdict.Status != review.StatusFindings) {
 			reportOptions.OmittedFiles = prepared.omittedFor(modeStatic)
 		}
+	}
+	if outOfChecks(static) {
+		// Said once the review has ended, so the line claims a review only
+		// when one finished.
+		static.skipped.Message = noChecksLeftMessage(mode != modeStatic && (verdict.Status == review.StatusClean || verdict.Status == review.StatusFindings))
+		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
 	}
 	// A review-only check approves nothing where the static half could have
 	// run, or `--mode ai` would be a way past the static half at the push
@@ -1007,13 +1007,14 @@ func noChecksLeftOutcome(repoURL string, refusal *service.Error) staticOutcome {
 }
 
 // noChecksLeftMessage says the static half was skipped for a workspace out
-// of checks, and whether the local review checks the change all the same.
-func noChecksLeftMessage(reviewRuns bool) string {
+// of checks, and whether a local review that finished checked the change all
+// the same.
+func noChecksLeftMessage(reviewed bool) string {
 	message := "Your SlopCop workspace has no checks left, so the static check was skipped."
-	if reviewRuns {
+	if reviewed {
 		return message + " The local review still ran, and its result is this check's result."
 	}
-	return message + " No local review ran, so nothing checked this change."
+	return message + " No local review finished, so nothing checked this change."
 }
 
 // outOfChecks says the static half was skipped because the workspace has no
