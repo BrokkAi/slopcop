@@ -181,6 +181,10 @@ result covers.
   `mapping` or `login`), and `change`, the step that checks the repository in
   another workspace instead. See
   [A workspace per repository](/account/workspaces/#a-workspace-per-repository).
+- **`reusedFrom`**: `name` and `startedAt` of the workspace member whose
+  identical check (same change, base commit and rules) answered this one,
+  when another member started it within the hour. A reused check is not
+  charged again, and the CLI says whose check it was on stderr.
 - **`omittedFiles`**: JSON data and binary artifacts omitted from upload and
   local review by the 500,000-byte size filter, and changed files that
   `.bifrostignore` or `[check] exclude` keep out of every check. Each entry

@@ -2,7 +2,10 @@
 // control plane in server/src/check.rs.
 package service
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // Check statuses and their exit codes, mirrored from CheckStatus. Pending and
 // failed are the CLI's own: the service answered check_running until
@@ -147,6 +150,11 @@ type Response struct {
 	// added the repository to the workspace. A service from before it omits
 	// it.
 	RepositoryAdded bool `json:"repositoryAdded,omitempty"`
+	// ReusedFrom names the workspace member whose identical check answered
+	// this one, when another login in the workspace started it. The service
+	// did not charge for it. The caller's own check, and a service from
+	// before it, omit it.
+	ReusedFrom *ReusedFrom `json:"reusedFrom,omitempty"`
 	// InlineSuppressed lists every finding an inline `slopcop: ignore`
 	// comment accepted, the change's own first, at most 300;
 	// Summary.InlineSuppressed counts them all. They never change the status.
@@ -587,4 +595,11 @@ func (p *Pending) Error() string { return p.Message }
 // RemedyText is the message and remedy an agent prints verbatim.
 func (p *Pending) RemedyText() string {
 	return strings.TrimSpace(p.Message + "\n" + p.Remedy)
+}
+
+// ReusedFrom is who started the check another member's request reused, by
+// the display name the workspace's member list shows, and when.
+type ReusedFrom struct {
+	Name      string    `json:"name"`
+	StartedAt time.Time `json:"startedAt"`
 }

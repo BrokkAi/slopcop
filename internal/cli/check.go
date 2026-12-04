@@ -936,6 +936,9 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 	case response.RepositoryAdded:
 		addedTo = noticeAdded(cmd, client, request.RepoURL, prepared.choice)
 	}
+	if response.ReusedFrom != nil {
+		fmt.Fprintln(cmd.ErrOrStderr(), reusedLine(*response.ReusedFrom, time.Now()))
+	}
 	// Before the add, this workspace's listing said nothing of the
 	// repository, and no other workspace of the account may have it. Now it
 	// does, so ask again which workspace checks its pull requests.
@@ -2825,4 +2828,23 @@ func localReviewBase(root, base, tree string, opts *checkOptions) (string, []str
 		return "", nil, reason + "; merge-tree fallback: " + err.Error()
 	}
 	return baseline, []string{mb}, ""
+}
+
+// reusedLine says whose identical check answered this one and that it was
+// not charged. The name comes from the service, so it is kept printable.
+func reusedLine(from service.ReusedFrom, now time.Time) string {
+	return fmt.Sprintf("slopcop: answered from the identical check %s started %s in this workspace; this check was not charged.",
+		report.Printable(from.Name), checkAge(now.Sub(from.StartedAt)))
+}
+
+// checkAge is how long ago a check started, at most an hour for one reused.
+func checkAge(age time.Duration) string {
+	switch minutes := int(age.Round(time.Minute) / time.Minute); {
+	case minutes < 1:
+		return "just now"
+	case minutes == 1:
+		return "a minute ago"
+	default:
+		return fmt.Sprintf("%d minutes ago", minutes)
+	}
 }
