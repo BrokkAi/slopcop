@@ -1323,6 +1323,9 @@ type jsonReport struct {
 	// AddedToWorkspace names the workspace the repository was added to. It
 	// is set only with RepositoryAdded.
 	AddedToWorkspace *AddedWorkspace `json:"addedToWorkspace,omitempty"`
+	// ReusedFrom is the service's: the workspace member whose identical
+	// check answered this one, set only when another login started it.
+	ReusedFrom *service.ReusedFrom `json:"reusedFrom,omitempty"`
 	// InlineSuppressed is the service's list of findings inline
 	// `slopcop: ignore` comments accepted, as it sent it; summary counts
 	// them all. It is set only when there is one.
@@ -1402,6 +1405,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		Failure:              response.Failure,
 		RepositoryAdded:      response.RepositoryAdded,
 		AddedToWorkspace:     options.AddedTo,
+		ReusedFrom:           response.ReusedFrom,
 		InlineSuppressed:     response.InlineSuppressed,
 		DirectiveWarnings:    response.DirectiveWarnings,
 		EmptyChange:          options.EmptyChange,
