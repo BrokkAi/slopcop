@@ -243,6 +243,10 @@ func TestNoChecksLeftApprovesOnlyBesideACleanReview(t *testing.T) {
 	if staticApproves(skipped, review.Verdict{Status: review.StatusClean}, true, modeBoth, "error") {
 		t.Error("a clean review of part of the change approved it beside the skip")
 	}
+	// Nor may an override accept that review's findings.
+	if staticAccepts(skipped, true, modeBoth, "error") || !staticAccepts(skipped, false, modeBoth, "error") {
+		t.Error("staticAccepts does not refuse only the skip beside a synthetic review base")
+	}
 	if got := noChecksLeftMessage(modeBoth, review.StatusClean, true); !strings.Contains(got, "read only part of the change") {
 		t.Errorf("partial review message = %q", got)
 	}

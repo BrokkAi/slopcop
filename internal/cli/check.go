@@ -383,7 +383,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			if reviewPasses(mode, verdict, prepared) || verdict.Overridable() {
 				notRun = staticNotRun(static, mode, blockLevel)
 			}
-			if err := store.SetStatic(static.exit, static.status, !staticPasses(static, mode, blockLevel), notRun); err != nil {
+			if err := store.SetStatic(static.exit, static.status, !staticAccepts(static, prepared.reviewBaseTree != "", mode, blockLevel), notRun); err != nil {
 				verdict.Status = review.StatusFailed
 				verdict.Error = err.Error()
 			}
@@ -630,7 +630,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if err := writeSARIFFile(opts.sarifFile, render); err != nil {
 		return err
 	}
-	overridable := verdict.Overridable() && (staticPasses(static, mode, blockLevel) || staticNotRun(static, mode, blockLevel) != review.StaticRan)
+	overridable := verdict.Overridable() && (staticAccepts(static, prepared.reviewBaseTree != "", mode, blockLevel) || staticNotRun(static, mode, blockLevel) != review.StaticRan)
 	if notice := reviewFailureNotice(reportOptions.ExitReason, failingReviewFindings(verdict), failOn, format, overridable); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
@@ -2628,10 +2628,14 @@ func staticPasses(static staticOutcome, mode, level string) bool {
 // only the static half was to check; an empty review, as of a clean
 // upstream merge, likewise relies on that half.
 func staticApproves(static staticOutcome, verdict review.Verdict, syntheticBase bool, mode, level string) bool {
-	if !staticPasses(static, mode, level) {
-		return false
-	}
-	return !outOfChecks(static) || (verdict.Status == review.StatusClean && !syntheticBase)
+	return staticAccepts(static, syntheticBase, mode, level) && (!outOfChecks(static) || verdict.Status == review.StatusClean)
+}
+
+// staticAccepts is staticPasses for what an override may build on: a skip
+// for a workspace out of checks beside a review from a synthetic base left
+// the merged-in changes unread by either half, so no override accepts it.
+func staticAccepts(static staticOutcome, syntheticBase bool, mode, level string) bool {
+	return staticPasses(static, mode, level) && !(outOfChecks(static) && syntheticBase)
 }
 
 // reviewPasses says whether the review half allows the tree to be approved.
