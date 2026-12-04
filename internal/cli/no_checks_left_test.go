@@ -212,7 +212,7 @@ func TestNoChecksLeftWithAFailedReviewClaimsNoReview(t *testing.T) {
 		doc.Review == nil || doc.Review.Status != string(review.StatusFailed) {
 		t.Fatalf("exit = %d, json = %+v: %s %s", code, doc, out, stderr)
 	}
-	if !strings.Contains(doc.Message, "The local review did not complete, so the change is not checked.") || strings.Contains(doc.Message+stderr, "still ran") {
+	if !strings.Contains(doc.Message, "The local review did not complete, so this check does not pass.") || strings.Contains(doc.Message+stderr, "still ran") {
 		t.Errorf("message = %q, stderr = %s", doc.Message, stderr)
 	}
 	if approvedTree(t, repo) {

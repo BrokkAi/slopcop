@@ -57,12 +57,14 @@ workspace's owner is emailed. Checks resume once credits are added or the next
 month's free checks arrive.
 
 `slopcop check` does not fail while the workspace is out of checks. It reports
-the static check as skipped, with `code: no_checks_left` and the link, and the
+the static check as skipped, with `code: no_checks_left` and where to add checks (the
+`topUpUrl` link when the service sends one), and the
 local review, which runs on your own model subscription, still runs and
 decides the result. See [Exit codes](/checks/exit-codes/#a-workspace-with-no-checks-left).
 `slopcop audit` has no review, so it stops with `insufficient_credits`.
 
-An agent that sees either tells you; the printed link opens the Credits page.
+An agent that sees either tells you; the printed link, when there is one,
+opens the Credits page.
 Only the workspace's owner buys credits.
 
 ## Who pays nothing

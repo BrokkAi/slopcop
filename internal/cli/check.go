@@ -1017,7 +1017,7 @@ func noChecksLeftMessage(mode string, reviewed bool) string {
 	if mode == modeStatic {
 		return message + " No local review runs in static mode, so nothing checked this change."
 	}
-	return message + " The local review did not complete, so the change is not checked."
+	return message + " The local review did not complete, so this check does not pass."
 }
 
 // outOfChecks says the static half was skipped because the workspace has no
