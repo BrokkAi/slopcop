@@ -51,23 +51,29 @@ func listed(f review.Family, version string, p review.Price) review.ListedPrice 
 	return review.ListedPrice{Family: f, Version: version, Price: p}
 }
 
+// on dates an entry with the day the source first listed its generation.
+func on(day string, l review.ListedPrice) review.ListedPrice {
+	l.Since = day
+	return l
+}
+
 // sample is the table the recorded responses give, with the model each price
 // was read from.
 var sample = []row{
-	{listed(review.Terra, "6.1", review.Price{Input: 1, CachedRead: usd(0.05), CachedWrite: usd(1.25), Output: 5}), "gpt-6.1-terra"},
-	{listed(review.Terra, "5.6", review.Price{Input: 2, CachedRead: usd(0.2), CachedWrite: usd(2.5), Output: 12}), "gpt-5.6-terra"},
-	{listed(review.Sol, "6.2", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10}), "gpt-6.2-sol"},
-	{listed(review.Sol, "6.1", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10}), "gpt-6.1-sol"},
-	{listed(review.Sol, "5.6", review.Price{Input: 5, CachedRead: usd(0.5), CachedWrite: usd(6.25), Output: 30}), "gpt-5.6-sol"},
+	{on("2026-10-26", listed(review.Terra, "6.1", review.Price{Input: 1, CachedRead: usd(0.05), CachedWrite: usd(1.25), Output: 5})), "gpt-6.1-terra"},
+	{on("2026-07-09", listed(review.Terra, "5.6", review.Price{Input: 2, CachedRead: usd(0.2), CachedWrite: usd(2.5), Output: 12})), "gpt-5.6-terra"},
+	{on("2026-11-17", listed(review.Sol, "6.2", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10})), "gpt-6.2-sol"},
+	{on("2026-09-29", listed(review.Sol, "6.1", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10})), "gpt-6.1-sol"},
+	{on("2026-07-09", listed(review.Sol, "5.6", review.Price{Input: 5, CachedRead: usd(0.5), CachedWrite: usd(6.25), Output: 30})), "gpt-5.6-sol"},
 	// DeepSeek sells the dated release of 4.1 alone; only other hosts serve
 	// its 4, which is no list price.
-	{listed(review.Flash, "4.1", review.Price{Input: 0.3, CachedRead: usd(0.006), Output: 1.2}), "deepseek-v4.1-flash-1017"},
-	{listed(review.Haiku, "5.5", review.Price{Input: 0.1, CachedRead: usd(0.01), CachedWrite: usd(0.125), Output: 0.5}), "claude-haiku-5.5"},
-	{listed(review.Haiku, "4.5", review.Price{Input: 1, CachedRead: usd(0.1), CachedWrite: usd(1.25), Output: 5}), "claude-haiku-4.5"},
-	{listed(review.Sonnet, "5.5", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10}), "claude-sonnet-5.5"},
-	{listed(review.Opus, "5.5", review.Price{Input: 4, CachedRead: usd(0.2), CachedWrite: usd(5), Output: 20}), "claude-opus-5.5"},
-	{listed(review.Opus, "4.5", review.Price{Input: 5, CachedRead: usd(0.5), CachedWrite: usd(6.25), Output: 25}), "claude-opus-4.5"},
-	{listed(review.Kimi, "3", review.Price{Input: 3, CachedRead: usd(0.3), Output: 15}), "kimi-k3"},
+	{on("2026-09-10", listed(review.Flash, "4.1", review.Price{Input: 0.3, CachedRead: usd(0.006), Output: 1.2})), "deepseek-v4.1-flash-1017"},
+	{on("2026-10-07", listed(review.Haiku, "5.5", review.Price{Input: 0.1, CachedRead: usd(0.01), CachedWrite: usd(0.125), Output: 0.5})), "claude-haiku-5.5"},
+	{on("2025-10-15", listed(review.Haiku, "4.5", review.Price{Input: 1, CachedRead: usd(0.1), CachedWrite: usd(1.25), Output: 5})), "claude-haiku-4.5"},
+	{on("2026-09-28", listed(review.Sonnet, "5.5", review.Price{Input: 2, CachedRead: usd(0.1), CachedWrite: usd(2.5), Output: 10})), "claude-sonnet-5.5"},
+	{on("2026-09-22", listed(review.Opus, "5.5", review.Price{Input: 4, CachedRead: usd(0.2), CachedWrite: usd(5), Output: 20})), "claude-opus-5.5"},
+	{on("2025-11-24", listed(review.Opus, "4.5", review.Price{Input: 5, CachedRead: usd(0.5), CachedWrite: usd(6.25), Output: 25})), "claude-opus-4.5"},
+	{on("2026-07-16", listed(review.Kimi, "3", review.Price{Input: 3, CachedRead: usd(0.3), Output: 15})), "kimi-k3"},
 	{ListedPrice: listed(review.Ollama, "", review.Price{})},
 }
 
@@ -86,8 +92,8 @@ func sameRows(t *testing.T, got, want []row) {
 		t.Fatalf("%d rows, want %d: %+v", len(got), len(want), got)
 	}
 	for i, w := range want {
-		if g := got[i]; g.Name() != w.Name() || g.model != w.model || g.Price.String() != w.Price.String() {
-			t.Errorf("row %d: %s %s from %q, want %s %s from %q", i, g.Name(), g.Price, g.model, w.Name(), w.Price, w.model)
+		if g := got[i]; g.Name() != w.Name() || g.model != w.model || g.Price.String() != w.Price.String() || g.Since != w.Since {
+			t.Errorf("row %d: %s %s since %q from %q, want %s %s since %q from %q", i, g.Name(), g.Price, g.Since, g.model, w.Name(), w.Price, w.Since, w.model)
 		}
 	}
 }
@@ -121,7 +127,7 @@ func TestReadRecordedSample(t *testing.T) {
 	// Anthropic has retired Sonnet 4.5, and the sample has one other host
 	// of it left. A table that never had the generation does not get it
 	// (above); one that had it keeps the price it had, not that host's.
-	retired := listed(review.Sonnet, "4.5", review.Price{Input: 3.5, CachedRead: usd(0.3), Output: 15})
+	retired := on("2025-09-29", listed(review.Sonnet, "4.5", review.Price{Input: 3.5, CachedRead: usd(0.3), Output: 15}))
 	rows, err = read(context.Background(), s, []review.ListedPrice{retired}, nil, "")
 	if err != nil {
 		t.Fatal(err)
@@ -379,13 +385,17 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		t.Fatalf("%q %q", summary, stdout.String())
 	}
 
-	// A price, a new generation and one no host serves any more each make
-	// a change.
+	// A price, a new generation, one no host serves any more and a
+	// generation's first day each make a change. The day is the earliest
+	// the source dates any of the generation's models: DeepSeek's 4.1
+	// before its dated release.
 	var last []review.ListedPrice
 	for _, r := range sample {
 		switch r.Name() {
 		case "sonnet 5.5":
 			r.Price.Output = 12
+		case "flash 4.1":
+			r.Since = ""
 		case "kimi 3", "terra 6.1":
 			continue
 		}
@@ -401,12 +411,13 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 		"- `sonnet 5.5`: `input=2,cachedRead=0.1,cachedWrite=2.5,output=10`, was `input=2,cachedRead=0.1,cachedWrite=2.5,output=12` (`claude-sonnet-5.5`)\n",
 		"- `kimi 3`: new, `input=3,cachedRead=0.3,output=15` (`kimi-k3`)\n",
 		"- `flash 3`: dropped, the source no longer lists it; was `input=0.1,output=0.2`\n",
+		"- `flash 4.1`: listed since `2026-09-10`, was `` (`deepseek-v4.1-flash-1017`)\n",
 	} {
 		if !strings.Contains(string(summary), want) {
 			t.Errorf("the summary lacks %q:\n%s", want, summary)
 		}
 	}
-	if strings.Count(string(summary), "\n") != 4 {
+	if strings.Count(string(summary), "\n") != 5 {
 		t.Errorf("the summary lists an entry that did not change:\n%s", summary)
 	}
 	written, err := os.ReadFile(o.out)
@@ -419,8 +430,8 @@ func TestSyncWritesOnlyAChange(t *testing.T) {
 	}
 	for _, line := range []string{
 		"const ListPricesDate = \"2027-01-02\"\n",
-		"\t{\"flash\", \"4.1\", Price{Input: 0.3, CachedRead: dollars(0.006), Output: 1.2}},\n",
-		"\t{\"ollama\", \"\", Price{}},\n}\n",
+		"\t{\"flash\", \"4.1\", \"2026-09-10\", Price{Input: 0.3, CachedRead: dollars(0.006), Output: 1.2}},\n",
+		"\t{\"ollama\", \"\", \"\", Price{}},\n}\n",
 	} {
 		if !strings.Contains(string(written), line) {
 			t.Errorf("the file lacks %q:\n%s", line, written)

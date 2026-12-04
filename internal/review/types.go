@@ -175,8 +175,13 @@ type Reviewer struct {
 	// Adapter names the ACP adapter that ran the reviewer.
 	Adapter string `json:"adapter,omitempty"`
 	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Status  Status `json:"status"`
+	// ModelVersion is the version an adapter's alias for its family's
+	// current model, such as Claude Code's "opus", stood for when the
+	// reviewer ran, as the adapter's model list named it ("Opus 5.5").
+	// Empty when Model names its own version or the list named none.
+	ModelVersion string `json:"modelVersion,omitempty"`
+	Effort       string `json:"effort,omitempty"`
+	Status       Status `json:"status"`
 	// Text is the reviewer's final reply: agent message text after its last
 	// tool call.
 	Text  string `json:"text,omitempty"`
