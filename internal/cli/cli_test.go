@@ -2810,7 +2810,9 @@ func TestPushApprovalLevel(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"status":%q,"baseCommit":"0123456789abcdef0123456789abcdef01234567","applied":true,"summary":{"files":1,"newFindings":1,"failOn":%q},"findings":[{"policyId":"p","severity":%q,"new":true,"path":"README.md","title":"issue"}],"incomplete":[]}`, status, tc.failOn, tc.severity)
 			}))
 			defer server.Close()
-			code, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms", "--fail-on", tc.failOn)
+			// The fake service answers at once; the wait only has to outlast a
+			// slow runner, or the check ends pending (exit 3) on Windows CI.
+			code, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "30s", "--fail-on", tc.failOn)
 			if code != tc.exit {
 				t.Fatalf("exit %d want %d: %s %s", code, tc.exit, out, stderr)
 			}
