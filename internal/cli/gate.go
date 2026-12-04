@@ -1082,6 +1082,11 @@ func gateDecision(hook string, input gateInput) error {
 			err = gateSends(target, plan.head[target], plan.sends[target], plan.tags)
 		} else {
 			err = gateTree(target)
+			if err != nil && plan != nil {
+				if hint := headFallbackHint(input.ToolInput.Command, plan.sends[target]); hint != "" {
+					err = fmt.Errorf("%w. %s", err, hint)
+				}
+			}
 		}
 		if err == nil {
 			continue

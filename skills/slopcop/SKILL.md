@@ -928,6 +928,10 @@ release tag of a merged commit, and any other commit needs its own tree
 checked. This covers `git tag vX.Y.Z && git push origin vX.Y.Z` and
 `git push --tags origin`; to tag a release, use one of those forms rather than
 checking the unchanged tree, since a check with no change approves nothing.
+Keep the line to the tag and the push (a `cd` or an output filter such as
+`| tail` may join them), and give `git tag` HEAD or the full commit id: any
+other command on the line, or an abbreviated id, makes the gate judge HEAD's
+tree instead, and the block says so.
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
 push gates for Claude Code, Codex, Grok, Copilot CLI, the Grok Build desktop app (formerly Cursor), and OpenCode. A check updates existing skill

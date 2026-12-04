@@ -509,29 +509,67 @@ var sendsQuiet = map[string]bool{"cd": true, "pushd": true, "popd": true, "tail"
 // git push --force origin v1` moves v1 first. It reads the line's syntax
 // tree, so a quote in a comment cannot hide a command.
 func onlyPushes(command string) bool {
+	others, ok := besidePushes(command)
+	return ok && len(others) == 0
+}
+
+// besidePushes names each command on a line that is neither a plain push nor
+// one of sendsQuiet, the commands that keep onlyPushes from holding, in the
+// order the line runs them and each once. ok is false when the line does not
+// parse.
+func besidePushes(command string) (others []string, ok bool) {
 	cmds, err := parseShell(command, false)
 	if err != nil {
-		return false
+		return nil, false
+	}
+	add := func(name string) {
+		if !slices.Contains(others, name) {
+			others = append(others, name)
+		}
 	}
 	for _, c := range cmds {
 		if len(c.words) == 0 && len(c.assigns) == 0 {
 			continue
 		}
 		if len(c.words) == 0 || len(c.assigns) > 0 || c.dyn[0] || c.byUnknownPath() {
-			return false
+			add("a command the shell expands or sets variables for")
+			continue
 		}
 		name := c.name()
+		args := c.args()
 		switch {
-		case (name == "git" || name == "gh") && pushWords(name, c.args().vals):
-		case name == "git" && len(c.redirs) == 0 && readTagCreate(c.args()) != nil:
+		case (name == "git" || name == "gh") && pushWords(name, args.vals):
+		case name == "git" && len(c.redirs) == 0 && readTagCreate(args) != nil:
 		case sendsQuiet[name] && len(c.redirs) == 0:
 			// A filter that redirects may write a ref file:
 			// cat .git/refs/heads/x > .git/refs/tags/v1.
+		case name == "git" && len(args.vals) > 0 && !args.dyn[0]:
+			add("git " + args.vals[0])
 		default:
-			return false
+			add(name)
 		}
 	}
-	return true
+	return others, true
+}
+
+// headFallbackHint explains why a line whose pushes name what they send was
+// judged on HEAD's tree instead: other commands run beside the pushes (#350).
+// It is empty when no push on the line names what it sends, or nothing else
+// runs.
+func headFallbackHint(command string, sends []pushSends) string {
+	named := slices.ContainsFunc(sends, func(s pushSends) bool { return len(s.srcs) > 0 || s.tags })
+	if !named {
+		return ""
+	}
+	others, ok := besidePushes(command)
+	if !ok || len(others) == 0 {
+		return ""
+	}
+	hint := fmt.Sprintf("The gate judged HEAD's tree, not what the push sends, because this line also runs %s, which may move the refs the push names. Run the push as its own command: then a push of a commit the remote already has, such as a release tag of a merged commit, passes without a check", strings.Join(others, ", "))
+	if slices.Contains(others, "git tag") {
+		hint += ". A plain `git tag <name>` may go before it with &&, naming HEAD or the full commit id (an abbreviated id may name another ref)"
+	}
+	return hint
 }
 
 // errUnreviewedSource reports whether err blocks a commit other than HEAD.

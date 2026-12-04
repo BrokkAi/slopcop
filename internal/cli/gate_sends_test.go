@@ -259,3 +259,67 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		t.Fatalf("a tag made in another repository was judged: %s", stderr)
 	}
 }
+
+// A line whose push names what it sends, judged on HEAD's tree only because
+// something else runs beside the push, says so and how to push instead: a
+// release tag with an abbreviated id, or chained to other commands, met a
+// block no check or override could clear (#350).
+func TestGateSaysWhyItJudgedHead(t *testing.T) {
+	repo, c1, _, _ := sendsRepo(t)
+	headTree := gitAt(t, repo, "rev-parse", "HEAD^{tree}")
+	const why = "The gate judged HEAD's tree, not what the push sends"
+	for _, tc := range []struct {
+		command string
+		says    []string
+		lacks   []string
+	}{
+		{"git tag v3 " + c1[:7] + " && git push origin v3", []string{"HEAD's tree " + headTree, why, "also runs git tag,", "full commit id"}, nil},
+		{"git push origin v1 2>&1 | tail -2; sleep 5; gh run list --limit 1", []string{why, "also runs sleep, gh,", "Run the push as its own command"}, []string{"full commit id"}},
+		{"make release && git push origin v1", []string{why, "also runs make,"}, nil},
+		// A push that names nothing is judged on HEAD whatever runs
+		// beside it, so there is nothing to explain.
+		{"sleep 1 && git push", []string{"HEAD's tree " + headTree}, []string{why}},
+		{"git push origin v1 && git push", []string{"HEAD's tree " + headTree}, []string{why}},
+	} {
+		blocked, stderr := runGateHook(t, repo, tc.command)
+		if !blocked {
+			t.Errorf("%q: not blocked", tc.command)
+			continue
+		}
+		for _, want := range tc.says {
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%q: stderr lacks %q: %s", tc.command, want, stderr)
+			}
+		}
+		for _, unwanted := range tc.lacks {
+			if strings.Contains(stderr, unwanted) {
+				t.Errorf("%q: stderr says %q: %s", tc.command, unwanted, stderr)
+			}
+		}
+	}
+	// The same release tag, pushed as the hint says, passes.
+	for _, command := range []string{"git tag v3 " + c1 + " && git push origin v3", "git push origin v1 2>&1 | tail -2"} {
+		if blocked, stderr := runGateHook(t, repo, command); blocked {
+			t.Errorf("%q: blocked: %s", command, stderr)
+		}
+	}
+}
+
+func TestBesidePushes(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		others  []string
+	}{
+		{"git push origin v1", nil},
+		{"cd x && git tag v1 && git push origin v1 2>&1 | tail -3", nil},
+		{"git tag v1 abc1234 && git push origin v1", []string{"git tag"}},
+		{"git tag -f v1 && git fetch && git push origin v1; sleep 2; sleep 3", []string{"git tag", "git fetch", "sleep"}},
+		{"X=1 git push origin v1", []string{"a command the shell expands or sets variables for"}},
+		{"cat a > .git/refs/tags/v1 && git push origin v1", []string{"cat"}},
+	} {
+		got, ok := besidePushes(tc.command)
+		if !ok || !slices.Equal(got, tc.others) {
+			t.Errorf("%q: %q (ok %v), want %q", tc.command, got, ok, tc.others)
+		}
+	}
+}
