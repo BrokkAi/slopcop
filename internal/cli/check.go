@@ -355,7 +355,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if outOfChecks(static) {
 		// Said once the review has ended, so the line claims a review only
 		// when one finished.
-		static.skipped.Message = noChecksLeftMessage(mode, verdict.Status)
+		static.skipped.Message = noChecksLeftMessage(mode, verdict.Status, prepared.reviewBaseTree != "")
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
 	}
 	// A review-only check approves nothing where the static half could have
@@ -513,7 +513,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	// scope but went unread, so it stays unapproved.
 	excludedOnly := prepared.onlyExcluded()
 	reviewPassed := reviewPasses(mode, verdict, prepared)
-	staticPassed := staticApproves(static, verdict, mode, blockLevel)
+	staticPassed := staticApproves(static, verdict, prepared.reviewBaseTree != "", mode, blockLevel)
 	nonempty := (prepared.bytes > 0 || excludedOnly) && (static.response != nil || (reviewPassed && mode != modeStatic))
 	if prepared.bytes > 0 && (static.response != nil || static.pending != nil || mode != modeStatic) {
 		// A static-only check keeps no review record; this note tells an
@@ -1002,22 +1002,24 @@ func noChecksLeftOutcome(repoURL string, refusal *service.Error) staticOutcome {
 	}
 	return staticOutcome{status: "skipped", skipped: &report.Skipped{
 		Code: report.NoChecksLeftCode, State: "out-of-checks", Repository: repoURL,
-		Message: noChecksLeftMessage(modeStatic, ""), Remedy: remedy, TopUpURL: topUp,
+		Message: noChecksLeftMessage(modeStatic, "", false), Remedy: remedy, TopUpURL: topUp,
 	}}
 }
 
 // noChecksLeftMessage says the static half was skipped for a workspace out
 // of checks, and what of the local review, whose verdict is reviewed, checked
 // the change all the same.
-func noChecksLeftMessage(mode string, reviewed review.Status) string {
+func noChecksLeftMessage(mode string, reviewed review.Status, partial bool) string {
 	message := "Your SlopCop workspace has no checks left, so the static check was skipped."
 	switch {
 	case mode == modeStatic:
 		return message + " No local review runs in static mode, so nothing checked this change."
-	case reviewed == review.StatusClean || reviewed == review.StatusFindings:
+	case !partial && (reviewed == review.StatusClean || reviewed == review.StatusFindings):
 		return message + " The local review still ran, and its result is this check's result."
 	case reviewed == review.StatusEmpty:
 		return message + " The local review had nothing of its own to read, so nothing checked this change and it is not approved."
+	case reviewed == review.StatusClean || reviewed == review.StatusFindings:
+		return message + " The local review read only part of the change (not the changes merged in from upstream), so it is not approved."
 	}
 	return message + " The local review did not complete, so this check does not pass."
 }
@@ -2621,10 +2623,15 @@ func staticPasses(static staticOutcome, mode, level string) bool {
 
 // staticApproves is staticPasses for the approval of a tree. A skip for a
 // workspace out of checks leaves the review alone to judge the change, so
-// only a clean review approves beside it: an empty one, as of a clean
-// upstream merge, relies on the static half that did not run.
-func staticApproves(static staticOutcome, verdict review.Verdict, mode, level string) bool {
-	return staticPasses(static, mode, level) && (!outOfChecks(static) || verdict.Status == review.StatusClean)
+// only a clean review of the whole change approves beside it. syntheticBase
+// says the review read from a base that absorbed merged-in changes, which
+// only the static half was to check; an empty review, as of a clean
+// upstream merge, likewise relies on that half.
+func staticApproves(static staticOutcome, verdict review.Verdict, syntheticBase bool, mode, level string) bool {
+	if !staticPasses(static, mode, level) {
+		return false
+	}
+	return !outOfChecks(static) || (verdict.Status == review.StatusClean && !syntheticBase)
 }
 
 // reviewPasses says whether the review half allows the tree to be approved.

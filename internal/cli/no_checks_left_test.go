@@ -228,17 +228,25 @@ func TestNoChecksLeftApprovesOnlyBesideACleanReview(t *testing.T) {
 	for status, want := range map[review.Status]bool{
 		review.StatusClean: true, review.StatusEmpty: false, review.StatusFindings: false, review.StatusFailed: false,
 	} {
-		if got := staticApproves(skipped, review.Verdict{Status: status}, modeBoth, "error"); got != want {
+		if got := staticApproves(skipped, review.Verdict{Status: status}, false, modeBoth, "error"); got != want {
 			t.Errorf("review %s: staticApproves = %v, want %v", status, got, want)
 		}
 	}
 	// Other skips keep their rule: an excluded-only change approves beside an
 	// empty review.
 	excluded := staticOutcome{status: "skipped", skipped: &report.Skipped{Code: allFilesExcludedCode}}
-	if !staticApproves(excluded, review.Verdict{Status: review.StatusEmpty}, modeBoth, "error") {
+	if !staticApproves(excluded, review.Verdict{Status: review.StatusEmpty}, false, modeBoth, "error") {
 		t.Error("an excluded-only skip no longer approves beside an empty review")
 	}
-	if got := noChecksLeftMessage(modeBoth, review.StatusEmpty); !strings.Contains(got, "nothing checked this change and it is not approved") {
+	// A clean review that read from a base absorbing merged-in changes did
+	// not read those changes, so it approves nothing beside the skip either.
+	if staticApproves(skipped, review.Verdict{Status: review.StatusClean}, true, modeBoth, "error") {
+		t.Error("a clean review of part of the change approved it beside the skip")
+	}
+	if got := noChecksLeftMessage(modeBoth, review.StatusClean, true); !strings.Contains(got, "read only part of the change") {
+		t.Errorf("partial review message = %q", got)
+	}
+	if got := noChecksLeftMessage(modeBoth, review.StatusEmpty, false); !strings.Contains(got, "nothing checked this change and it is not approved") {
 		t.Errorf("empty review message = %q", got)
 	}
 }

@@ -52,8 +52,9 @@ skipped.`, and `json` has `"code": "no_checks_left"`, `"state":
 "out-of-checks"`, a `remedy`, and `topUpUrl` when the service named where to
 add checks. In `both` mode the local review still runs and decides the result:
 the exit code is the review's, `status` is `skipped` beside a clean review (or
-`findings`, with `"staticStatus": "skipped"`), and a passing review approves
-the tree for push. In `static` mode nothing checked the change: the check exits
+`findings`, with `"staticStatus": "skipped"`), and a clean review of the whole
+change approves the tree for push (not one that read only part of it, as after
+merging upstream; the message says so). In `static` mode nothing checked the change: the check exits
 `0` with `"status": "skipped"` and `"approved": false`.
 
 Carry on with the review's result, and tell the user once, in your summary,
