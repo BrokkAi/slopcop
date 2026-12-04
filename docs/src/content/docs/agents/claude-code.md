@@ -114,7 +114,10 @@ checks HEAD in each repository the push runs in, following `cd`, `git -C` and
 a tag or branch whose commit the remote already has passes (such as a release
 tag of a merged commit, pushed from a checkout whose HEAD is elsewhere), and
 any other commit needs a passing check of its own tree. That holds for
-`git tag v1.2.3 && git push origin v1.2.3` and `git push --tags origin` too. It matches commands by text, so it can also block an unquoted
+`git tag v1.2.3 && git push origin v1.2.3` and `git push --tags origin` too,
+when nothing else runs on the line but a `cd` or an output filter and `git tag`
+names HEAD or a full commit id; otherwise the gate judges HEAD's tree, and its
+block message names the commands that made it. It matches commands by text, so it can also block an unquoted
 mention such as `echo git push`; `git push` inside a quoted argument (a commit
 message, a `sed` script) or a heredoc of data does not count. Neither does
 Python or Node code that starts no process, such as an edit script from a

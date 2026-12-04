@@ -2685,7 +2685,11 @@ const firstPushApprovalNotice = "slopcop: approved without a static check: tree 
 // approval rule does.
 func approvalReason(empty, reviewPassed bool, verdict review.Verdict, static staticOutcome, mode, level string) string {
 	if empty {
-		return "nothing was checked (empty change)"
+		// A check of nothing approves nothing, and no override follows
+		// from it: the way out for a commit the remote already has, such
+		// as a release tag of a merged commit, is a push that names it
+		// (#350).
+		return "nothing was checked (empty change). To push a commit the remote already has, such as a release tag, name it in a push run as its own command (git push origin <tag>), which needs no check; to check work, pass --base"
 	}
 	if !reviewPassed {
 		if verdict.Status == review.StatusFindings {
