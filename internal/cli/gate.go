@@ -729,7 +729,7 @@ const acceptByAgentText = "slopcop: blocked: only the user accepts a proposed ov
 // unsureTargetText is the reason a push is blocked when the gate cannot read
 // which repository it would push, by why.
 var unsureTargetText = map[string]string{
-	unsureShell:   "slopcop: push blocked: the gate cannot tell which repository this push runs in, because a directory on the command line depends on the shell ($VAR, $(...), cd -, popd), or the push or a cd runs in code the gate does not follow (a function, eval, source, trap, bash -c, a script the line writes). Push with a command it can read, on its own: run it from the repository, or use `cd <path> && git push` or `git -C <path> push`",
+	unsureShell:   "slopcop: push blocked: the gate cannot tell which repository this push runs in, because a directory on the command line depends on the shell ($VAR, unless the line first sets it once, on its own, to a plain path; $(...), cd -, popd), or the push or a cd runs in code the gate does not follow (a function, eval, source, trap, bash -c, a script the line writes). Push with a command it can read, on its own: run it from the repository, or use `cd <path> && git push` or `git -C <path> push`",
 	unsureLimit:   "slopcop: push blocked: this command line is too long or deeply nested for the gate to follow where its push runs. Push with a simpler command, on its own: run it from the repository, or use `cd <path> && git push` or `git -C <path> push`",
 	unsureMissing: "slopcop: push blocked: a directory this push runs in does not exist yet, so the gate cannot judge what it would push; the same command makes it, as git worktree add, git clone or cp -r do. Make the directory first, then push from it as a command of its own",
 }

@@ -22,7 +22,8 @@ import (
 // Where the shell could run a push in more than one directory, as around ||,
 // every one is judged. A cd in a pipeline, a background job or a subshell
 // does not move the commands after it. Where a directory that matters cannot
-// be read without running the shell ($VAR, $(...), cd -, popd), or does not
+// be read without running the shell ($VAR, unless the line fixes it to a
+// literal first, as literalVars reads; $(...), cd -, popd), or does not
 // exist yet because the same line makes it (git worktree add, cp -r), the
 // gate cannot tell what would be pushed and blocks, asking for a push it can
 // read, when it guards a repository in sight: the session's, a push's, or one
@@ -494,6 +495,11 @@ func (e *targetEval) readFlow(src string, dirs []string) (bool, flow) {
 	}
 	outer, bodies, writes := e.c, e.bodies, e.writes
 	e.c, e.bodies = &cmdCollector{src: src}, nil
+	if outer == nil {
+		// The line itself, not code a shell in it runs: a variable it
+		// fixes to a literal names a directory it can read.
+		e.c.vars = literalVars(e.c, stmts)
+	}
 	// Code a shell runs may write the script it then runs.
 	e.writes = e.writes || writesFiles(src) || pushText(src)
 	for _, stmt := range stmts {
@@ -1145,10 +1151,19 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 			cdpath = value != ""
 		}
 	}
-	if f, ok := cdFlow(dirs, cmd.words, cdpath); ok {
+	// The directories cd and git -C name are read with the variables
+	// the line fixes to a literal (W=/repo; cd $W): the same words, with
+	// those values in.
+	lit := cmd
+	if len(e.c.vars) > 0 {
+		e.c.literal = true
+		lit, _ = e.c.simple(s, false)
+		e.c.literal = false
+	}
+	if f, ok := cdFlow(dirs, lit.words, cdpath); ok {
 		return f
 	}
-	words := append(slices.Clone(cmd.assigns), cmd.words...)
+	words := append(slices.Clone(lit.assigns), lit.words...)
 	// Behind a wrapper, the program's own words: env git -C x "push".
 	// An option's value cannot be told from the program (env -u git git
 	// push), so every git or gh word after a wrapper counts.
@@ -1178,9 +1193,9 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 			if wrappers[name] {
 				// Each git word may be the program, as an option's value
 				// may read git too (env -u git git -C x push).
-				for j := 1; j < len(cmd.words); j++ {
-					if path.Base(filepath.ToSlash(cmd.words[j])) == "git" {
-						repos = union(repos, []string{gitDir(dir, cmd.words[j:])})
+				for j := 1; j < len(lit.words); j++ {
+					if path.Base(filepath.ToSlash(lit.words[j])) == "git" {
+						repos = union(repos, []string{gitDir(dir, lit.words[j:])})
 					}
 				}
 			}

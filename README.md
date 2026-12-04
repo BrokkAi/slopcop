@@ -277,6 +277,11 @@ session's directory, moved by a `cd` the push runs after (`cd ../other && git
 push`) or by `git -C`, or named by `--git-dir` or `GIT_DIR`. Where a `cd`
 may not have run, as around `||`, every directory the push could run in is
 judged; a `cd` in a pipeline, a background job or a subshell does not move it.
+A variable the line sets once, earlier and on its own, to a plain path
+(`W=/path/to/repo; cd $W && git push`, `W=/path && git -C "$W" push`) is
+read as that path. Any other variable, or one with a modifier (`${W:-x}`),
+set in a function, subshell, loop, branch or `eval`, by `export`, `read` or
+`declare`, or set again later on the line, is not.
 Where the directory depends on the shell (`cd $DIR`, `cd -`, `popd`) or does
 not exist yet, the gate cannot tell what would be pushed and blocks the push when it guards the
 session's repository, a repository the push runs in, or one the command

@@ -370,6 +370,12 @@ func TestGateHookJudgesTheRepositoryThePushTargets(t *testing.T) {
 		{unchecked, "cd " + checked + " && true || git push", true},
 		{unchecked, "cd /no/such/dir && true || git push", true},
 		{unchecked, "make || cd " + checked + " && git push", true},
+		// A variable the line fixes to a literal names the directory. A
+		// Windows short name (RUNNER~1) holds a tilde the gate does not
+		// read, which blocks.
+		{unchecked, "W=" + filepath.ToSlash(checked) + "; cd $W && git push", strings.Contains(checked, "~")},
+		{checked, "W=" + filepath.ToSlash(unchecked) + " && git -C \"$W\" push", true},
+		{unchecked, "W=" + filepath.ToSlash(checked) + "; cd $W && git push; W=" + filepath.ToSlash(unchecked), true},
 		{checked, "cd " + unchecked + " || exit 1 && git push", true},
 		{checked, "git --git-dir " + filepath.Join(unchecked, ".git") + " push", true},
 		{checked, "cd " + unchecked + " 2>&1 && git push", true},
@@ -507,6 +513,172 @@ func TestPushTargetsReadGluedRedirectionsAndPartialCds(t *testing.T) {
 	}
 	if got := shellWords("cd dir>/dev/null 2>&1 <in"); !reflect.DeepEqual(got, []string{"cd", "dir"}) {
 		t.Errorf("words %q", got)
+	}
+}
+
+func TestPushTargetsReadVariablesTheLineFixes(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	spaced := filepath.Join(b, "my repo")
+	if err := os.Mkdir(spaced, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	named := filepath.Join(b, "W")
+	if err := os.Mkdir(named, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	// The values are written as the shell reads them: forward slashes, so
+	// a Windows path holds no backslash. A short name (RUNNER~1) holds a
+	// tilde, which the gate does not read.
+	p, sp, o := filepath.ToSlash(b), filepath.ToSlash(spaced), filepath.ToSlash(other)
+	if !strings.Contains(p+o, "~") {
+		for _, tc := range []struct {
+			command string
+			want    []string
+		}{
+			{"W=" + p + "; cd $W && git push", []string{b}},
+			{"W=" + p + "; cd $W; git push -u origin x", []string{b}},
+			{"W=" + p + "\ncd \"$W\" && git push", []string{b}},
+			{"W=" + p + " && git -C \"$W\" push", []string{b}},
+			{"W=" + p + " && git -C ${W} push", []string{b}},
+			{"W='" + sp + "'; cd \"$W\" && git push", []string{spaced}},
+			{"W=\"" + sp + "\" && git -C \"$W\" push", []string{spaced}},
+			{"R=" + p + "; cd $R/'my repo' && git push", []string{spaced}},
+			{"A=" + p + " B=" + o + "; git -C $A push; git -C $B push", []string{b, other}},
+			// The use is after the assignment, whatever runs between.
+			{"W=" + p + "; echo $W; cd $W && git status && git push", []string{b}},
+			// Other variables on the line do not stop it.
+			{"export GIT_TRACE=1; W=" + p + "; cd $W && git push", []string{b}},
+			// A . after the command is a path, not the source builtin.
+			{"W=" + p + "; cd $W && git add . && git push", []string{b}},
+			// A path that holds the variable's name is still a path.
+			{"W=" + p + "/W; cd \"$W\" && git push", []string{named}},
+		} {
+			got, unsure := pushTargets(a, tc.command)
+			if !reflect.DeepEqual(got, tc.want) || unsure != "" {
+				t.Errorf("%q: targets %v (unsure %q), want %v", tc.command, got, unsure, tc.want)
+			}
+		}
+	}
+	for _, command := range []string{
+		// Not assigned on the line, or not before the use.
+		"cd $W && git push",
+		"cd $W && git push; W=" + p,
+		"git -C $W push && W=" + p,
+		// A later reassignment, or more than one.
+		"W=" + p + "; cd $W && git push; W=" + o,
+		"W=" + p + "; W=" + p + "; cd $W && git push",
+		"W=" + p + "; W+=/sub; cd $W && git push",
+		// Not at the top level, or not sure to run.
+		"(W=" + p + "); cd $W && git push",
+		"{ W=" + p + "; }; cd $W && git push",
+		"f() { W=" + p + "; }; f; cd $W && git push",
+		"true && W=" + p + "; cd $W && git push",
+		"false || W=" + p + "; cd $W && git push",
+		"if true; then W=" + p + "; fi; cd $W && git push",
+		"for x in 1; do W=" + p + "; done; cd $W && git push",
+		"while false; do W=" + p + "; done; cd $W && git push",
+		"W=" + p + " | cat; cd $W && git push",
+		"W=" + p + " & cd $W && git push",
+		"! W=" + p + "; cd $W && git push",
+		"W=" + p + " >/dev/null; cd $W && git push",
+		"eval W=" + p + "; cd $W && git push",
+		"bash -c 'W=" + p + "'; cd $W && git push",
+		"eval 'W=" + o + "'; W=" + p + "; cd $W && git push",
+		// A prefix assignment sets it for the command alone, after
+		// expanding its words.
+		"W=" + p + " cd $W && git push",
+		"W=" + p + " git -C $W push",
+		// Forms that set it another way.
+		"export W=" + p + "; cd $W && git push",
+		"W=" + p + "; export W; cd $W && git push",
+		"declare W=" + p + "; cd $W && git push",
+		"W=" + p + "; readonly W; cd $W && git push",
+		"W=" + p + "; read W; cd $W && git push",
+		"W=" + p + "; read -rW; cd $W && git push",
+		"W=" + p + "; printf -v W %s " + o + "; cd $W && git push",
+		"W=" + p + "; printf -vW %s " + o + "; cd $W && git push",
+		"W=" + p + "; printf -v 'W' %s " + o + "; cd $W && git push",
+		"W=" + p + "; unset W; cd $W && git push",
+		"W=" + p + "; for W in " + o + "; do :; done; cd $W && git push",
+		"W=" + p + "; ((W=1)); cd $W && git push",
+		"W=" + p + "; let W=1; cd $W && git push",
+		"W=" + p + "; : $((W=1)); cd $W && git push",
+		"W=" + p + "; mapfile W < /dev/null; cd $W && git push",
+		"W=" + p + "; getopts a W; cd $W && git push",
+		"W=" + p + "; declare -n R=W; R=" + o + "; cd $W && git push",
+		"W=" + p + "; : ${W:=" + o + "}; cd $W && git push",
+		// A name the shell joins from parts, or one an expansion holds.
+		"WORK=" + p + "; read WO'RK' <<< " + o + "; cd \"$WORK\" && git push",
+		"WORK=" + p + "; read \"WO\"RK <<< " + o + "; cd \"$WORK\" && git push",
+		"W=" + p + "; read \"$N\" <<< " + o + "; cd \"$W\" && git push",
+		"W=" + p + "; command read \"$N\" <<< " + o + "; cd \"$W\" && git push",
+		"W=" + p + "; printf \"$F\" %s " + o + "; cd \"$W\" && git push",
+		"W=" + p + "; unset \"$N\"; cd \"$W\" && git push",
+		"W=" + p + "; export \"$N=" + o + "\"; cd \"$W\" && git push",
+		"W=" + p + "; $cmd N; cd \"$W\" && git push",
+		// Arithmetic assigns, through a variable's value too.
+		"W=" + p + "; (( N )); cd \"$W\" && git push",
+		"W=" + p + "; [[ N -eq 1 ]]; cd \"$W\" && git push",
+		"W=" + p + "; : ${a[N]}; cd \"$W\" && git push",
+		"W=" + p + "; a[N]=1; cd \"$W\" && git push",
+		"W=" + p + "; for ((i=0; i<1; i++)); do :; done; cd \"$W\" && git push",
+		"W=" + p + "; N='W=1'; X=$((N)); cd \"$W\" && git push",
+		// Code this shell runs may set any variable.
+		"W=" + p + "; source /tmp/vars; cd \"$W\" && git push",
+		"W=" + p + "; . /tmp/vars; cd \"$W\" && git push",
+		// A brace or glob may make the name.
+		"WORK=" + p + "; read WOR{K,X} <<< " + o + "; cd \"$WORK\" && git push",
+		"W=" + p + "; read [W] <<< " + o + "; cd \"$W\" && git push",
+		"W=" + p + "; HOME=W; read ~ <<< " + o + "; cd \"$W\" && git push",
+		// A callback runs in this shell.
+		"W=" + p + "; mapfile -C 'printf -v \"$N\" " + o + "' -c 1 X <<< x; cd \"$W\" && git push",
+		// After ||, the push runs only where the assignment failed.
+		"W=" + p + " || git -C \"$W\" push",
+		// zsh ties arrays to scalars of other names, and read -A sets
+		// reply.
+		"MANPATH=" + p + "; manpath=(" + o + "); cd \"$MANPATH\" && git push",
+		"reply=" + p + "; read -A <<< " + o + "; cd $reply && git push",
+		// $_ is the last command's last argument.
+		"_=" + p + "; : " + o + "; cd \"$_\" && git push",
+		// Indirection and namerefs.
+		"W=" + p + "; : ${!N:=" + o + "}; cd \"$W\" && git push",
+		"W=" + p + "; declare -n R; R=W; R=" + o + "; cd \"$W\" && git push",
+		"W=" + p + "; local -n R=$N; cd \"$W\" && git push",
+		"W=" + p + "; builtin declare -n R; cd \"$W\" && git push",
+		// A modifier, or an expansion in the value.
+		"W=" + p + "; cd ${W:-" + o + "} && git push",
+		"W=" + p + "; cd ${W%/} && git push",
+		"W=" + p + "; cd ${W/x/y} && git push",
+		"W=" + p + "; cd ${#W} && git push",
+		"W=" + p + "; cd ${W[0]} && git push",
+		"W=" + p + "; cd ${!W} && git push",
+		"W=" + p + "; cd ${W:0:4} && git push",
+		"W=$HOME; cd $W && git push",
+		"W=" + p + "/$X; cd $W && git push",
+		"W=$(pwd); cd $W && git push",
+		"W=`pwd`; cd $W && git push",
+		"W=\"$X\"; cd $W && git push",
+		"W=$'" + p + "'; cd $W && git push",
+		"W=~/x; cd $W && git push",
+		"W=" + p + "/*; cd $W && git push",
+		"W=" + p + "\\x; cd $W && git push",
+		"W=-; cd $W && git push",
+		"W=; cd $W && git push",
+		"W=(" + p + "); cd $W && git push",
+		// Unquoted, a value with a blank splits into words.
+		"W='" + sp + "'; cd $W && git push",
+		// IFS may split a value.
+		"IFS=/; W=" + p + "; cd $W && git push",
+		// Variables the shell sets as it runs.
+		"PWD=" + p + "; cd $PWD && git push",
+		"OLDPWD=" + p + "; cd $OLDPWD && git push",
+		// Code a shell runs is not the line.
+		"bash -c 'W=" + p + "; cd $W && git push'",
+	} {
+		if _, unsure := pushTargets(a, command); unsure == "" {
+			t.Errorf("%q: read as sure", command)
+		}
 	}
 }
 
