@@ -271,7 +271,8 @@ The local review runs on your own model subscription, so it still runs and
 decides the result: the exit code is the review's, and a passing review sets
 `approved` to `true`, so the [push gate](/agents/stop-hook/) lets the tree
 through. With a clean review `status` is `skipped`; with review findings it is
-`findings`, with `"staticStatus": "skipped"`, and the check exits `1`.
+`findings`, with `"staticStatus": "skipped"`, and the check exits `1` (under
+`--fail-on never`, `0`).
 
 A static-only check has no review to fall back on. It exits `0` with
 `"status": "skipped"` and `"approved": false`, because nothing checked the
