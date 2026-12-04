@@ -219,3 +219,26 @@ func TestNoChecksLeftWithAFailedReviewClaimsNoReview(t *testing.T) {
 		t.Error("the tree is approved after a failed review")
 	}
 }
+
+// Beside a skip for a workspace out of checks only a clean review approves:
+// an empty one, as of a clean upstream merge the review baseline absorbed,
+// left the merged changes to the static half that did not run.
+func TestNoChecksLeftApprovesOnlyBesideACleanReview(t *testing.T) {
+	skipped := noChecksLeftOutcome("https://github.com/Acme/widgets", &service.Error{Body: service.ErrorBody{Code: insufficientCreditsCode}})
+	for status, want := range map[review.Status]bool{
+		review.StatusClean: true, review.StatusEmpty: false, review.StatusFindings: false, review.StatusFailed: false,
+	} {
+		if got := staticApproves(skipped, review.Verdict{Status: status}, modeBoth, "error"); got != want {
+			t.Errorf("review %s: staticApproves = %v, want %v", status, got, want)
+		}
+	}
+	// Other skips keep their rule: an excluded-only change approves beside an
+	// empty review.
+	excluded := staticOutcome{status: "skipped", skipped: &report.Skipped{Code: allFilesExcludedCode}}
+	if !staticApproves(excluded, review.Verdict{Status: review.StatusEmpty}, modeBoth, "error") {
+		t.Error("an excluded-only skip no longer approves beside an empty review")
+	}
+	if got := noChecksLeftMessage(modeBoth, review.StatusEmpty); !strings.Contains(got, "nothing checked this change and it is not approved") {
+		t.Errorf("empty review message = %q", got)
+	}
+}

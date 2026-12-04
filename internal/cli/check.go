@@ -355,7 +355,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if outOfChecks(static) {
 		// Said once the review has ended, so the line claims a review only
 		// when one finished.
-		static.skipped.Message = noChecksLeftMessage(mode, mode != modeStatic && (verdict.Status == review.StatusClean || verdict.Status == review.StatusFindings))
+		static.skipped.Message = noChecksLeftMessage(mode, verdict.Status)
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
 	}
 	// A review-only check approves nothing where the static half could have
@@ -513,7 +513,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	// scope but went unread, so it stays unapproved.
 	excludedOnly := prepared.onlyExcluded()
 	reviewPassed := reviewPasses(mode, verdict, prepared)
-	staticPassed := staticPasses(static, mode, blockLevel)
+	staticPassed := staticApproves(static, verdict, mode, blockLevel)
 	nonempty := (prepared.bytes > 0 || excludedOnly) && (static.response != nil || (reviewPassed && mode != modeStatic))
 	if prepared.bytes > 0 && (static.response != nil || static.pending != nil || mode != modeStatic) {
 		// A static-only check keeps no review record; this note tells an
@@ -1002,20 +1002,22 @@ func noChecksLeftOutcome(repoURL string, refusal *service.Error) staticOutcome {
 	}
 	return staticOutcome{status: "skipped", skipped: &report.Skipped{
 		Code: report.NoChecksLeftCode, State: "out-of-checks", Repository: repoURL,
-		Message: noChecksLeftMessage(modeStatic, false), Remedy: remedy, TopUpURL: topUp,
+		Message: noChecksLeftMessage(modeStatic, ""), Remedy: remedy, TopUpURL: topUp,
 	}}
 }
 
 // noChecksLeftMessage says the static half was skipped for a workspace out
-// of checks, and whether a local review that finished checked the change all
-// the same.
-func noChecksLeftMessage(mode string, reviewed bool) string {
+// of checks, and what of the local review, whose verdict is reviewed, checked
+// the change all the same.
+func noChecksLeftMessage(mode string, reviewed review.Status) string {
 	message := "Your SlopCop workspace has no checks left, so the static check was skipped."
-	if reviewed {
-		return message + " The local review still ran, and its result is this check's result."
-	}
-	if mode == modeStatic {
+	switch {
+	case mode == modeStatic:
 		return message + " No local review runs in static mode, so nothing checked this change."
+	case reviewed == review.StatusClean || reviewed == review.StatusFindings:
+		return message + " The local review still ran, and its result is this check's result."
+	case reviewed == review.StatusEmpty:
+		return message + " The local review had nothing of its own to read, so nothing checked this change and it is not approved."
 	}
 	return message + " The local review did not complete, so this check does not pass."
 }
@@ -2617,6 +2619,14 @@ func staticPasses(static staticOutcome, mode, level string) bool {
 			staticBlockingCount(*static.response, level) == 0 && len(static.response.RunFailures) == 0)
 }
 
+// staticApproves is staticPasses for the approval of a tree. A skip for a
+// workspace out of checks leaves the review alone to judge the change, so
+// only a clean review approves beside it: an empty one, as of a clean
+// upstream merge, relies on the static half that did not run.
+func staticApproves(static staticOutcome, verdict review.Verdict, mode, level string) bool {
+	return staticPasses(static, mode, level) && (!outOfChecks(static) || verdict.Status == review.StatusClean)
+}
+
 // reviewPasses says whether the review half allows the tree to be approved.
 // A change the repository's own exclusions emptied leaves the reviewers
 // nothing to read, so an empty review passes it, as the service's "Nothing
@@ -2768,6 +2778,9 @@ func approvalReason(empty, reviewPassed bool, verdict review.Verdict, static sta
 			}
 			return fmt.Sprintf("the static analyzer run failed (%s), so it checked nothing; %s", failures[0].Reason, remedy)
 		}
+	}
+	if outOfChecks(static) {
+		return "the workspace has no checks left, so the static check was skipped, and the local review did not check the change on its own"
 	}
 	if staticRateLimited(static, mode) {
 		remedy := "wait and run the check again"
