@@ -28,8 +28,9 @@ import (
 //   - the commit takes no pathspec, --amend, --only, --include, --patch,
 //     --allow-empty or other option that changes what it commits;
 //   - no merge, cherry-pick, revert or rebase is in progress;
-//   - when the line stages files (git add or -a), no clean filter is
-//     configured, since one may give other bytes the second time.
+//   - when the line stages files (git add or -a), no changed or untracked
+//     file has a filter attribute, since its clean filter may give other
+//     bytes the second time.
 //
 // The gate replays the adds, and -a, on a copy of the index with new objects
 // in a temporary directory, so the user's index and object store stay as
@@ -51,6 +52,9 @@ type commitLine struct {
 	// refspecs are the refspecs the pushes name, each to be HEAD or the
 	// branch HEAD is on.
 	refspecs []string
+	// pushes counts the pushes and pull requests the line runs after the
+	// commit.
+	pushes int
 }
 
 // commitHooks are the hooks git may run while it commits, any of which could
@@ -111,6 +115,7 @@ func readCommitLine(command string) (*commitLine, string) {
 			if sub != "pr" || len(args) == 0 || args[0] != "create" || commits == 0 {
 				return nil, "a command before the push is not one the gate replays: `" + strings.Join(words, " ") + "`"
 			}
+			line.pushes++
 		case sub == "status":
 			if slices.ContainsFunc(args, func(a string) bool { return !statusFlag.MatchString(a) }) {
 				return nil, "`git status` has options the gate does not know"
@@ -136,6 +141,7 @@ func readCommitLine(command string) (*commitLine, string) {
 				return nil, "a push there may send something other than HEAD"
 			}
 			line.refspecs = append(line.refspecs, refspecs...)
+			line.pushes++
 		default:
 			return nil, "a command before the push is not one the gate replays: `" + strings.Join(words, " ") + "`"
 		}
@@ -394,15 +400,24 @@ func predictCommitTree(cwd string, line *commitLine, roots []string) (string, st
 			return "", "", fmt.Errorf("the repository has a %s hook, which may change what the commit holds after the gate has judged the line", name)
 		}
 	}
+	// A pre-push hook cannot change what its own push sends, but it can
+	// commit or move the branch before a later push on the line.
+	if line.pushes > 1 {
+		if _, err := os.Lstat(filepath.Join(hooks, "pre-push")); err == nil {
+			return "", "", errors.New("the repository has a pre-push hook, which may move HEAD before the line's next push")
+		}
+	}
 	if out, _ := gitx.Run(root, "config", "--get-regexp", `^hook\.`); out != "" {
 		return "", "", errors.New("git config sets hooks, which may change what the commit holds after the gate has judged the line")
 	}
-	// Staging runs the clean filters, and a filter that gives other bytes
-	// the next time (a timestamp, say) would make the line commit another
-	// tree than the replay's. A plain commit stages nothing.
+	// Staging runs a file's clean filter, and a filter that gives other
+	// bytes the next time (a timestamp, say) would make the line commit
+	// another tree than the replay's. A plain commit stages nothing.
 	if len(line.adds) > 0 || line.all {
-		if out, _ := gitx.Run(root, "config", "--get-regexp", `^filter\..*\.(clean|process)$`); out != "" {
-			return "", "", errors.New("git config sets a clean filter, which the gate cannot tell gives the same bytes when the line stages files again")
+		if path, err := filteredChange(root); err != nil {
+			return "", "", err
+		} else if path != "" {
+			return "", "", fmt.Errorf("%s has a filter attribute, and the gate cannot tell its clean filter gives the same bytes when the line stages it again", path)
 		}
 	}
 	if len(line.refspecs) > 0 {
@@ -478,4 +493,27 @@ func copyIndex(from, to string) error {
 		return fmt.Errorf("copy the index: %w", err)
 	}
 	return nil
+}
+
+// filteredChange is a file the line may stage, one changed in the working
+// tree or not yet tracked, that has a filter attribute, or "" when none
+// has. A filter configured for files the line leaves alone, such as
+// git-lfs installed for every repository, does not count.
+func filteredChange(root string) (string, error) {
+	paths, err := gitx.RunBytes(root, nil, "ls-files", "-z", "-m", "-o", "--exclude-standard")
+	if err != nil || len(paths) == 0 {
+		return "", err
+	}
+	out, err := gitx.RunInput(root, nil, paths, "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return "", err
+	}
+	// Each answer is path, attribute and value, each ended by a NUL.
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(fields); i += 3 {
+		if value := fields[i+2]; value != "unspecified" && value != "unset" {
+			return fields[i], nil
+		}
+	}
+	return "", nil
 }

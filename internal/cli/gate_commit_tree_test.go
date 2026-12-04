@@ -24,6 +24,10 @@ func commitTreeRepo(t *testing.T) string {
 	gitAt(t, repo, "add", "staged.txt")
 	writeFile(t, repo, "tracked.txt", "two\n")
 	writeFile(t, repo, "new.txt", "new\n")
+	// A filter no changed file uses, as git-lfs installs for every
+	// repository, changes nothing the gate replays.
+	gitAt(t, repo, "config", "filter.lfs.process", "git-lfs filter-process")
+	gitAt(t, repo, "config", "filter.lfs.clean", "git-lfs clean -- %f")
 	return repo
 }
 
@@ -240,8 +244,9 @@ func TestGateRefusesCommitWhoseTreeRepositoryMayChange(t *testing.T) {
 		{"hook in config", "git config sets hooks", func(t *testing.T, repo string) {
 			gitAt(t, repo, "config", "hook.fmt.command", "make fmt")
 		}},
-		{"clean filter", "clean filter", func(t *testing.T, repo string) {
+		{"clean filter", "tracked.txt has a filter attribute", func(t *testing.T, repo string) {
 			gitAt(t, repo, "config", "filter.stamp.clean", "cat")
+			writeFile(t, repo, ".git/info/attributes", "tracked.txt filter=stamp\n")
 		}},
 		{"merge in progress", "merge, cherry-pick, revert or rebase is in progress", func(t *testing.T, repo string) {
 			writeFile(t, repo, ".git/MERGE_HEAD", gitAt(t, repo, "rev-parse", "HEAD")+"\n")
@@ -285,5 +290,21 @@ func TestGateJudgesFirstCommitTree(t *testing.T) {
 	approveTree(t, repo, treeAfter(t, repo, []string{"-A"}))
 	if blocked, stderr := runGateHook(t, repo, command); blocked {
 		t.Fatalf("approved first commit blocked: %s", stderr)
+	}
+}
+
+// A pre-push hook cannot change what its own push sends, so one push after
+// the commit stays allowed; it can move HEAD before a second one, so a line
+// with two is refused.
+func TestGatePrePushHookAndLaterPushes(t *testing.T) {
+	repo := commitTreeRepo(t)
+	approveTree(t, repo, treeAfter(t, repo))
+	writeFile(t, repo, ".git/hooks/pre-push", "#!/bin/sh\n")
+	if blocked, stderr := runGateHook(t, repo, `git commit -m x && git push -u origin HEAD`); blocked {
+		t.Fatalf("one push blocked: %s", stderr)
+	}
+	blocked, stderr := runGateHook(t, repo, `git commit -m x && git push -u origin HEAD && gh pr create --fill`)
+	if !blocked || !strings.Contains(stderr, "pre-push hook") {
+		t.Fatalf("second push after a pre-push hook: blocked %v: %s", blocked, stderr)
 	}
 }

@@ -91,14 +91,17 @@ the old HEAD's approval, with the reason. That covers `--amend`, a commit
 with paths, `--only`, `--include`, `--patch`, `--allow-empty`, a `-c` that
 could change what is committed or pushed, `;` or `||` between the commands,
 anything before the commit that may change files, and a merge, cherry-pick,
-revert or rebase in progress, and a line that stages files where git config
-sets a clean filter, which might give other bytes the second time. It also
+revert or rebase in progress, and a line that stages files when a changed or
+untracked file has a `filter` attribute, whose clean filter might give other
+bytes the second time. It also
 covers every repository with a hook
 that runs during a commit (`pre-commit`, `prepare-commit-msg`, `commit-msg`,
 `post-commit`, `post-index-change` or `reference-transaction`, in the hooks
 directory, `core.hooksPath` or a `hook.*` config). Such a hook could change
 what the commit holds, and the gate judges a command line once, before it
-runs, so nothing would judge the push again afterwards. For those, commit
+runs, so nothing would judge the push again afterwards. For the same reason,
+a line that pushes twice (or pushes, then runs `gh pr create`) is refused in a
+repository with a `pre-push` hook, which could move HEAD before the second. For those, commit
 first, then push in a separate command once the committed tree is approved.
 `git checkout -b <branch>` or
 `git switch -c <branch>` with no start point leaves HEAD's commit as it is,
