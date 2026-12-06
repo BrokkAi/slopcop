@@ -175,9 +175,9 @@ Each Gemini reviewer runs with these limits:
 - It gets a temporary copy of the reviewed tree, in a folder below an empty
   workspace, so Antigravity does not load the repository's hooks, MCP servers,
   rules or skills. The copy has no `.git` and no symlinks or submodules, and
-  leaves out files over 1 MiB. A tree over 1 GiB fails the reviewer, and so
-  does a change to a file the copy leaves out, because the reviewer could not
-  read the code around it.
+  leaves out unchanged files over 1 MiB and changed files over 8 MiB. A tree
+  over 1 GiB fails the reviewer, and so does a change to a file the copy leaves
+  out, because the reviewer could not read the code around it.
 - It uses its own Antigravity config directory, so your personal hooks and MCP
   servers do not load and reviews stay out of your Antigravity history. Your
   login still applies. Telemetry is off.
@@ -425,7 +425,7 @@ files, and search files. Each reviewer runs with these limits:
   review cost more by prompting the model to read a lot, so use a key with a
   [credit limit](https://openrouter.ai/settings/keys).
 - It does not review a change whose diff is over 256 KiB, or that touches a
-  file over 1 MiB, a binary file such as an image, or a file that is not valid
+  file over 8 MiB, a binary file such as an image, or a file that is not valid
   UTF-8. A reply cut off at the model's output limit or stopped by a content
   filter also fails. The reviewer fails instead of approving what it has not
   seen, so give it a fallback on another provider.

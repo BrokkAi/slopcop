@@ -630,6 +630,18 @@ Other bounds in the report:
   adding their patterns to `[check] exclude` in `.slopcop/config.toml`, and
   tell the user. The other way is to talk to SlopCop about an enterprise
   agreement for higher limits; that is the user's call, so say so.
+- `largeFiles`: present when a source file of the checked tree is 768 KiB or
+  larger (`near`), approaching the 1 MiB at which checks cover a file only in
+  part (`limit`): over it, several analyzer rules skip a file, and reviewers
+  that work from an export of the change read it only when the change touches
+  it (up to 8 MiB). `files` names at most ten, those the change touches first
+  (`changed: true`), each with `path`, `bytes` and `over`; `total`, `changed`
+  and `over` count them all. It is advice, not a
+  failure. Tell the user which files are near or over the limit. Don't split
+  a file as part of an unrelated change. Suggest splitting it by
+  responsibility, or offer to open an issue in the repository's tracker to
+  refactor it, and do that only on their yes. Generated or data files belong
+  in `[check] exclude` instead.
 - `skillUpdated`: present only when this run installed or replaced this
   skill. Each entry names the skill `dir`, the version it replaced (`from`),
   the new one (`to`) and the `changed` files. Your loaded copy of these

@@ -262,6 +262,28 @@ The service also counts the history it fetches into `.git`, so its totals are
 higher than the local tree's. Exclude only generated, vendored, recorded or data paths; an
 excluded path is never checked. In `json` the list is `sizeBreakdown`.
 
+## Large files
+
+Checks cover a source file over 1 MiB only in part. Several of the analyzer's
+rules skip it. Reviewers that work from an export of the change (Codex, Gemini,
+Kimi, Grok, Ollama and the OpenRouter-style chat reviewers) cannot read an
+unchanged file that large as context, and read a changed one up to 8 MiB in
+pages around its edits. A file grows into the limit a little
+at a time, so each check names the source files of the checked tree from 768
+KiB up (code in a language the analyzer reads, not data or minified bundles), leaving out what `.bifrostignore` and `[check] exclude` already keep out of
+checks. When the change touches some, it names those and counts the rest:
+
+```text
+Large files: this change touches 1 file near or over 1 MiB, the size at which checks cover a file only in part:
+  src/policy/taint.rs    1.8 MiB  over
+  ... and 11 more in the repository; --format json lists the largest.
+Over 1 MiB, several analyzer rules skip a file, and reviewers that work from an export of the change read it only when the change touches it. Split these files, or open an issue to refactor them, before they grow.
+```
+
+The note is advice: it changes neither the status nor the exit code. Split a
+large source file by responsibility, or keep a generated one out of checks with
+`[check] exclude`. In `json` the list is `largeFiles`.
+
 ## The human summary line
 
 ```text

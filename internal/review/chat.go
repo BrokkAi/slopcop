@@ -140,7 +140,7 @@ func startChat(ctx context.Context, root string, trees reviewTrees, argv []strin
 		return nil, err
 	}
 	if trees.checked != "" {
-		files, err := gitx.TreeFiles(ctx, root, trees.checked, chatagent.MaxFile)
+		files, err := reviewedTreeFiles(ctx, root, trees.base, trees.checked)
 		if err != nil {
 			return nil, fmt.Errorf("list the reviewed tree: %w", err)
 		}
@@ -184,7 +184,7 @@ func requireTextChanges(ctx context.Context, root, other, tree string) error {
 	if err != nil {
 		return fmt.Errorf("list the changed files: %w", err)
 	}
-	files, err := gitx.TreeFiles(ctx, root, tree, chatagent.MaxFile)
+	files, err := reviewedTreeFiles(ctx, root, other, tree)
 	if err != nil {
 		return fmt.Errorf("list the reviewed tree: %w", err)
 	}
@@ -212,6 +212,34 @@ func requireTextChanges(ctx context.Context, root, other, tree string) error {
 		}
 	}
 	return nil
+}
+
+// reviewedTreeFiles lists what a reviewer of tree may read: unchanged files
+// up to chatagent.MaxFile and files that differ from base up to
+// chatagent.MaxChangedFile.
+func reviewedTreeFiles(ctx context.Context, root, base, tree string) ([]gitx.TreeFile, error) {
+	limits, err := reviewLimits(ctx, root, base, tree)
+	if err != nil {
+		return nil, err
+	}
+	return gitx.TreeFilesWithin(ctx, root, tree, limits)
+}
+
+// reviewLimits bounds what a reviewer of tree gets, given the files that
+// differ from base. With no base, every file is held to chatagent.MaxFile.
+func reviewLimits(ctx context.Context, root, base, tree string) (gitx.ExportLimits, error) {
+	limits := gitx.ExportLimits{MaxFile: chatagent.MaxFile, MaxChangedFile: chatagent.MaxChangedFile, Changed: map[string]bool{}}
+	if base == "" {
+		return limits, nil
+	}
+	changed, err := gitx.ChangedFiles(ctx, root, base, tree)
+	if err != nil {
+		return limits, err
+	}
+	for _, path := range changed {
+		limits.Changed[path] = true
+	}
+	return limits, nil
 }
 
 // prepareChat opens the session and checks the agent runs the model asked

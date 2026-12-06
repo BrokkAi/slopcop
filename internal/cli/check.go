@@ -26,6 +26,7 @@ import (
 	"github.com/BrokkAi/slopcop/internal/config"
 	"github.com/BrokkAi/slopcop/internal/gitx"
 	agenthooks "github.com/BrokkAi/slopcop/internal/hooks"
+	"github.com/BrokkAi/slopcop/internal/largefiles"
 	"github.com/BrokkAi/slopcop/internal/report"
 	"github.com/BrokkAi/slopcop/internal/reposize"
 	"github.com/BrokkAi/slopcop/internal/review"
@@ -475,6 +476,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	reportOptions.EmptyChange = prepared.bytes == 0
 	reportOptions.SizeBreakdown = static.sizeBreakdown
+	reportOptions.LargeFiles = findLargeFiles(cmd, opts.verbose, prepared)
 	if prepared.client != nil {
 		reportOptions.Workspace = prepared.client.Workspace
 		reportOptions.Service = reportedService(prepared.client.BaseURL)
@@ -1049,6 +1051,28 @@ func measureRepository(cmd *cobra.Command, verbose bool, root, base string, usag
 		return nil
 	}
 	return breakdown
+}
+
+// findLargeFiles names the checked tree's source files near or over the 1 MiB
+// per-file limit. It is nil when there are none or they could not be found.
+func findLargeFiles(cmd *cobra.Command, verbose bool, prepared preparedCheck) *largefiles.Report {
+	tree := prepared.checkedTree
+	if tree == "" {
+		tree = prepared.snapshot.Tree
+	}
+	if tree == "" || prepared.repoRoot == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), measureTimeout)
+	defer cancel()
+	found, err := largefiles.Find(ctx, prepared.repoRoot, prepared.request.BaseCommit, tree)
+	if err != nil {
+		if verbose {
+			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: could not look for files near the 1 MiB limit: %v\n", err)
+		}
+		return nil
+	}
+	return found
 }
 
 // hasNewFindings says the change introduced or touched a finding, listed or
@@ -2078,6 +2102,7 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 	}
 	// A static-only check reads no non-code file, and its report says so.
 	reportOptions.OmittedFiles = prepared.omittedFor(modeStatic)
+	reportOptions.LargeFiles = findLargeFiles(cmd, opts.verbose, prepared)
 	reportOptions.BinaryFiles = prepared.binaryFiles
 	reportOptions.Source = treeSource(prepared.repoRoot, prepared.checkedTree)
 	reportOptions.Status = "skipped"

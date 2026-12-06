@@ -93,6 +93,19 @@ func filePatch(ctx context.Context, root, base, tree, path string, maxFile int64
 	return data, nil
 }
 
+// RunWithoutRepoAttributesContext is RunWithoutRepoAttributes, stopped when
+// ctx ends, with stdout bounded to maxBytes: more is an error.
+func RunWithoutRepoAttributesContext(ctx context.Context, root string, maxBytes int64, args ...string) ([]byte, error) {
+	data, truncated, err := runWithoutRepoAttributesBounded(ctx, root, maxBytes, args...)
+	if err != nil {
+		return nil, err
+	}
+	if truncated {
+		return nil, fmt.Errorf("git %s printed more than %d bytes", strings.Join(args, " "), maxBytes)
+	}
+	return data, nil
+}
+
 // runWithoutRepoAttributesBounded runs a read-only git tree command ignoring
 // repository .gitattributes, stopping as soon as stdout exceeds maxBytes or
 // ctx is canceled so huge diffs are never buffered in full.

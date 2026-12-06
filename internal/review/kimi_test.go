@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/review/chatagent"
 )
 
 const kimiTestKey = "test-key-not-a-secret"
@@ -517,7 +518,7 @@ func TestKimiDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 		}
 		return out
 	}
-	large := strings.Repeat("value = 1\n", antigravityMaxFile/5)
+	large := strings.Repeat("value = 1\n", chatagent.MaxChangedFile/5)
 	if err := os.WriteFile(filepath.Join(root, "large.py"), []byte(large), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -534,7 +535,7 @@ func TestKimiDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 	}
 	trace := filepath.Join(t.TempDir(), "trace")
 	v := Run(context.Background(), store, c, Options{Root: root, Settings: kimiSettings("clean", trace)})
-	if v.Status != StatusFailed || !strings.Contains(v.Reviewers[0].Error, "large.py") || !strings.Contains(v.Reviewers[0].Error, "over 1 MiB") {
+	if v.Status != StatusFailed || !strings.Contains(v.Reviewers[0].Error, "large.py") || !strings.Contains(v.Reviewers[0].Error, "over 8 MiB") {
 		t.Fatalf("%+v", v)
 	}
 	if _, err := os.Stat(trace); !os.IsNotExist(err) {
