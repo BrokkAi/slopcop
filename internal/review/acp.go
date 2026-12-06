@@ -271,6 +271,9 @@ func withoutInstallScripts(env []string) []string {
 
 // runner owns an adapter process, its ACP session, and the per-reviewer timeout.
 type runner struct {
+	// parent is the check's context, which an interrupt cancels; ctx adds
+	// the reviewer's own timeout and watchdog to it.
+	parent          context.Context
 	ctx             context.Context
 	cancel          context.CancelFunc
 	cmd             *exec.Cmd
@@ -409,7 +412,7 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	// setup step that fails on the cancellation reports.
 	stopped, stop := context.WithCancelCause(ctx)
 	timed, cancelTimed := context.WithTimeout(stopped, timeout)
-	s.ctx, s.stopWith = timed, stop
+	s.parent, s.ctx, s.stopWith = ctx, timed, stop
 	s.cancel = func() { cancelTimed(); stop(nil) }
 	started := wallNow()
 	var err error
@@ -912,7 +915,7 @@ func (s *runner) lookAgain(second string) bool {
 		return true
 	}
 	s.result.SecondPass = &SecondPass{Text: text}
-	s.result.Text = joinPasses(s.result.Text, addedFindings(text))
+	s.result.Text = joinPasses(s.result.Text, passAdds(text))
 	return true
 }
 
@@ -944,9 +947,15 @@ func (s *runner) prompt(prompt, second string) (Reviewer, error) {
 	}
 	violation := s.client.violation
 	s.client.mu.Unlock()
-	// A reviewer stopped during its second pass has given its review. One
-	// the check itself was canceled under has not: the check is over.
-	if s.ctx.Err() != nil && !(looked && !errors.Is(context.Cause(s.ctx), context.Canceled)) {
+	// A reviewer that its own timeout or watchdog stopped during the second
+	// pass has given its review: the first reply. One stopped because the
+	// check was canceled or interrupted has not, since the check is over,
+	// and neither has one stopped for what it tried to do.
+	excused := looked && s.parent != nil && s.parent.Err() == nil
+	if excused && (errors.Is(violation, errNoProgress) || errors.Is(violation, context.DeadlineExceeded)) {
+		violation = nil
+	}
+	if s.ctx.Err() != nil && !excused {
 		err = s.ctx.Err()
 	}
 	if violation != nil {

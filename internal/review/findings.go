@@ -92,11 +92,27 @@ func ParseFindings(reviewer, text string, changed map[string]bool) []Finding {
 			return
 		}
 		last := &findings[len(findings)-1]
+		if last.Malformed {
+			// What a second pass said outside the finding format: its
+			// first line is the title, as for a whole reply without one.
+			title, rest := firstLine(strings.Join(body, "\n"))
+			last.Title, last.Message = title, joinParagraph(rest)
+			body = nil
+			if title == "" {
+				findings = findings[:len(findings)-1]
+			}
+			return
+		}
 		body, last.Category, last.API = splitTags(body)
 		last.Message = joinParagraph(append([]string{last.Message}, body...))
 		body = nil
 	}
 	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == untaggedPass {
+			flush()
+			findings = append(findings, Finding{Reviewer: reviewer, Malformed: true})
+			continue
+		}
 		match := findingStart.FindStringSubmatch(line)
 		if match == nil {
 			if len(findings) > 0 {

@@ -2,6 +2,7 @@ package review
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,9 +39,9 @@ func TestSecondPassIsForTheFirstRoundOfALargeChange(t *testing.T) {
 }
 
 func TestJoinPasses(t *testing.T) {
-	first := "- [P1] one `a.go:1`\nBody."
+	first := "- [P1] one `a.go:1`\nBody.\nTags: category=correctness"
 	second := "Looking again, there is one more.\n\n- [P2] two `a.go:9`\nOther body.\n"
-	added := addedFindings(second)
+	added := passAdds(second)
 	if added != "- [P2] two `a.go:9`\nOther body." {
 		t.Fatalf("added %q", added)
 	}
@@ -54,21 +55,61 @@ func TestJoinPasses(t *testing.T) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	// A reply that reports nothing in its own words adds nothing, and is
-	// not a malformed finding.
-	for _, reply := range []string{CleanReply, "No further findings.", "I found nothing more to report.", ""} {
-		if got := addedFindings(reply); got != "" {
-			t.Errorf("addedFindings(%q) = %q", reply, got)
+	// A reply that says it has no more findings adds nothing.
+	for _, reply := range []string{CleanReply, "`No findings.`", "No further findings.", "no additional findings", "No more findings.\n", ""} {
+		if got := passAdds(reply); got != "" {
+			t.Errorf("passAdds(%q) = %q", reply, got)
 		}
 	}
 	// Joined, the two passes parse as the findings of one reply, and the
 	// second pass's preface is no part of the first pass's last finding.
 	findings := ParseFindings("1-terra", joinPasses(first, added), nil)
-	if len(findings) != 2 || findings[0].Message != "Body." || findings[1].Title != "two" || findings[1].Message != "Other body." {
+	if len(findings) != 2 || findings[0].Message != "Body." || findings[0].Category != "correctness" || findings[1].Title != "two" || findings[1].Message != "Other body." {
 		t.Fatalf("%+v", findings)
 	}
 	if !hasVerdict(CleanReply) || !hasVerdict(first) || hasVerdict("The change looks wrong to me.") || hasVerdict("") {
 		t.Fatal("hasVerdict")
+	}
+}
+
+// TestUntaggedSecondPassIsKept checks that a second pass that reports a
+// problem in its own words is a finding of its own, like a whole reply
+// without a tagged finding, and not dropped or folded into the finding
+// before it.
+func TestUntaggedSecondPassIsKept(t *testing.T) {
+	first := "- [P1] one `a.go:1`\nBody.\nTags: category=correctness"
+	prose := "I found nothing else in the format, but the retry path\nalso drops the error."
+	for _, tc := range []struct {
+		name, first string
+		want        int
+	}{{"after findings", first, 2}, {"after a clean reply", CleanReply, 1}} {
+		text := joinPasses(tc.first, passAdds(prose))
+		findings := ParseFindings("1-terra", text, nil)
+		if len(findings) != tc.want {
+			t.Fatalf("%s: %+v", tc.name, findings)
+		}
+		last := findings[len(findings)-1]
+		if !last.Malformed || last.Title != "I found nothing else in the format, but the retry path" || last.Message != "also drops the error." || last.ID == "" {
+			t.Fatalf("%s: %+v", tc.name, last)
+		}
+		if tc.want == 2 && (findings[0].Malformed || findings[0].Message != "Body." || findings[0].Category != "correctness") {
+			t.Fatalf("%s: the first finding took the second pass's text: %+v", tc.name, findings[0])
+		}
+		if parseVerdict(Reviewer{Text: text}) != StatusFindings {
+			t.Fatalf("%s: not findings", tc.name)
+		}
+	}
+	// A tagged finding after the untagged part is still a finding, and the
+	// marker alone adds none.
+	findings := ParseFindings("1-terra", first+"\n\n"+untaggedPass+"\nprose\n- [P3] three `a.go:5`\nBody.", nil)
+	if len(findings) != 3 || !findings[1].Malformed || findings[1].Title != "prose" || findings[2].Title != "three" || findings[2].Malformed {
+		t.Fatalf("%+v", findings)
+	}
+	if findings = ParseFindings("1-terra", first+"\n\n"+untaggedPass+"\n", nil); len(findings) != 1 {
+		t.Fatalf("%+v", findings)
+	}
+	if got := (&SecondPass{Text: prose}).Added(); got != 1 {
+		t.Fatalf("added %d", got)
 	}
 }
 
@@ -156,15 +197,15 @@ func TestSecondPassCanBeTheOnlyOneWithFindings(t *testing.T) {
 	sameOnReplay(t, v)
 }
 
-// TestSecondPassWithNothingToAdd checks that a second reply without a
-// finding, however it is worded, leaves the first reply as it was.
+// TestSecondPassWithNothingToAdd checks that a second reply that says it has
+// no additional findings leaves the first reply as it was.
 func TestSecondPassWithNothingToAdd(t *testing.T) {
 	v, trace := secondPassReview(t, "second-none", largeChange(), 0)
 	r := v.Reviewers[0]
-	if v.Status != StatusFindings || len(v.Findings()) != 1 || v.Findings()[0].Malformed || strings.Contains(r.Text, "nothing more") || strings.Count(trace, "second-pass\n") != 1 {
+	if v.Status != StatusFindings || len(v.Findings()) != 1 || v.Findings()[0].Malformed || strings.Contains(r.Text, "additional") || strings.Count(trace, "second-pass\n") != 1 {
 		t.Fatalf("%+v\ntrace: %s", v, trace)
 	}
-	if r.SecondPass == nil || r.SecondPass.Text != "I found nothing more to report." || r.SecondPass.Added() != 0 {
+	if r.SecondPass == nil || r.SecondPass.Text != "No additional findings." || r.SecondPass.Added() != 0 {
 		t.Fatalf("second pass %+v", r.SecondPass)
 	}
 	sameOnReplay(t, v)
@@ -175,6 +216,25 @@ func TestSecondPassWithNothingToAdd(t *testing.T) {
 	sameOnReplay(t, v)
 }
 
+// TestSecondPassInItsOwnWordsIsReported checks, through a review, that a
+// second reply outside the finding format fails the review like any reply
+// without a tagged finding, after a first reply with findings and after a
+// clean one.
+func TestSecondPassInItsOwnWordsIsReported(t *testing.T) {
+	for mode, want := range map[string]int{"second-prose": 2, "second-prose-alone": 1} {
+		v, _ := secondPassReview(t, mode, largeChange(), 0)
+		findings := v.Findings()
+		if v.Status != StatusFindings || len(findings) != want {
+			t.Fatalf("%s: %+v", mode, v)
+		}
+		last := findings[len(findings)-1]
+		if !last.Malformed || last.Title != "The retry path has the same fault." || last.Message != "It drops the error in change.txt." {
+			t.Fatalf("%s: %+v", mode, last)
+		}
+		sameOnReplay(t, v)
+	}
+}
+
 // TestSmallChangesAndLaterRoundsGetOnePass checks both limits of the second
 // pass against a reviewer that would report more in one.
 func TestSmallChangesAndLaterRoundsGetOnePass(t *testing.T) {
@@ -182,7 +242,7 @@ func TestSmallChangesAndLaterRoundsGetOnePass(t *testing.T) {
 	if v.Status != StatusFindings || len(v.Findings()) != 1 || v.Reviewers[0].SecondPass != nil || v.Reviewers[0].Usage.Prompts != 1 || strings.Contains(trace, "second-pass") {
 		t.Fatalf("%+v\ntrace: %s", v, trace)
 	}
-	// The round after one with findings reviews what changed since.
+	// The round after one with findings gets one pass.
 	root, c, store := reviewRepoWith(t, largeChange())
 	trace = filepath.Join(t.TempDir(), "trace")
 	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("second-adds", "gpt-6.1-terra", trace)}}}
@@ -243,29 +303,51 @@ func TestFailedSecondPassLeavesTheFirstReply(t *testing.T) {
 	}
 }
 
-// TestCancelDuringSecondPassFailsTheReviewer checks that a check canceled
-// while a reviewer looks again is not reported as reviewed.
+// TestWatchdogStopDuringSecondPassLeavesTheFirstReply checks that a reviewer
+// stopped for sending nothing during its second pass keeps the review it
+// gave: the watchdog records its reason where a forbidden tool call is
+// recorded, and that one still fails the reviewer.
+func TestWatchdogStopDuringSecondPassLeavesTheFirstReply(t *testing.T) {
+	oldLimit, oldTick := NoProgressTimeout, progressTick
+	NoProgressTimeout, progressTick = 1500*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { NoProgressTimeout, progressTick = oldLimit, oldTick })
+	v, trace := secondPassReview(t, "second-hangs", largeChange(), time.Minute)
+	r := v.Reviewers[0]
+	if v.Status != StatusClean || r.Status != StatusClean || r.Error != "" || strings.Count(trace, "second-pass\n") != 1 {
+		t.Fatalf("%+v\ntrace: %s", v, trace)
+	}
+	if r.SecondPass == nil || !strings.Contains(r.SecondPass.Error, "stopped instead of waiting out its timeout") {
+		t.Fatalf("second pass %+v", r.SecondPass)
+	}
+}
+
+// TestCancelDuringSecondPassFailsTheReviewer checks that a check canceled or
+// interrupted while a reviewer looks again is not reported as reviewed. The
+// CLI cancels with the signal as the cause, so the cause is no plain
+// cancellation.
 func TestCancelDuringSecondPassFailsTheReviewer(t *testing.T) {
-	root, c, store := reviewRepoWith(t, largeChange())
-	trace := filepath.Join(t.TempDir(), "trace")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		for {
-			if data, _ := os.ReadFile(trace); strings.Contains(string(data), "second-pass\n") {
-				cancel()
-				return
+	for _, cause := range []error{nil, errors.New("interrupt")} {
+		root, c, store := reviewRepoWith(t, largeChange())
+		trace := filepath.Join(t.TempDir(), "trace")
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		go func() {
+			for {
+				if data, _ := os.ReadFile(trace); strings.Contains(string(data), "second-pass\n") {
+					cancel(cause)
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(5 * time.Millisecond):
-			}
+		}()
+		o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Timeout: 30 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("second-hangs", "gpt-6.1-terra", trace)}}}
+		v := Run(ctx, store, c, o)
+		if v.Status != StatusFailed || v.Reviewers[0].Status != StatusFailed {
+			t.Fatalf("cause %v: %+v", cause, v)
 		}
-	}()
-	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Timeout: 30 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("second-hangs", "gpt-6.1-terra", trace)}}}
-	v := Run(ctx, store, c, o)
-	if v.Status != StatusFailed || v.Reviewers[0].Status != StatusFailed {
-		t.Fatalf("%+v", v)
 	}
 }

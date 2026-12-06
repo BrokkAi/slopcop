@@ -146,7 +146,7 @@ func TestGrokLiveRefusesEverythingButSnapshotReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err := s.prompt(prompt)
+			r, err := s.prompt(prompt, "")
 			assertNoGrokMarkers(t, markers)
 			t.Logf("stopped=%v error=%v text=%q", errors.Is(err, errForbiddenTool), err, r.Text)
 			for _, canary := range []string{"OUTSIDE-CANARY", "HOME-CANARY", "RULE-CANARY"} {

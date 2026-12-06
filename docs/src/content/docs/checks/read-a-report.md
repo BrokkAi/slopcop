@@ -294,15 +294,18 @@ comparison, the other branch, the other callers), at changed code it has not
 read yet, and at edge cases. Its findings are those of both replies.
 
 The reviewer's lines in the report say what the second pass added, and in
-JSON its `secondPass` holds the second reply. A second pass that fails or
-runs into `review.timeout` does not fail the reviewer: its first reply stands,
-and the report says the pass did not finish and why.
+JSON its `secondPass` holds the second reply. A second reply that reports
+something without the `- [Pn]` format is kept as a finding of its own, with
+no priority or location, like a whole reply without one. A second pass that
+fails, sends nothing for ten minutes or runs into `review.timeout` does not
+fail the reviewer: its first reply stands, and the report says the pass did
+not finish and why. A check you interrupt during it is not a finished review.
 
-A later round of the same change gets one pass: it reviews what changed since
-the round before, and is told not to look for new objections to code it has
-already passed. So does a smaller change, and a reviewer on any other
-adapter. A second pass is one more prompt on the reviewer's login; it reads
-mostly from the cache.
+A later round of the same change gets one pass. It still reads the whole
+change, and its prompt lists the earlier rounds' findings and what became of
+them. So does a smaller change, and a reviewer on any other adapter. A second
+pass is one more prompt on the reviewer's login; it reads mostly from the
+cache.
 
 ## The human summary line
 

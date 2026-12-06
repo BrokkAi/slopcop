@@ -230,7 +230,7 @@ func (p *SecondPass) Added() int {
 	if p == nil {
 		return 0
 	}
-	added := addedFindings(p.Text)
+	added := passAdds(p.Text)
 	if added == "" {
 		return 0
 	}

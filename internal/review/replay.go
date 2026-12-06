@@ -159,7 +159,7 @@ func Replay(v Verdict) (Verdict, []error) {
 		if r.SecondPass != nil && len(turns) > 0 {
 			text = turns[0]
 			if r.SecondPass.Error == "" && len(turns) > 1 && hasVerdict(text) {
-				text = joinPasses(text, addedFindings(turns[1]))
+				text = joinPasses(text, passAdds(turns[1]))
 			}
 		}
 		finished := r.Status != StatusFailed

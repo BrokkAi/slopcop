@@ -569,17 +569,20 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	}
 	// A reviewer that is asked to look again: second-adds reports one
 	// finding in each pass, second-alone only in the second, second-none
-	// says in its own words that it has no more, and the others report one
-	// finding and then fail the second pass.
+	// says it has no additional ones, second-prose and second-prose-alone
+	// report a second point outside the finding format, and the others
+	// report one finding and then fail the second pass.
 	if strings.HasPrefix(a.mode, "second-") {
 		text = "- [P1] fake defect `change.txt:1`\nThe first line is wrong."
-		if a.mode == "second-alone" || a.mode == "second-hangs" {
+		if a.mode == "second-alone" || a.mode == "second-hangs" || a.mode == "second-prose-alone" {
 			text = "No findings."
 		}
 		if second {
 			switch a.mode {
 			case "second-none":
-				text = "I found nothing more to report."
+				text = "No additional findings."
+			case "second-prose", "second-prose-alone":
+				text = "The retry path has the same fault.\nIt drops the error in change.txt."
 			case "second-empty":
 				text = ""
 			default:

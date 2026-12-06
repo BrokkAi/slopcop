@@ -284,8 +284,10 @@ at edge cases. The findings of both replies are the reviewer's findings, so
 expect the first round of a large change to report more and the later rounds
 less. Each such reviewer's `secondPass` holds its second reply (`text`), or
 why the pass did not finish (`error`); the first reply then stands and the
-review is still complete. A later round, which reviews what changed since,
-and a smaller change get one pass.
+review is still complete. A second reply that reports something outside the
+`- [Pn]` format is a finding of its own with `malformed: true`: read it, and
+override it if it reports nothing. A later round and a smaller change get one
+pass.
 
 The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search

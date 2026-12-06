@@ -3,6 +3,7 @@ package review
 import (
 	_ "embed"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -67,10 +68,10 @@ const secondPassPrompt = "## Second pass\n" +
 
 // secondPass is the prompt a reviewer on adapter gets after its first reply
 // in review round `round` of capture, or "" when it gets none. Only the first
-// round has one: a later round reviews what changed since, under the earlier
-// rounds' rule not to look for a new objection. Only Codex and Claude Code
-// reviewers have one, the adapters a second prompt in one session was tried
-// on.
+// round has one: a later round's prompt lists the earlier rounds' findings
+// and what became of them, and the reviewers have already read the change
+// once by then. Only Codex and Claude Code reviewers have one, the adapters a
+// second prompt in one session was tried on.
 func secondPass(round int, capture Capture, adapter string) string {
 	if round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != "claude" {
 		return ""
@@ -78,10 +79,20 @@ func secondPass(round int, capture Capture, adapter string) string {
 	return secondPassPrompt
 }
 
-// addedFindings is the part of a second pass's reply that reports findings:
-// from its first tagged list item on. A reply with none adds nothing, however
-// it is worded.
-func addedFindings(reply string) string {
+// untaggedPass heads a second pass's reply that reports something without a
+// tagged finding, where it follows the first reply. ParseFindings keeps what
+// follows the line as a finding of its own, as it keeps a whole reply that
+// has no tagged finding, so a point the reviewer made in its own words is
+// not lost and is not read as the end of the finding before it.
+const untaggedPass = "Second pass, not in the finding format:"
+
+// nothingAdded matches the ways a second pass says it has nothing more, since
+// a reviewer asked for "additional findings" may answer in those words.
+var nothingAdded = regexp.MustCompile("(?i)^`?no (?:(?:additional|further|more|new|other) )?findings\\.?`?$")
+
+// taggedFindings is a reply from its first tagged list item on, or "" when
+// it has none.
+func taggedFindings(reply string) string {
 	lines := strings.Split(reply, "\n")
 	for i, line := range lines {
 		if findingStart.MatchString(line) {
@@ -91,15 +102,29 @@ func addedFindings(reply string) string {
 	return ""
 }
 
+// passAdds is what a second pass's reply adds to the first: nothing when it
+// says it has no more findings, its tagged findings when it has any, and
+// otherwise the whole reply under untaggedPass.
+func passAdds(reply string) string {
+	reply = strings.TrimSpace(reply)
+	if reply == "" || nothingAdded.MatchString(reply) {
+		return ""
+	}
+	if tagged := taggedFindings(reply); tagged != "" {
+		return tagged
+	}
+	return untaggedPass + "\n" + reply
+}
+
 // hasVerdict reports whether a first reply is one a second pass can add to:
 // the clean reply, or one with a tagged finding. Any other reply is kept
 // whole as one malformed finding, which added findings would displace.
 func hasVerdict(reply string) bool {
-	return strings.TrimSpace(reply) == CleanReply || addedFindings(reply) != ""
+	return strings.TrimSpace(reply) == CleanReply || taggedFindings(reply) != ""
 }
 
-// joinPasses is a reviewer's reply over both passes: its first reply and the
-// findings the second pass added.
+// joinPasses is a reviewer's reply over both passes: its first reply and
+// what passAdds took from the second.
 func joinPasses(first, added string) string {
 	switch {
 	case added == "":
