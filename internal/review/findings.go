@@ -87,43 +87,50 @@ var (
 func ParseFindings(reviewer, text string, changed map[string]bool) []Finding {
 	var findings []Finding
 	var body []string
+	// open says the last finding's body is still being read; a second
+	// pass's mark closes it before the next finding does.
+	open := false
 	flush := func() {
-		if len(findings) == 0 {
+		if !open {
 			return
 		}
+		open = false
 		last := &findings[len(findings)-1]
-		if last.Malformed {
-			// What a second pass said outside the finding format: its
-			// first line is the title, as for a whole reply without one.
-			title, rest := firstLine(strings.Join(body, "\n"))
-			last.Title, last.Message = title, joinParagraph(rest)
-			body = nil
-			if title == "" {
-				findings = findings[:len(findings)-1]
-			}
-			return
-		}
 		body, last.Category, last.API = splitTags(body)
 		last.Message = joinParagraph(append([]string{last.Message}, body...))
 		body = nil
 	}
+	// After a second pass's mark, untagged lines are that reply's own: a
+	// preface when a tagged finding follows, as before the first finding of
+	// any reply, and one malformed finding when none does.
+	marked := false
+	var loose []string
 	for _, line := range strings.Split(text, "\n") {
-		if strings.TrimSpace(line) == untaggedPass {
+		if strings.TrimSpace(line) == secondPassMark {
 			flush()
-			findings = append(findings, Finding{Reviewer: reviewer, Malformed: true})
+			marked, loose = true, nil
 			continue
 		}
 		match := findingStart.FindStringSubmatch(line)
 		if match == nil {
-			if len(findings) > 0 {
+			if marked {
+				loose = append(loose, line)
+			} else if open {
 				body = append(body, line)
 			}
 			continue
 		}
+		marked = false
 		flush()
 		findings = append(findings, headerFinding(reviewer, match[1], match[2], changed))
+		open = true
 	}
 	flush()
+	if marked {
+		if title, rest := firstLine(strings.Join(loose, "\n")); title != "" {
+			findings = append(findings, Finding{Reviewer: reviewer, Title: title, Message: joinParagraph(rest), Malformed: true})
+		}
+	}
 	if len(findings) == 0 {
 		if title, rest := firstLine(text); title != "" {
 			findings = append(findings, Finding{Reviewer: reviewer, Title: title, Message: joinParagraph(rest), Malformed: true})

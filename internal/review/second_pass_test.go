@@ -40,9 +40,9 @@ func TestSecondPassIsForTheFirstRoundOfALargeChange(t *testing.T) {
 
 func TestJoinPasses(t *testing.T) {
 	first := "- [P1] one `a.go:1`\nBody.\nTags: category=correctness"
-	second := "Looking again, there is one more.\n\n- [P2] two `a.go:9`\nOther body.\n"
+	second := "Looking again, the retry path is wrong too.\n\n- [P2] two `a.go:9`\nOther body.\n"
 	added := passAdds(second)
-	if added != "- [P2] two `a.go:9`\nOther body." {
+	if added != secondPassMark+"\n"+strings.TrimSpace(second) {
 		t.Fatalf("added %q", added)
 	}
 	for _, tc := range []struct{ name, first, added, want string }{
@@ -61,11 +61,25 @@ func TestJoinPasses(t *testing.T) {
 			t.Errorf("passAdds(%q) = %q", reply, got)
 		}
 	}
-	// Joined, the two passes parse as the findings of one reply, and the
-	// second pass's preface is no part of the first pass's last finding.
-	findings := ParseFindings("1-terra", joinPasses(first, added), nil)
-	if len(findings) != 2 || findings[0].Message != "Body." || findings[0].Category != "correctness" || findings[1].Title != "two" || findings[1].Message != "Other body." {
-		t.Fatalf("%+v", findings)
+	// Joined, the two passes parse as the findings of two replies. What the
+	// second says before its first tagged finding stays in the reviewer's
+	// text and is no part of the first reply's last finding, whose tag line
+	// still closes it.
+	for _, text := range []string{joinPasses(first, added), joinPasses(CleanReply, added)} {
+		if !strings.Contains(text, "the retry path is wrong too") {
+			t.Fatalf("the second reply's own words were cut: %q", text)
+		}
+		findings := ParseFindings("1-terra", text, nil)
+		last := findings[len(findings)-1]
+		if last.Title != "two" || last.Message != "Other body." || last.Malformed {
+			t.Fatalf("%+v", findings)
+		}
+		if len(findings) == 2 && (findings[0].Message != "Body." || findings[0].Category != "correctness") {
+			t.Fatalf("%+v", findings[0])
+		}
+		if want := 1 + strings.Count(text, "[P1]"); len(findings) != want {
+			t.Fatalf("%d findings, want %d: %+v", len(findings), want, findings)
+		}
 	}
 	if !hasVerdict(CleanReply) || !hasVerdict(first) || hasVerdict("The change looks wrong to me.") || hasVerdict("") {
 		t.Fatal("hasVerdict")
@@ -99,16 +113,14 @@ func TestUntaggedSecondPassIsKept(t *testing.T) {
 			t.Fatalf("%s: not findings", tc.name)
 		}
 	}
-	// A tagged finding after the untagged part is still a finding, and the
-	// marker alone adds none.
-	findings := ParseFindings("1-terra", first+"\n\n"+untaggedPass+"\nprose\n- [P3] three `a.go:5`\nBody.", nil)
-	if len(findings) != 3 || !findings[1].Malformed || findings[1].Title != "prose" || findings[2].Title != "three" || findings[2].Malformed {
-		t.Fatalf("%+v", findings)
-	}
-	if findings = ParseFindings("1-terra", first+"\n\n"+untaggedPass+"\n", nil); len(findings) != 1 {
+	// The mark with nothing after it adds no finding.
+	if findings := ParseFindings("1-terra", first+"\n\n"+secondPassMark+"\n", nil); len(findings) != 1 {
 		t.Fatalf("%+v", findings)
 	}
 	if got := (&SecondPass{Text: prose}).Added(); got != 1 {
+		t.Fatalf("added %d", got)
+	}
+	if got := (&SecondPass{Text: "Two more.\n- [P2] a `a.go:2`\nB.\n- [P3] b `a.go:3`\nB."}).Added(); got != 2 {
 		t.Fatalf("added %d", got)
 	}
 }

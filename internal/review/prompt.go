@@ -79,12 +79,14 @@ func secondPass(round int, capture Capture, adapter string) string {
 	return secondPassPrompt
 }
 
-// untaggedPass heads a second pass's reply that reports something without a
-// tagged finding, where it follows the first reply. ParseFindings keeps what
-// follows the line as a finding of its own, as it keeps a whole reply that
-// has no tagged finding, so a point the reviewer made in its own words is
-// not lost and is not read as the end of the finding before it.
-const untaggedPass = "Second pass, not in the finding format:"
+// secondPassMark heads a second pass's reply where it follows the first in a
+// reviewer's text. ParseFindings reads what follows the line as a reply of
+// its own: text before its first tagged finding belongs to no finding, and a
+// reply without a tagged finding is one malformed finding. So nothing the
+// reviewer said in its second reply is cut from its text, a point it made in
+// its own words is not lost, and none of it is read as the end of the first
+// reply's last finding.
+const secondPassMark = "Second pass of this reviewer:"
 
 // nothingAdded matches the ways a second pass says it has nothing more, since
 // a reviewer asked for "additional findings" may answer in those words.
@@ -103,17 +105,14 @@ func taggedFindings(reply string) string {
 }
 
 // passAdds is what a second pass's reply adds to the first: nothing when it
-// says it has no more findings, its tagged findings when it has any, and
-// otherwise the whole reply under untaggedPass.
+// says it has no more findings, and otherwise the whole reply under
+// secondPassMark.
 func passAdds(reply string) string {
 	reply = strings.TrimSpace(reply)
 	if reply == "" || nothingAdded.MatchString(reply) {
 		return ""
 	}
-	if tagged := taggedFindings(reply); tagged != "" {
-		return tagged
-	}
-	return untaggedPass + "\n" + reply
+	return secondPassMark + "\n" + reply
 }
 
 // hasVerdict reports whether a first reply is one a second pass can add to:
