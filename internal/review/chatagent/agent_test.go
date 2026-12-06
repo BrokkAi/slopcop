@@ -787,7 +787,7 @@ func TestOversizedDeletedFileDiffFailureRejectsVerdict(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, "huge.txt"), []byte(strings.Repeat("deleted line of code\n", 230000)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "huge.txt"), []byte(strings.Repeat("deleted line of code\n", maxDiffBytes/20)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "base"}} {
@@ -863,10 +863,10 @@ func TestReadFileDoesNotClearFailedDiffRead(t *testing.T) {
 	if out, err := s.call(context.Background(), "read_diff", `{"path":"big.txt","offset":1,"limit":10}`); err != nil || !strings.Contains(out, "-old line content") {
 		t.Fatalf("expected 1.2 MiB diff to paginate cleanly: err=%v out=%q", err, out)
 	}
-	// Now test a diff that truly exceeds maxDiffBytes (~4.6 MiB old file
-	// shrunk to a tiny new file): read_file succeeds on the small snapshot
+	// Now test a diff that truly exceeds maxDiffBytes (an old file just over
+	// it, shrunk to a tiny new file): read_file succeeds on the small snapshot
 	// file, but must not clear the failed read_diff.
-	if err := os.WriteFile(filepath.Join(root, "huge.txt"), []byte(strings.Repeat("very old content 1234567890\n", 180000)), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "huge.txt"), []byte(strings.Repeat("very old content 1234567890\n", maxDiffBytes/28+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "huge base"}} {
@@ -1066,3 +1066,52 @@ func TestUsageGoesOutAroundEveryRequest(t *testing.T) {
 }
 
 func ptr(v float64) *float64 { return &v }
+
+func TestALargeChangedFileIsReadInPages(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "t"}, {"config", "user.email", "t@t"}} {
+		if _, err := gitx.Run(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	large := strings.Repeat("value = 1\n", 2*MaxFile/10)
+	for _, name := range []string{"changed.py", "unchanged.py"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(large), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"add", "-A"}, {"commit", "-qm", "base"}} {
+		if _, err := gitx.Run(root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, err := gitx.Run(root, "rev-parse", "HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "changed.py"), []byte(large+"value = 2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gitx.Run(root, "add", "-A"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := gitx.Run(root, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := loadSnapshot(context.Background(), root, tree, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := 2*MaxFile/10 + 1
+	out, err := s.call(context.Background(), "read_file", fmt.Sprintf(`{"path":"changed.py","offset":%d,"limit":5}`, last))
+	if err != nil || !strings.Contains(out, fmt.Sprintf("%d\tvalue = 2", last)) {
+		t.Fatalf("read the changed file's last line: %q %v", out, err)
+	}
+	if s.unreadChange() != "" {
+		t.Fatalf("the changed file counts as unread: %q", s.unreadChange())
+	}
+	if _, err := s.call(context.Background(), "read_file", `{"path":"unchanged.py"}`); err == nil || !strings.Contains(err.Error(), "unchanged files over 1 MiB") {
+		t.Fatalf("an unchanged file over 1 MiB was readable: %v", err)
+	}
+}

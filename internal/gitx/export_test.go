@@ -112,3 +112,22 @@ func TestSafeExportPath(t *testing.T) {
 		}
 	}
 }
+
+func TestExportTreeKeepsALargeChangedFile(t *testing.T) {
+	root, tree := exportRepo(t)
+	limits := ExportLimits{MaxFile: 50, MaxTotal: 1000, MaxChangedFile: 200, Changed: map[string]bool{"big.bin": true}}
+	paths, err := ExportTree(context.Background(), root, tree, t.TempDir(), limits)
+	if err != nil || !slices.Contains(paths, "big.bin") {
+		t.Fatalf("a changed file under MaxChangedFile was left out: %v %v", paths, err)
+	}
+	limits.MaxChangedFile = 99
+	files, err := TreeFilesWithin(context.Background(), root, tree, limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Path == "big.bin" {
+			t.Fatal("a changed file over MaxChangedFile was listed")
+		}
+	}
+}

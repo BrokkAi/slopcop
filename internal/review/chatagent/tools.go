@@ -22,14 +22,17 @@ import (
 )
 
 const (
-	// MaxFile is the largest file a reviewer can read. A change to a larger
-	// one fails the reviewer before it starts.
+	// MaxFile is the largest unchanged file a reviewer can read.
 	MaxFile = 1 << 20
-	// maxDiffBytes allows replacing a full MaxFile text file with another
-	// MaxFile text file (including worst-case 1-byte lines with per-line diff
-	// prefixes and headers) while read_diff paginates each response to
-	// maxToolResult.
-	maxDiffBytes = 4*MaxFile + 256<<10
+	// MaxChangedFile is the largest file the change touches that a reviewer
+	// can read. Reads come in pages, so a changed file over MaxFile is still
+	// reviewed around its hunks instead of failing the reviewer. A change to
+	// a larger one fails the reviewer before it starts.
+	MaxChangedFile = 8 << 20
+	// maxDiffBytes allows replacing a full MaxChangedFile text file with
+	// another (including worst-case 1-byte lines with per-line diff prefixes
+	// and headers) while read_diff paginates each response to maxToolResult.
+	maxDiffBytes = 4*MaxChangedFile + 256<<10
 	// maxToolResult bounds one tool result.
 	maxToolResult = 64 << 10
 	// maxReadLine is the most of one line a read returns at a time.
@@ -64,15 +67,11 @@ var errPastEnd = errors.New("past its end")
 
 // loadSnapshot lists tree. With base, it also notes which files changed.
 func loadSnapshot(ctx context.Context, root, tree, base string) (*snapshot, error) {
-	files, err := gitx.TreeFiles(ctx, root, tree, MaxFile)
-	if err != nil {
-		return nil, err
-	}
 	gitDir, err := gitx.RunContext(ctx, root, nil, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return nil, err
 	}
-	s := &snapshot{base: base, root: root, tree: tree, gitDir: gitDir, files: make(map[string]gitx.TreeFile, len(files)), changed: map[string]bool{}, diffPaths: map[string]bool{}, unread: map[string]bool{}, unreadDiff: map[string]bool{}}
+	s := &snapshot{base: base, root: root, tree: tree, gitDir: gitDir, files: map[string]gitx.TreeFile{}, changed: map[string]bool{}, diffPaths: map[string]bool{}, unread: map[string]bool{}, unreadDiff: map[string]bool{}}
 	if base != "" {
 		changed, err := gitx.ChangedFiles(ctx, root, base, tree)
 		if err != nil {
@@ -91,6 +90,10 @@ func loadSnapshot(ctx context.Context, root, tree, base string) (*snapshot, erro
 				s.diffPaths[string(entry)] = true
 			}
 		}
+	}
+	files, err := gitx.TreeFilesWithin(ctx, root, tree, gitx.ExportLimits{MaxFile: MaxFile, Changed: s.changed, MaxChangedFile: MaxChangedFile})
+	if err != nil {
+		return nil, err
 	}
 	for _, f := range files {
 		s.files[f.Path] = f
@@ -276,7 +279,7 @@ func (s *snapshot) read(ctx context.Context, path string, offset, limit, column 
 func (s *snapshot) readFile(ctx context.Context, path string, offset, limit, column int) (string, error) {
 	f, ok := s.files[path]
 	if !ok {
-		return "", fmt.Errorf("%q is not a readable file of the snapshot (files over 1 MiB, symlinks and submodules are not)", path)
+		return "", fmt.Errorf("%q is not a readable file of the snapshot (unchanged files over 1 MiB, changed files over 8 MiB, symlinks and submodules are not)", path)
 	}
 	data, err := gitx.Blob(ctx, s.root, f.Object)
 	if err != nil {

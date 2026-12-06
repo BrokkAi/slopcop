@@ -338,7 +338,7 @@ func TestChatDoesNotApproveADiffItCannotSee(t *testing.T) {
 func TestChatDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 	root, _, store := reviewRepo(t)
 	// A small edit to a file over the limit: the diff fits, the file does not.
-	large := strings.Repeat("line\n", chatagent.MaxFile/5+1)
+	large := strings.Repeat("line\n", chatagent.MaxChangedFile/5+1)
 	write := func(content string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(content), 0600); err != nil {
@@ -373,6 +373,47 @@ func TestChatDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 	}
 	if _, err := os.Stat(trace); !os.IsNotExist(err) {
 		t.Fatal("the adapter started on a change it cannot read")
+	}
+}
+
+func TestChatReviewsAChangeToAFileOverOneMiB(t *testing.T) {
+	root, _, store := reviewRepo(t)
+	// A file over chatagent.MaxFile that the change touches is still read, in
+	// pages, so the reviewer runs on it.
+	large := strings.Repeat("line\n", 2*chatagent.MaxFile/5)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gitx.Run(root, "add", "-A"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(large)
+	if _, err := gitx.Run(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "large"); err != nil {
+		t.Fatal(err)
+	}
+	base, err := gitx.Run(root, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(large + "one more\n")
+	tree, err := gitx.Run(root, "write-tree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewCapture(root, strings.TrimSpace(base), strings.TrimSpace(tree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace")
+	v := Run(context.Background(), store, c, Options{Root: root, Settings: chatSettings(fakeAdapter("clean", chatTestModel, trace))})
+	if v.Status != StatusClean || len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusClean {
+		t.Fatalf("%+v", v)
+	}
+	if _, err := os.Stat(trace); err != nil {
+		t.Fatalf("the adapter did not start: %v", err)
 	}
 }
 

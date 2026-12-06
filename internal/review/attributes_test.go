@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/review/chatagent"
 )
 
 const (
@@ -220,7 +221,9 @@ func TestNULByteCannotHideTextFromReviewers(t *testing.T) {
 
 // TestIsolatedReviewersRefuseCutBinaryText: a reviewer in an isolated workspace
 // cannot read what the size limit left out, so it must not approve the change.
+// The larger case is just over chatagent.MaxChangedFile.
 func TestIsolatedReviewersRefuseCutBinaryText(t *testing.T) {
+	const oversizedLines = chatagent.MaxChangedFile/len("readable script line\n") + 1
 	for _, tc := range []struct {
 		family         Family
 		adapter, model string
@@ -229,7 +232,7 @@ func TestIsolatedReviewersRefuseCutBinaryText(t *testing.T) {
 		{Kimi, kimiAdapter, kimiModel},
 		{Grok, grokAdapter, "grok-4.6"},
 	} {
-		for _, lines := range []int{2000, 60000} {
+		for _, lines := range []int{2000, oversizedLines} {
 			t.Run(fmt.Sprintf("%s/%d", tc.family, lines), func(t *testing.T) {
 				if tc.family == Grok && runtime.GOOS == "windows" {
 					t.Skip("Grok reviewers do not run on Windows")
@@ -270,7 +273,7 @@ func TestIsolatedReviewersRefuseCutBinaryText(t *testing.T) {
 				trace := filepath.Join(t.TempDir(), "trace")
 				settings := Settings{Reviewers: []Family{tc.family}, Adapters: map[string][]string{tc.adapter: fakeAdapter("clean", tc.model, trace)}}
 				v := Run(context.Background(), store, capture, Options{Root: root, Intent: "request", Settings: settings})
-				if lines == 60000 {
+				if lines == oversizedLines {
 					if v.Status != StatusFailed {
 						t.Fatalf("oversized binary approved: %+v", v)
 					}

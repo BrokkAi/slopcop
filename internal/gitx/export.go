@@ -23,6 +23,12 @@ type ExportLimits struct {
 	MaxFile int64
 	// MaxTotal is the most bytes exported; a larger tree is an error.
 	MaxTotal int64
+	// Changed names files kept up to MaxChangedFile rather than MaxFile, so
+	// that a reviewer can read a large file the change touches.
+	Changed map[string]bool
+	// MaxChangedFile is the largest changed file exported. Below MaxFile it
+	// has no effect.
+	MaxChangedFile int64
 }
 
 type exportEntry struct {
@@ -85,11 +91,18 @@ type TreeFile struct {
 // TreeFiles lists the regular files of tree up to maxFile bytes, leaving out
 // what ExportTree leaves out: symlinks, submodules and unsafe paths.
 func TreeFiles(ctx context.Context, root, tree string, maxFile int64) ([]TreeFile, error) {
+	return TreeFilesWithin(ctx, root, tree, ExportLimits{MaxFile: maxFile})
+}
+
+// TreeFilesWithin lists the regular files of tree that limits keep. MaxTotal
+// is ignored: a listing writes nothing.
+func TreeFilesWithin(ctx context.Context, root, tree string, limits ExportLimits) ([]TreeFile, error) {
 	listing, err := runContext(ctx, root, nil, nil, "ls-tree", "-r", "-l", "-z", "--full-tree", tree)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := exportEntries(listing, ExportLimits{MaxFile: maxFile, MaxTotal: math.MaxInt64})
+	limits.MaxTotal = math.MaxInt64
+	entries, err := exportEntries(listing, limits)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +160,7 @@ func exportEntries(listing []byte, limits ExportLimits) ([]exportEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("parse git blob size for %q: %w", path, err)
 		}
-		if size > limits.MaxFile {
+		if size > limits.MaxFile && (!limits.Changed[string(path)] || size > limits.MaxChangedFile) {
 			continue
 		}
 		if total += size; total > limits.MaxTotal {

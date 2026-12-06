@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/review/chatagent"
 )
 
 // Antigravity CLI as an opt-in reviewer adapter for Gemini. Checked live
@@ -40,9 +41,11 @@ const (
 	// antigravityIndexFile lists the exported files. Antigravity has no
 	// listing or search tool a reviewer may use.
 	antigravityIndexFile = "files.txt"
-	// antigravityMaxFile leaves large files out of the export. A change to
-	// one fails the reviewer, which could not read the code around it.
-	antigravityMaxFile = 1 << 20
+	// antigravityMaxPatch bounds one exported per-file patch: enough to add
+	// or replace a chatagent.MaxChangedFile file of ordinary lines, and no
+	// more than the 16 MiB a Grok reviewer reads of one workspace file. A
+	// larger patch fails the reviewer rather than reaching it cut.
+	antigravityMaxPatch = 2 * chatagent.MaxChangedFile
 	// antigravityMaxTotal bounds the disk one reviewer's export can use.
 	antigravityMaxTotal = 1 << 30
 	// toolGuardMaxLine is the longest ACP message the guard will inspect.
@@ -94,7 +97,7 @@ var errDiffTooLarge = errors.New("the change's diff is over the 256 KiB this rev
 // errChangeNotExported marks a change to a file the reviewer's workspace does
 // not hold: one over the size limit, or one whose path cannot be written
 // safely. The reviewer could not read the code around that change.
-var errChangeNotExported = errors.New("a changed file is over 1 MiB or has a path this reviewer cannot read, so it did not review the change; configure a fallback on another provider")
+var errChangeNotExported = errors.New("a changed file is over 8 MiB or has a path this reviewer cannot read, so it did not review the change; configure a fallback on another provider")
 
 // reviewTrees names the trees of a review. A probe, which reads nothing, has
 // neither.
@@ -295,7 +298,15 @@ func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, pref
 	}
 	var paths []string
 	if trees.checked != "" {
-		paths, err = gitx.ExportTree(ctx, root, trees.checked, repo, gitx.ExportLimits{MaxFile: antigravityMaxFile, MaxTotal: antigravityMaxTotal})
+		// Unchanged files over chatagent.MaxFile are left out; a changed one
+		// is kept up to chatagent.MaxChangedFile so the reviewer can read the
+		// code around its hunks. A change to a larger one fails the reviewer.
+		limits, err := reviewLimits(ctx, root, trees.base, trees.checked)
+		if err != nil {
+			return fail(err)
+		}
+		limits.MaxTotal = antigravityMaxTotal
+		paths, err = gitx.ExportTree(ctx, root, trees.checked, repo, limits)
 		if err != nil {
 			return fail(err)
 		}
@@ -304,7 +315,7 @@ func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, pref
 		}
 	}
 	if trees.base != "" && trees.checked != "" {
-		if _, err = gitx.ExportPerFilePatches(ctx, root, trees.base, trees.checked, workspace, antigravityMaxFile, antigravityMaxTotal); err != nil {
+		if _, err = gitx.ExportPerFilePatches(ctx, root, trees.base, trees.checked, workspace, antigravityMaxPatch, antigravityMaxTotal); err != nil {
 			return fail(err)
 		}
 	}

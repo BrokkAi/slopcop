@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/largefiles"
 	"github.com/BrokkAi/slopcop/internal/reposize"
 	"github.com/BrokkAi/slopcop/internal/review"
 	"github.com/BrokkAi/slopcop/internal/service"
@@ -130,6 +131,9 @@ type Options struct {
 	// locally when the service said the repository is near or over its
 	// checkout size limit.
 	SizeBreakdown *reposize.Breakdown
+	// LargeFiles is the checked tree's source files near or over the 1 MiB
+	// per-file limit, measured locally; nil when there are none.
+	LargeFiles *largefiles.Report
 	// Source reads the checked tree's files, so the human format can quote
 	// each finding's span. Nil quotes none.
 	Source Source
@@ -354,6 +358,7 @@ func human(response service.Response, options Options) string {
 	if size := response.RepositorySize; size != nil && size.NearLimit {
 		out.WriteString(SizeAdvice(size, options.SizeBreakdown))
 	}
+	out.WriteString(LargeFilesAdvice(options.LargeFiles))
 	out.WriteString(omittedFilesHuman(options))
 	return out.String()
 }
@@ -462,7 +467,7 @@ func listExcludedFiles(out *strings.Builder, files []OmittedFile) {
 // writeHumanOmittedAndReview preserves the usual review output while making
 // omitted analysis scope visible for result shapes with no static summary.
 func writeHumanOmittedAndReview(w io.Writer, options Options) error {
-	if _, err := io.WriteString(w, omittedFilesHuman(options)); err != nil {
+	if _, err := io.WriteString(w, LargeFilesAdvice(options.LargeFiles)+omittedFilesHuman(options)); err != nil {
 		return err
 	}
 	return writeReview(w, options)
@@ -1349,6 +1354,9 @@ type jsonReport struct {
 	// SizeBreakdown is set only when repositorySize.nearLimit is: the
 	// largest paths of the base tree, measured locally.
 	SizeBreakdown *reposize.Breakdown `json:"sizeBreakdown,omitempty"`
+	// LargeFiles is set only when a source file of the checked tree is near
+	// or over the 1 MiB per-file limit, measured locally.
+	LargeFiles *largefiles.Report `json:"largeFiles,omitempty"`
 	// OrgRules names the owner's shared rules the check ran, as the service
 	// sent it. It is set only when the check ran some.
 	OrgRules *service.OrgRules `json:"orgRules,omitempty"`
@@ -1414,6 +1422,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		RepositoryFailOn:     response.RepositoryFailOn,
 		RepositorySize:       response.RepositorySize,
 		SizeBreakdown:        options.SizeBreakdown,
+		LargeFiles:           options.LargeFiles,
 		OrgRules:             response.OrgRules,
 		Credits:              response.Credits,
 	}, "json report")
@@ -1441,6 +1450,9 @@ type pendingReport struct {
 	Message       string        `json:"message"`
 	Remedy        string        `json:"remedy"`
 	SkillUpdated  []SkillUpdate `json:"skillUpdated,omitempty"`
+	// LargeFiles is the checked tree's source files near or over the 1 MiB
+	// per-file limit, measured locally.
+	LargeFiles *largefiles.Report `json:"largeFiles,omitempty"`
 }
 
 // writePendingBase renders a check that is still running. The human format
@@ -1463,6 +1475,7 @@ func writePendingBase(w io.Writer, pending service.Pending, format string, optio
 			Message:       pending.Message,
 			Remedy:        pending.Remedy,
 			SkillUpdated:  options.SkillUpdated,
+			LargeFiles:    options.LargeFiles,
 		}, "json report")
 	case FormatSARIF:
 		return encode(w, sarifLogWithReview(options, sarifRun{
@@ -1530,6 +1543,9 @@ type skippedReport struct {
 	// Exclusions is set when every changed file was excluded from checks.
 	Exclusions   *service.Exclusions `json:"exclusions,omitempty"`
 	SkillUpdated []SkillUpdate       `json:"skillUpdated,omitempty"`
+	// LargeFiles is the checked tree's source files near or over the 1 MiB
+	// per-file limit, measured locally.
+	LargeFiles *largefiles.Report `json:"largeFiles,omitempty"`
 }
 
 // writeSkippedBase renders a check that was not sent because the repository is not
@@ -1559,6 +1575,7 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 			EmptyChange:   options.EmptyChange,
 			Exclusions:    skipped.Exclusions,
 			SkillUpdated:  options.SkillUpdated,
+			LargeFiles:    options.LargeFiles,
 		}, "json report")
 	case FormatSARIF:
 		return encode(w, sarifLogWithReview(options, sarifRun{
@@ -1625,6 +1642,9 @@ type failureReport struct {
 	InstallURL        string        `json:"installUrl,omitempty"`
 	TopUpURL          string        `json:"topUpUrl,omitempty"`
 	SkillUpdated      []SkillUpdate `json:"skillUpdated,omitempty"`
+	// LargeFiles is the checked tree's source files near or over the 1 MiB
+	// per-file limit, measured locally.
+	LargeFiles *largefiles.Report `json:"largeFiles,omitempty"`
 	// SizeBreakdown is set only for repository_too_large: the largest
 	// paths of the base tree, measured locally.
 	SizeBreakdown *reposize.Breakdown `json:"sizeBreakdown,omitempty"`
@@ -1655,6 +1675,7 @@ func writeFailureBase(w io.Writer, failure *service.Error, format string, option
 			InstallURL:        failure.Body.InstallURL,
 			TopUpURL:          failure.Body.TopUpURL,
 			SkillUpdated:      options.SkillUpdated,
+			LargeFiles:        options.LargeFiles,
 			SizeBreakdown:     options.SizeBreakdown,
 		}, "json report")
 	case FormatSARIF:
@@ -1714,6 +1735,9 @@ func runProperties(properties map[string]any, options Options) map[string]any {
 	}
 	if options.SizeBreakdown != nil {
 		properties["slopcop.sizeBreakdown"] = options.SizeBreakdown
+	}
+	if options.LargeFiles != nil {
+		properties["slopcop.largeFiles"] = options.LargeFiles
 	}
 	return properties
 }
@@ -2280,7 +2304,7 @@ func WriteAI(w io.Writer, format string, options Options) error {
 	case "", FormatHuman:
 		return writeHumanOmittedAndReview(w, options)
 	case FormatJSON:
-		return encode(w, aiReport{OmittedFiles: options.OmittedFiles, BinaryFiles: options.BinaryFiles, Status: status("clean", options), Approved: options.Approved, ReviewOverride: options.ReviewOverride, ExitReason: options.ExitReason, EmptyChange: options.EmptyChange, Review: reviewValue(options.Review), SkillUpdated: options.SkillUpdated}, "json report")
+		return encode(w, aiReport{OmittedFiles: options.OmittedFiles, BinaryFiles: options.BinaryFiles, Status: status("clean", options), Approved: options.Approved, ReviewOverride: options.ReviewOverride, ExitReason: options.ExitReason, EmptyChange: options.EmptyChange, Review: reviewValue(options.Review), SkillUpdated: options.SkillUpdated, LargeFiles: options.LargeFiles}, "json report")
 	case FormatSARIF:
 		return encode(w, sarifLogWithReview(options, sarifRun{Tool: sarifTool{Driver: sarifDriver{Name: "SlopCop", Rules: []sarifRule{}}}, Results: []sarifResult{}, Invocations: []sarifInvocation{{ExecutionSuccessful: true}}, Properties: runProperties(map[string]any{"slopcop.status": status("clean", options)}, options)}), "sarif report")
 	default:
@@ -2307,6 +2331,9 @@ type aiReport struct {
 	Review *reviewJSON `json:"review,omitempty"`
 	// SkillUpdated is the AI-only report's SkillUpdated field.
 	SkillUpdated []SkillUpdate `json:"skillUpdated,omitempty"`
+	// LargeFiles is the checked tree's source files near or over the 1 MiB
+	// per-file limit, measured locally.
+	LargeFiles *largefiles.Report `json:"largeFiles,omitempty"`
 }
 
 // summaryJSON is the service's summary plus the count of findings the local

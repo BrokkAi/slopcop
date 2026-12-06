@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/review/chatagent"
 )
 
 func TestGeminiIsOptIn(t *testing.T) {
@@ -242,7 +243,7 @@ func TestGeminiDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 		}
 		return out
 	}
-	large := strings.Repeat("value = 1\n", antigravityMaxFile/5)
+	large := strings.Repeat("value = 1\n", chatagent.MaxChangedFile/5)
 	if err := os.WriteFile(filepath.Join(root, "large.py"), []byte(large), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +267,7 @@ func TestGeminiDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 		t.Fatalf("want the fallback to review it: %+v", v)
 	}
 	gemini := v.Reviewers[0]
-	if gemini.Status != StatusFailed || !strings.Contains(gemini.Error, "large.py") || !strings.Contains(gemini.Error, "over 1 MiB") || gemini.FirstError != "" {
+	if gemini.Status != StatusFailed || !strings.Contains(gemini.Error, "large.py") || !strings.Contains(gemini.Error, "over 8 MiB") || gemini.FirstError != "" {
 		t.Fatalf("%+v", gemini)
 	}
 	if _, err := os.Stat(trace); !os.IsNotExist(err) {
@@ -299,5 +300,13 @@ func TestAntigravityWorkspaceRefusesATempDirInsideARepository(t *testing.T) {
 	entries, err := filepath.Glob(filepath.Join(root, "slopcop-antigravity-*"))
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("left behind: %v %v", entries, err)
+	}
+}
+
+// An exported patch must fit what a Grok reviewer reads of one file, or a
+// change it was given would be unreadable.
+func TestExportedPatchesFitGrokReads(t *testing.T) {
+	if antigravityMaxPatch > grokMaxRead || chatagent.MaxChangedFile > grokMaxRead {
+		t.Fatalf("patch limit %d or changed-file limit %d is over Grok's %d", antigravityMaxPatch, chatagent.MaxChangedFile, grokMaxRead)
 	}
 }
