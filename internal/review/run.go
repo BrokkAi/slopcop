@@ -161,6 +161,8 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		}
 		return reviewPrompt(opts.Root, capture, in, history, patchDir, adapters[f])
 	}
+	round := nextRound(rounds)
+	p.second = func(f Family) string { return secondPass(round, capture, adapters[f]) }
 	promptPatchDir := ""
 	if needsPatchDir(adapters[order[0]]) {
 		promptPatchDir, _ = p.ensurePatches()
@@ -176,7 +178,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	v.DurationsMs = p.durations
 	v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 	v.applyOverrides(overrides, accepted)
-	v.Convergence = &Convergence{Round: nextRound(rounds)}
+	v.Convergence = &Convergence{Round: round}
 	v.converge(opts.Root, rounds)
 	v.settleOverrides(opts.Root)
 	r := Record{Mode: opts.Mode, Verdict: v, ReuseKey: key, ContentKey: contentKey}

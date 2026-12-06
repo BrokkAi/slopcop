@@ -664,7 +664,9 @@ line when none work; `slopcop init --verbose` says why each one failed.
 `slopcop init --no-reviewers` skips probing. A reviewer that cannot start does
 not stop the others. One that ends without a verdict runs once more in a fresh
 session; if it still fails, the next unused fallback stands in for it,
-preferring another provider. The review is clean when at least
+preferring another provider. The first review of a change of 300 changed
+lines or more asks each Codex and Claude Code reviewer to look again in the
+same session, and adds what the second pass finds to its findings. The review is clean when at least
 `review.minCompleted` reviewers (default 2, at most the number of reviewers)
 finished clean, and fails with exit `2` when fewer did. Findings from any
 reviewer count. The minimum only tolerates a failure when more reviewers can

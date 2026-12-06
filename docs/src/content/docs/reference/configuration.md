@@ -454,7 +454,8 @@ The reviewers run under your own model logins, so SlopCop does not bill them.
 To show what they cost you, a check records what each reviewer's adapter
 reports at the end of its turn: the input, cached and output tokens, and, from
 Claude Code and OpenRouter, the cost of the session. A retry's tokens are added to the first
-attempt's. A reused review ran no model, so it has no usage. The figures are
+attempt's, and so are those of a [second pass](/checks/read-a-report/#the-second-pass), which is a
+second prompt in the same session and reads mostly from the cache. A reused review ran no model, so it has no usage. The figures are
 in the check's [report](/checks/output-formats/#json) and in `last.json`. They
 stay on your machine unless your workspace turns on
 [review tracking](/account/privacy/#review-tracking): the CLI then sends each

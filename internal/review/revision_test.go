@@ -10,8 +10,8 @@ import (
 // pinnedRevision and pinnedPrompt are the review revision and the hash of the
 // prompt it was set for. Change them together.
 const (
-	pinnedRevision = 2
-	pinnedPrompt   = "77ba31cda1ec1daae2ff1fe9edc3c030f864dba289cddd83f37f9bf63d3dc84b"
+	pinnedRevision = 3
+	pinnedPrompt   = "8e554a3e45611e2defac3c36ae118b613bfac0d89c31276b255ddcd789e0a8d5"
 )
 
 // TestReviewRevisionPinsThePrompt renders every part of the review prompt, so
@@ -34,6 +34,7 @@ func TestReviewRevisionPinsThePrompt(t *testing.T) {
 		b.WriteString(reviewPrompt("/repo", merged, intent{Source: "user messages", Text: "intent"}, history, "/patches", adapter))
 	}
 	b.WriteString(retryNote("error"))
+	b.WriteString(secondPassPrompt)
 	sum := sha256.Sum256([]byte(b.String()))
 	got := hex.EncodeToString(sum[:])
 	if reviewRevision != pinnedRevision || got != pinnedPrompt {

@@ -3039,3 +3039,36 @@ func TestReviewReportsUsageAndCost(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// TestReviewReportsTheSecondPass checks that a reviewer that looked twice
+// says what its second look added, and a reviewer that was asked once says
+// nothing about it.
+func TestReviewReportsTheSecondPass(t *testing.T) {
+	more := "- [P2] one `a.go:3`\nBody.\n- [P3] two `a.go:9`\nBody."
+	verdict := review.Verdict{Status: review.StatusFindings, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusFindings, Text: more, SecondPass: &review.SecondPass{Text: more}},
+		{Name: "2-sol", Status: review.StatusFindings, Text: "- [P1] zero `a.go:1`\nBody.", SecondPass: &review.SecondPass{Text: "Also:\n- [P2] one `a.go:3`\nBody."}},
+		{Name: "3-opus", Status: review.StatusClean, Text: review.CleanReply, SecondPass: &review.SecondPass{Text: review.CleanReply}},
+		{Name: "4-sonnet", Status: review.StatusClean, Text: review.CleanReply, SecondPass: &review.SecondPass{Error: "context deadline exceeded"}},
+		{Name: "5-flash", Status: review.StatusClean, Text: review.CleanReply},
+	}}
+	var out bytes.Buffer
+	writeReviewHuman(&out, verdict)
+	for _, want := range []string{
+		"    Second pass: added 2 findings\n",
+		"    Second pass: added 1 finding\n",
+		"    Second pass: nothing to add\n",
+		"    Second pass did not finish, so the first reply stands: context deadline exceeded\n",
+	} {
+		if strings.Count(out.String(), want) != 1 {
+			t.Fatalf("want %q once: %q", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "Second pass") != 4 {
+		t.Fatalf("a reviewer asked once has a second-pass line: %q", out.String())
+	}
+	data, err := json.Marshal(reviewValue(&verdict))
+	if err != nil || !strings.Contains(string(data), `"secondPass":{"error":"context deadline exceeded"}`) || strings.Count(string(data), `"secondPass"`) != 4 {
+		t.Fatalf("%s %v", data, err)
+	}
+}

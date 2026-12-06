@@ -16,6 +16,13 @@ import (
 
 func reviewRepo(t *testing.T) (string, Capture, *Store) {
 	t.Helper()
+	return reviewRepoWith(t, "changed")
+}
+
+// reviewRepoWith is reviewRepo with a change that writes content to
+// change.txt.
+func reviewRepoWith(t *testing.T, content string) (string, Capture, *Store) {
+	t.Helper()
 	root := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -28,7 +35,7 @@ func reviewRepo(t *testing.T) (string, Capture, *Store) {
 	git("init")
 	git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base")
 	base := git("rev-parse", "HEAD")
-	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte("changed"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "change.txt"), []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 	git("add", "change.txt")

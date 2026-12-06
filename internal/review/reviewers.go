@@ -37,7 +37,10 @@ type panel struct {
 	// ollamaModel is the model the ollama family reviews on.
 	ollamaModel string
 	prompt      func(Family) string
-	min         int
+	// second, when set, gives the prompt a family's reviewer is sent after
+	// its first reply, or "" for none.
+	second func(Family) string
+	min    int
 
 	patchOnce sync.Once
 	patchDir  string
@@ -210,7 +213,11 @@ func (p *panel) attempt(name string, f Family, s *runner, startErr error, note s
 		r.Error = startErr.Error()
 		return r, startErr
 	}
-	r, err := s.prompt(p.prompt(f) + note)
+	second := ""
+	if p.second != nil {
+		second = p.second(f)
+	}
+	r, err := s.prompt(p.prompt(f)+note, second)
 	if err == nil && p.adapter(f) == ollamaAdapter {
 		if err = verdictFormatError(r.Text); err != nil {
 			r.Error = err.Error()

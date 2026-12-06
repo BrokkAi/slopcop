@@ -2646,6 +2646,22 @@ func billingHint(v review.Verdict) string {
 		": set how each login pays, slopcop config set review.billing.<adapter> subscription or metered"
 }
 
+// secondPassLine says what a reviewer's second look at the change added, or
+// "" for a reviewer that was not asked for one.
+func secondPassLine(p *review.SecondPass) string {
+	switch {
+	case p == nil:
+		return ""
+	case p.Error != "":
+		return "Second pass did not finish, so the first reply stands: " + p.Error
+	case p.Added() == 1:
+		return "Second pass: added 1 finding"
+	case p.Added() > 1:
+		return fmt.Sprintf("Second pass: added %d findings", p.Added())
+	}
+	return "Second pass: nothing to add"
+}
+
 // failedReviewers counts reviewers without a verdict.
 func failedReviewers(v review.Verdict) int {
 	n := 0
@@ -2745,6 +2761,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 		}
 		if r.Warning != "" {
 			fmt.Fprintf(w, "    Warning: %s\n", printable(r.Warning))
+		}
+		if line := secondPassLine(r.SecondPass); line != "" {
+			fmt.Fprintf(w, "    %s\n", printable(line))
 		}
 		if line := usageLine(r); line != "" {
 			fmt.Fprintf(w, "    Usage: %s\n", printable(line))

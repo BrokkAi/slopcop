@@ -23,7 +23,7 @@ var rubric string
 // guard. Reviewer and adapter commands are in the keys themselves, and so are
 // a capture's non-code files, which add a section to the prompt. It is a
 // variable so a test can bump it.
-var reviewRevision = 2
+var reviewRevision = 3
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
@@ -44,6 +44,70 @@ func retryNote(firstError string) string {
 		"Every request for approval, escalated permissions, or a command outside the read-only sandbox is refused and ends the attempt. " +
 		"Review from the diffstat, per-file diffs, and file reads with read tools. Do not build or run tests. " +
 		"Finish with your findings, or exactly `No findings.`\n"
+}
+
+// secondPassLines is the size of change from which the first review of a
+// change gets a second pass. A smaller change is read whole in one.
+const secondPassLines = 300
+
+// secondPassPrompt asks a reviewer to look again, in the session of its first
+// reply. One pass over a large change reports part of what the reviewer would:
+// over the thirteen reviews of one 3,400-line change, eleven findings were in
+// lines an earlier review had read without flagging, and of twenty-five
+// findings the two reviewers agreed on one (BrokkAi/slopcop#357). The prompt
+// names where those misses were: the mirror of a defect already reported, and
+// changed code the reviewer did not open.
+const secondPassPrompt = "## Second pass\n" +
+	"That was your first pass over this change. One pass over a change this large usually leaves findings unreported, so look again before the review is final:\n" +
+	"- For each finding you reported, check its mirror cases: the other side of the same comparison, the other branch of the same condition, and the sibling functions and other callers that share the pattern. Report each one that has the same defect.\n" +
+	"- Go through the changed files in the diffstat, largest first, and read each changed hunk you have not read yet.\n" +
+	"- In the code you did read, check what a first pass skips: empty and boundary inputs, error paths, ordering, and state that one step leaves for the next.\n" +
+	"The bar for a finding has not moved: the guidelines above apply, and a finding is one the author would fix. Do not repeat or reword a finding of your first reply, and do not take one back: that reply stands.\n" +
+	"Reply with the additional findings only, in the same format. If there are none, your entire reply must be exactly `" + CleanReply + "`\n"
+
+// secondPass is the prompt a reviewer on adapter gets after its first reply
+// in review round `round` of capture, or "" when it gets none. Only the first
+// round has one: a later round reviews what changed since, under the earlier
+// rounds' rule not to look for a new objection. Only Codex and Claude Code
+// reviewers have one, the adapters a second prompt in one session was tried
+// on.
+func secondPass(round int, capture Capture, adapter string) string {
+	if round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != "claude" {
+		return ""
+	}
+	return secondPassPrompt
+}
+
+// addedFindings is the part of a second pass's reply that reports findings:
+// from its first tagged list item on. A reply with none adds nothing, however
+// it is worded.
+func addedFindings(reply string) string {
+	lines := strings.Split(reply, "\n")
+	for i, line := range lines {
+		if findingStart.MatchString(line) {
+			return strings.TrimSpace(strings.Join(lines[i:], "\n"))
+		}
+	}
+	return ""
+}
+
+// hasVerdict reports whether a first reply is one a second pass can add to:
+// the clean reply, or one with a tagged finding. Any other reply is kept
+// whole as one malformed finding, which added findings would displace.
+func hasVerdict(reply string) bool {
+	return strings.TrimSpace(reply) == CleanReply || addedFindings(reply) != ""
+}
+
+// joinPasses is a reviewer's reply over both passes: its first reply and the
+// findings the second pass added.
+func joinPasses(first, added string) string {
+	switch {
+	case added == "":
+		return first
+	case strings.TrimSpace(first) == CleanReply:
+		return added
+	}
+	return strings.TrimSpace(first) + "\n\n" + added
 }
 
 // reviewPrompt pins both trees and labels transcript and repository text as

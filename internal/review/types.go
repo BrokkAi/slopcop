@@ -201,6 +201,9 @@ type Reviewer struct {
 	// could not read. Its findings stand, but overriding them cannot approve
 	// the change, since the reviewer did not cover it.
 	UnreadChange string `json:"unreadChange,omitempty"`
+	// SecondPass is the reviewer's second look in the same session, when it
+	// was asked for one. Text above already holds the findings it added.
+	SecondPass *SecondPass `json:"secondPass,omitempty"`
 	// Usage is what the reviewer's model calls used in this check, retry
 	// included; nil when it was never prompted, and on a reused review.
 	Usage *Usage `json:"usage,omitempty"`
@@ -209,6 +212,29 @@ type Reviewer struct {
 	// Billing is how the reviewer's login pays: BillingMetered,
 	// BillingSubscription or BillingLocal, and empty when not known.
 	Billing string `json:"billing,omitempty"`
+}
+
+// SecondPass is what a reviewer replied when it was asked to look again
+// after its first reply.
+type SecondPass struct {
+	// Text is the second reply as the reviewer gave it: more findings, or
+	// the clean reply when it had none to add.
+	Text string `json:"text,omitempty"`
+	// Error says why the pass did not finish. The first reply then stands
+	// alone as the reviewer's review.
+	Error string `json:"error,omitempty"`
+}
+
+// Added is how many findings the pass added to the reviewer's reply.
+func (p *SecondPass) Added() int {
+	if p == nil {
+		return 0
+	}
+	added := addedFindings(p.Text)
+	if added == "" {
+		return 0
+	}
+	return len(ParseFindings("", added, nil))
 }
 
 // Verdict is the outcome of one review.
