@@ -251,12 +251,16 @@ func TestCancelDuringSecondPassFailsTheReviewer(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		for ctx.Err() == nil {
+		for {
 			if data, _ := os.ReadFile(trace); strings.Contains(string(data), "second-pass\n") {
 				cancel()
 				return
 			}
-			time.Sleep(5 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
 	}()
 	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Timeout: 30 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("second-hangs", "gpt-6.1-terra", trace)}}}
