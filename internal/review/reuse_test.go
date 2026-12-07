@@ -241,3 +241,35 @@ func TestBumpedReviewRevisionRunsTheReviewAgain(t *testing.T) {
 		})
 	}
 }
+
+// TestStartingIsCalledOnlyBeforeReviewersStart checks that Run calls Starting
+// once before it starts the first reviewer, and not when it reuses the saved
+// review or ends with no reviewer to start.
+func TestStartingIsCalledOnlyBeforeReviewersStart(t *testing.T) {
+	r := reviewWithTwoFindings(t)
+	// Another intent is another review, so the reviewers run again.
+	r.opts.Intent = "add the feature differently"
+	calls, promptedBefore := 0, 0
+	r.opts.Starting = func() {
+		calls++
+		promptedBefore = r.prompts(t)
+	}
+	if v := r.run(); v.Reused || v.Status != StatusFindings {
+		t.Fatalf("a review under a new intent: %+v", v)
+	}
+	// The helper's first review prompted both reviewers, and this one had
+	// prompted neither of its own when Starting was called.
+	if calls != 1 || promptedBefore != 2 || r.prompts(t) != 4 {
+		t.Fatalf("Starting was called %d times with %d reviewers prompted before it and %d after, want 1, 2 and 4", calls, promptedBefore, r.prompts(t))
+	}
+	if v := r.run(); !v.Reused {
+		t.Fatalf("the same review again was not reused: %+v", v)
+	}
+	if calls != 1 || r.prompts(t) != 4 {
+		t.Fatalf("a reused review called Starting: %d calls, %d reviewers prompted", calls, r.prompts(t))
+	}
+	r.opts.Settings.Reviewers = nil
+	if v := r.run(); v.Status != StatusFailed || calls != 1 {
+		t.Fatalf("a review with no reviewers: %d calls of Starting, %+v", calls, v)
+	}
+}
