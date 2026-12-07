@@ -997,10 +997,16 @@ func TestAQueuedShareIsSentWithTheReasonTheOverrideHasNow(t *testing.T) {
 	id := checkedFindingID(t, repo)
 	server.set(func(s *sharedService) { s.shareStatus = http.StatusBadGateway })
 	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	first := review.QueuedSharedSends(repo)
 	token := os.Getenv("SLOPCOP_TOKEN")
 	t.Setenv("SLOPCOP_TOKEN", "")
 	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong, and here is why")
 	t.Setenv("SLOPCOP_TOKEN", token)
+	// The rewritten send is a new one: dropping the older, as a send of it in
+	// flight would, leaves it.
+	if len(first) != 1 || review.DropSharedSend(repo, first[0]) != nil {
+		t.Fatalf("first = %+v", first)
+	}
 	if queued := review.QueuedSharedSends(repo); len(queued) != 1 || !strings.Contains(string(queued[0].Body), "wrong, and here is why") {
 		t.Fatalf("queued = %+v", queued)
 	}

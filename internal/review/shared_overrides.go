@@ -653,7 +653,9 @@ func RewriteSharedShares(root, key string, rewrite func(body []byte) []byte) err
 	return changeQueue(root, func(sends []SharedSend) []SharedSend {
 		for i := range sends {
 			if waits(sends[i]) {
-				sends[i].Body = rewrite(sends[i].Body)
+				// A new time: a send of the older body that is in flight
+				// drops only what it read, so this one still goes.
+				sends[i].Body, sends[i].QueuedAt = rewrite(sends[i].Body), time.Now().UTC()
 			}
 		}
 		return sends
