@@ -39,7 +39,7 @@ const (
 )
 
 // ReviewOverrideFinding is an overridden review finding as shared: where it
-// was cited and the reviewer's prose, without code.
+// was cited and the reviewer's prose, with code blocks and long inline code stripped.
 type ReviewOverrideFinding struct {
 	Priority  string `json:"priority,omitempty"`
 	Path      string `json:"path"`

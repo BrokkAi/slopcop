@@ -197,7 +197,7 @@ can still quote your code. Never the prompt, the diff, or a reviewer's reply.
 ```console
 slopcop override rv-3f9a1c0b7d2e --reason "..." --local   # keep this one in the clone
 slopcop override --share rv-3f9a1c0b7d2e                  # share one the clone already has
-slopcop override --share --all                            # share every one the workspace lacks
+slopcop override --share --all                            # share those made here that the workspace lacks
 ```
 
 - `--local` keeps one override in the clone and sends nothing. It is

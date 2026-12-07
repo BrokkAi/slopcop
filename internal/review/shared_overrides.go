@@ -637,10 +637,10 @@ func DropSharedSends(root string, place SharedPlace, key string) (dropped int, e
 	return dropQueued(root, func(s SharedSend) bool { return sameTarget(s, answered) })
 }
 
-// DropSharedSendsOf removes every queued send about an override, to any
-// place: the caller keeps it in the clone.
-func DropSharedSendsOf(root, key string) (dropped int, err error) {
-	return dropQueued(root, func(s SharedSend) bool { return s.Key == key })
+// DropSharedSharesOf removes every queued share of an override, to any
+// place: the caller keeps it in the clone. A queued undo of it stays.
+func DropSharedSharesOf(root, key string) (dropped int, err error) {
+	return dropQueued(root, func(s SharedSend) bool { return s.Key == key && s.Kind == SendShare })
 }
 
 func dropQueued(root string, drop func(SharedSend) bool) (dropped int, err error) {

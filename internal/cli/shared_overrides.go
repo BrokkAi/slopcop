@@ -29,7 +29,7 @@ import (
 // fail a command, change its exit code, or hold it up past its bound.
 //
 // What is sent is the override the user made and nothing else: the finding's
-// id, place and prose without code, the reason, and fingerprints of the
+// id, place and prose with code blocks and long inline code stripped, the reason, and fingerprints of the
 // cited lines. The prompt, the diff, the intent and the reviewers' replies
 // are never sent. A check sends only the repository URL, and the overrides
 // an earlier command could not deliver.

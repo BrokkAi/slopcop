@@ -52,10 +52,11 @@ the override and its reason are also recorded on that check.
       The override is then shared with the workspace this checkout's checks
       run in: every member's later reviews of the repository leave the
       finding out too, and say who overrode it and why. What is sent is the
-      finding's id, file and lines, priority, title and message without
-      code, your reason without code, fingerprints of the cited lines, the
-      CLI version, the check's id, and whether an agent harness ran the
-      command. A finding that cites no file and lines is never shared.
+      finding's id, file and lines, priority, title, message and
+      your reason, fingerprints of the cited lines, the CLI version, the
+      check's id, and whether an agent harness ran the command. Code blocks
+      and long inline code are stripped from the text first, though it can
+      still quote your code. A finding that cites no file and lines is never shared.
       --local keeps this override in the clone and sends nothing, to a
       workspace that tracks reviews included. An owner
       or manager can turn sharing off for the workspace. Without a login or
@@ -212,7 +213,8 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		if opts.local {
 			// A share of it that still waited would publish the reason
 			// this command replaced, and the override it keeps local.
-			_, _ = review.DropSharedSendsOf(repo, id)
+			// An undo that waits stays: the workspace is still owed it.
+			_, _ = review.DropSharedSharesOf(repo, id)
 			return nil
 		}
 		// One bound for both sends: neither may hold the command up.

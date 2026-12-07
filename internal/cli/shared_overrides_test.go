@@ -968,6 +968,14 @@ func TestLocalDropsAShareThatWaited(t *testing.T) {
 	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "only here" || entry.Shared != nil {
 		t.Fatalf("entry = %+v", entry)
 	}
+	// An undo that waits is still owed to the workspace.
+	if err := review.QueueSharedSend(repo, review.SharedSend{Kind: review.SendUndo, Key: id, Service: server.URL, RepoURL: sharedRepoURL, Body: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "still only here", "--local")
+	if queued := review.QueuedSharedSends(repo); len(queued) != 1 || queued[0].Kind != review.SendUndo {
+		t.Fatalf("queued = %+v", queued)
+	}
 }
 
 // A refused update takes the older send that waited with it: sent later, it
