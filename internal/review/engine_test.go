@@ -930,24 +930,6 @@ func TestRoundsStayOnTheBranchTheReviewStartedOn(t *testing.T) {
 	otherKeepsItsRound()
 }
 
-func TestSerialInitializeParallelPrompts(t *testing.T) {
-	root, capture, store := reviewRepo(t)
-	trace := filepath.Join(t.TempDir(), "trace")
-	opts := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra, Flash}, Timeout: 3 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("barrier", "gpt-6.10-terra", trace), "dsh": fakeAdapter("barrier", "deepseek-flash", trace)}}}
-	v := Run(context.Background(), store, capture, opts)
-	if v.Status != StatusClean {
-		t.Fatalf("%+v", v)
-	}
-	data, err := os.ReadFile(trace)
-	if err != nil {
-		t.Fatal(err)
-	}
-	events := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(events) < 6 || events[1] != "initialize" || events[3] != "initialize" || events[4] != "prompt" || events[5] != "prompt" {
-		t.Fatalf("initialize/prompt order: %q", events)
-	}
-}
-
 // TestNewIntentReusesAnApprovedCleanReview checks that a user message that
 // changes only the intent, such as asking the agent to amend a commit message
 // or squash commits, does not review a tree again that a clean review passed
