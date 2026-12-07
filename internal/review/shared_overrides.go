@@ -468,6 +468,10 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 				if !sameSynced(o, refreshed) {
 					o, changed = refreshed, true
 				}
+			case !list.Sharing && o.Shared.SharedPlace == place:
+				// The workspace stopped sharing: no other clone applies it
+				// now, so it is the clone's own again.
+				o.Shared, changed = nil, true
 			default:
 				if u, gone := undone[o.ID]; gone && !o.Shared.Undone {
 					shared := *o.Shared
