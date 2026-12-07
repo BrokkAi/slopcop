@@ -116,6 +116,33 @@ its own set. Everything above applies, with these differences:
   started about a minute later. New rules in a group that had none take up to
   five minutes.
 
+### On Bitbucket
+
+A Bitbucket workspace keeps its shared rules in a repository named `.slopcop`,
+the same as on GitHub, at the same path:
+
+```text
+acme/.slopcop
+  .slopcop/
+    policies/
+      sql/
+        no-raw-query.rqlp        # :id "acme.sql.no-raw-query"
+```
+
+Every check of a repository in the workspace runs them, whatever project it is
+in. Everything above applies, with these differences:
+
+- **Access.** For a private repository, SlopCop reads `.slopcop` with your
+  workspace's Bitbucket connection, the one it checks the repository with. That
+  connection's Bitbucket user needs read access to `.slopcop`. When SlopCop
+  cannot read it, checks run without its rules and say so.
+- **Private rules.** Rules in a private `.slopcop` run only in the workspace's
+  private repositories. Rules in a public one run in every repository of the
+  workspace.
+- **Version.** A change merged to `.slopcop`'s default branch applies to checks
+  started about a minute later. New rules in a workspace that had none take up
+  to five minutes.
+
 ## Name a rule
 
 A rule's id is what a finding reports as its `policyId`, what
