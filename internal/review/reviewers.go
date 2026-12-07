@@ -218,6 +218,11 @@ func (p *panel) attempt(name string, f Family, s *runner, startErr error, note s
 		second = p.second(f)
 	}
 	r, err := s.prompt(p.prompt(f)+note, second)
+	if err == nil && proseBeforeClean(r.Text) {
+		err = errProseBeforeClean
+		r.Error = err.Error()
+		r.Status = StatusFailed
+	}
 	if err == nil && p.adapter(f) == ollamaAdapter {
 		if err = verdictFormatError(r.Text); err != nil {
 			r.Error = err.Error()

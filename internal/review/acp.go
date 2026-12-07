@@ -311,6 +311,11 @@ type runner struct {
 	stopWith context.CancelCauseFunc
 	// meter tells the watchdog when the adapter last did review work.
 	meter *progressMeter
+	// extraRoots are directories outside the repository that the session
+	// opens as additional workspace roots, for an adapter whose own file
+	// tools read only inside its roots, such as dsh reading the exported
+	// patches.
+	extraRoots []string
 }
 
 // cleanupTimeout bounds deleting a reviewer's session, so cleanup never
@@ -775,7 +780,7 @@ func (s *runner) setSession(id acp.SessionId) {
 }
 
 func (s *runner) prepare(root string, efforts ...string) error {
-	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, McpServers: []acp.McpServer{}})
+	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, AdditionalDirectories: s.extraRoots, McpServers: []acp.McpServer{}})
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}

@@ -188,12 +188,14 @@ func reviewStatus(rs []Reviewer, min int) (status Status, incomplete bool) {
 
 // groupVerdict fails on any reviewer failure and retains any finding. An
 // override and the reuse of an earlier review need every reviewer complete.
+// Each reviewer slot is judged by slotOutcomes, so a primary that failed and
+// was replaced by a fallback that finished counts as finished.
 func groupVerdict(rs []Reviewer) Status {
 	if len(rs) == 0 {
 		return StatusFailed
 	}
 	out := StatusClean
-	for _, r := range rs {
+	for _, r := range slotOutcomes(rs) {
 		v := parseVerdict(r)
 		if v == StatusFailed {
 			return v
@@ -201,6 +203,29 @@ func groupVerdict(rs []Reviewer) Status {
 		if v == StatusFindings {
 			out = v
 		}
+	}
+	return out
+}
+
+// slotOutcomes returns, for each primary reviewer in order, the reviewer
+// whose reply decides its slot: the last fallback that stood in for it, or
+// the primary itself when none did.
+func slotOutcomes(rs []Reviewer) []Reviewer {
+	last := map[string]Reviewer{}
+	for _, r := range rs {
+		if r.StandsInFor != "" {
+			last[r.StandsInFor] = r
+		}
+	}
+	var out []Reviewer
+	for _, r := range rs {
+		if r.StandsInFor != "" {
+			continue
+		}
+		if standIn, ok := last[r.Name]; ok {
+			r = standIn
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -379,7 +404,7 @@ func (s *Store) overridable(currentTree string, forPerson bool) (*Record, error)
 	// The check recorded runFailed only beside a review it judged to pass,
 	// an empty one included, or whose findings are overridable.
 	if !r.Verdict.Overridable() && !runFailed {
-		return nil, fmt.Errorf("the latest check of this tree did not finish with findings to accept (review status %s), so there is nothing to override; run `slopcop check` again", r.Verdict.Status)
+		return nil, notOverridable(r.Verdict)
 	}
 	// The review may have left a finding out, or its reviewers may have been
 	// told to, because of a finding override since undone.
@@ -389,6 +414,23 @@ func (s *Store) overridable(currentTree string, forPerson bool) (*Record, error)
 		return nil, errors.New("a finding override this review relied on was undone since; run slopcop check again before overriding")
 	}
 	return r, nil
+}
+
+// notOverridable says why an override cannot accept a review's findings. A
+// review with findings can still fail to qualify, when a reviewer did not
+// finish or did not read the change, and the reason must say which.
+func notOverridable(v Verdict) error {
+	if v.Status == StatusFindings {
+		if unread := v.unreadChange(); unread != "" {
+			return fmt.Errorf("the latest check of this tree has review findings, but a reviewer did not read the whole change (%s), so an override cannot accept them; run `slopcop check` again, or override a wrong finding by its id with `slopcop override <rv-id>`", unread)
+		}
+		for _, r := range slotOutcomes(v.Reviewers) {
+			if parseVerdict(r) == StatusFailed {
+				return fmt.Errorf("the latest check of this tree has review findings, but reviewer %s did not finish (%s), so an override cannot accept them; run `slopcop check` again, or override a wrong finding by its id with `slopcop override <rv-id>`", r.Name, failureText(r))
+			}
+		}
+	}
+	return fmt.Errorf("the latest check of this tree did not finish with findings to accept (review status %s), so there is nothing to override; run `slopcop check` again", v.Status)
 }
 
 // checkedFile notes the tree the latest check judged, whatever its mode: a

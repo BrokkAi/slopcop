@@ -134,6 +134,29 @@ func hasVerdict(reply string) bool {
 	return strings.TrimSpace(reply) == CleanReply || taggedFindings(reply) != ""
 }
 
+// errProseBeforeClean fails a reviewer whose reply ends in the clean reply
+// after other text and reports no tagged finding. Such a reply is not a
+// verdict: the text before it often says what the reviewer could not do, as
+// in "I could not read the patch files ... No findings.", so it neither
+// approves the change nor counts as a finding. The reviewer is retried, and a
+// fallback may stand in, as for any reviewer that ends without a verdict.
+var errProseBeforeClean = fmt.Errorf("the reviewer wrote other text before %q and reported no tagged finding, so its reply was not a verdict", CleanReply)
+
+// proseBeforeClean reports whether a reply ends in a line that is exactly
+// the clean reply, has other text before it, and holds no tagged finding.
+func proseBeforeClean(text string) bool {
+	t := strings.TrimSpace(text)
+	if t == CleanReply || !strings.HasSuffix(t, "\n"+CleanReply) {
+		return false
+	}
+	for _, line := range strings.Split(t, "\n") {
+		if findingStart.MatchString(line) {
+			return false
+		}
+	}
+	return true
+}
+
 // joinPasses is a reviewer's reply over both passes: its first reply and
 // what passAdds took from the second.
 func joinPasses(first, added string) string {

@@ -400,7 +400,8 @@ first. It also accepts a static half whose
 analyzer run failed (`runFailures`) and keeps failing, when the review passed
 or its findings are accepted with it and no static finding blocks the push.
 It records the reason and cannot
-accept failed or incomplete reviews or real bugs. It covers that snapshot
+accept failed or incomplete reviews or real bugs. A reviewer that failed counts
+as finished when a fallback stood in for it and finished. It covers that snapshot
 only. Both forms are recorded locally, never on the service, so they accept
 `-w`/`--workspace` from the `check` they follow and ignore it.
 

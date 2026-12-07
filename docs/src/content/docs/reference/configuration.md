@@ -104,7 +104,9 @@ fallbacks stand in for it.
 
 A reviewer that cannot start does not stop the others, and one that ends
 without a verdict is retried once in a fresh session (not after a timeout, a
-missing login or exhausted credits). `review.fallbacks` is an ordered list of
+missing login or exhausted credits). A reply that ends in `No findings.` after
+other text, with no finding tagged `[P0]` to `[P3]`, is no verdict: it is
+neither a finding nor an approval. `review.fallbacks` is an ordered list of
 up to 4 families that stand in for a reviewer that still fails, preferring one
 on another provider. `review.minCompleted` (default 2, at most the number of
 reviewers) is how many reviewers, primaries or fallbacks, must finish for a
