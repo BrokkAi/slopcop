@@ -345,6 +345,22 @@ func TestSharingOffLeavesTheOverrideInTheClone(t *testing.T) {
 	}
 }
 
+func TestAFullWorkspaceLeavesTheOverrideInTheClone(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.shareAnswer = `{"status":"full"}` })
+
+	code, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	if code != 0 || !strings.Contains(stdout, "the override stays in this clone: the workspace already shares as many overrides of this repository as a review reads.") {
+		t.Fatalf("exit %d: %s", code, stdout)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared != nil {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
 func TestAShareThatGetsNoAnswerIsQueuedAndSentByTheNextCheck(t *testing.T) {
 	repo := sharedRepo(t, "release-race")
 	server := newSharedService(t)

@@ -195,6 +195,7 @@ const (
 	shareQueued  = "queued"
 	shareDropped = "dropped"
 	shareUncited = "uncited"
+	shareFull    = "full"
 )
 
 // shareOverride sends one of the clone's overrides to the workspace and
@@ -230,6 +231,8 @@ func shareOverride(ctx context.Context, target sharedTarget, repoRoot, version s
 		return shareSent, nil
 	case service.ReviewOverrideOff:
 		return shareOff, nil
+	case service.ReviewOverrideFull:
+		return shareFull, nil
 	}
 	return shareDropped, nil
 }
@@ -249,6 +252,8 @@ func sharedLine(ctx context.Context, target sharedTarget, repoRoot, outcome stri
 		return "slopcop: the override stays in this clone: the workspace does not share review overrides. An owner or manager can turn on shared review overrides in the workspace's settings."
 	case shareQueued:
 		return "slopcop: the service did not answer, so the override is not shared with the workspace yet; the next `slopcop check` that reviews sends it."
+	case shareFull:
+		return "slopcop: the override stays in this clone: the workspace already shares as many overrides of this repository as a review reads. Undo ones that no longer apply (`slopcop override --list`, then `--undo <id>`), then run `slopcop override --share <id>`."
 	case shareUncited:
 		return "slopcop: the override stays in this clone: the finding cites no file and line range, so it is not shared with the workspace."
 	}
@@ -348,7 +353,7 @@ func publishOverrides(ctx context.Context, out io.Writer, opts *overrideOptions,
 		if err != nil && refusal == nil {
 			refusal = err
 		}
-		if outcome == shareOff {
+		if outcome == shareOff || outcome == shareFull {
 			// The workspace's answer is the same for the rest.
 			break
 		}
@@ -359,6 +364,9 @@ func publishOverrides(ctx context.Context, out io.Writer, opts *overrideOptions,
 	}
 	if counts[shareOff] > 0 {
 		fmt.Fprintln(out, "slopcop: nothing more was shared: the workspace does not share review overrides. An owner or manager can turn on shared review overrides in the workspace's settings.")
+	}
+	if counts[shareFull] > 0 {
+		fmt.Fprintln(out, "slopcop: nothing more was shared: the workspace already shares as many overrides of this repository as a review reads. Undo ones that no longer apply, then share again.")
 	}
 	if n := counts[shareUncited]; n > 0 {
 		fmt.Fprintf(out, "slopcop: %s in this clone: a finding that cites no file and line range is not shared\n", staysNoun(n))

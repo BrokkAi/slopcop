@@ -106,8 +106,9 @@ off.
 `POST /v1/review-overrides` with `repoUrl`, `key`, `finding`, `reason`,
 `lineFingerprints`, `cliVersion`, `actor` and optionally `checkId` answers
 `{"status": "shared"}` with the `override`, `updated` when the key was already
-shared and its reason is replaced, or `off` when the workspace turned sharing
-off and nothing was stored.
+shared and its reason is replaced, `off` when the workspace turned sharing
+off and nothing was stored, or `full` when the repository already has 500
+shared overrides: nothing was stored, and the override stays in the clone.
 
 `POST /v1/review-overrides/undo` with `repoUrl`, `key` and optionally
 `cliVersion` and `actor` answers `{"status": "undone"}`, `not_shared` or `off`.

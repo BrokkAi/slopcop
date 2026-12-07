@@ -21,6 +21,9 @@ const (
 	// ReviewOverrideUpdated: the key was already shared; the reason was
 	// replaced.
 	ReviewOverrideUpdated = "updated"
+	// ReviewOverrideFull: the repository already holds as many overrides as
+	// a review reads, so the service stored nothing.
+	ReviewOverrideFull = "full"
 	// ReviewOverrideOff: the workspace turned sharing off; nothing was stored.
 	ReviewOverrideOff = "off"
 	// ReviewOverrideUndone: the shared override is undone for the workspace.
