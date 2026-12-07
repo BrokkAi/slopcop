@@ -945,6 +945,16 @@ func TestLocalRefusesToChangeASharedOverridesReason(t *testing.T) {
 	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "wrong" {
 		t.Fatalf("entry = %+v", entry)
 	}
+	// Once a member undid it for the workspace, the clone's copy is its own.
+	server.set(func(s *sharedService) { s.list = undoneBy(id) })
+	checkedReview(t, repo, server)
+	server.seen()
+	if code, _, stderr = runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "only here", "--local"); code != 0 || len(server.seen()) != 0 {
+		t.Fatalf("after the undo: exit %d, stderr %q", code, stderr)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "only here" {
+		t.Fatalf("entry = %+v", entry)
+	}
 }
 
 // --local on an override whose share still waits keeps it local: the send

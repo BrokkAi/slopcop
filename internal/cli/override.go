@@ -241,13 +241,14 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 }
 
 // sharedAlready reports whether the clone holds the override as one the
-// workspace shares, whether it was made here or arrived by a sync.
+// workspace shares, whether it was made here or arrived by a sync. One the
+// workspace undid, which this clone kept, is the clone's own again.
 func sharedAlready(repo, id string) bool {
 	overrides, err := review.LoadFindingOverrides(repo)
 	if err != nil {
 		return false
 	}
-	return slices.ContainsFunc(overrides, func(o review.FindingOverride) bool { return o.ID == id && o.Shared != nil })
+	return slices.ContainsFunc(overrides, func(o review.FindingOverride) bool { return o.ID == id && o.Shared != nil && !o.Shared.Undone })
 }
 
 // checkReviewFindingID refuses an id that is not a review finding's.
