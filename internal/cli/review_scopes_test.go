@@ -14,7 +14,9 @@ import (
 	"testing"
 
 	"github.com/BrokkAi/slopcop/internal/config"
+	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/report"
+	"github.com/BrokkAi/slopcop/internal/review"
 	"github.com/BrokkAi/slopcop/internal/service"
 )
 
@@ -385,5 +387,31 @@ func TestIncludeBringsANonCodeFileIntoTheStaticCheck(t *testing.T) {
 	}
 	if !slices.Equal(prepared.reviewNonCode, []string{"docs/guide.md"}) {
 		t.Errorf("non-code in the review = %q; want docs/guide.md alone", prepared.reviewNonCode)
+	}
+}
+
+// The reviewers are told which changed files the exclusions kept out of the
+// tree they read, with how the change touches each, so a manifest naming an
+// excluded fixture is not reported as missing it (BrokkAi/slopcop#361).
+func TestExcludedFilesAreNamedToTheReview(t *testing.T) {
+	repo, base := scopesRepo(t, "[check]\nexclude = [\"tests/fixtures/**\"]\n")
+	writeFile(t, repo, "tests/fixtures/post/body.json", "{}\n")
+	writeFile(t, repo, "tests/cases/post.toml", "fixture = \"tests/fixtures/post\"\n")
+	for _, include := range [][]string{nil, {"tests/cases/**"}} {
+		prepared, err := prepareCheck(&checkOptions{root: repo, base: base, mode: modeBoth, include: include}, config.Config{}, "", "test", "finding")
+		if err != nil {
+			t.Fatal(err)
+		}
+		capture, err := review.NewCaptureWithBaseTree(prepared.repoRoot, "", prepared.request.BaseCommit, prepared.reviewBaseTree, prepared.snapshot.Tree, prepared.reviewTree, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := capture.SetLeftOut(prepared.repoRoot, reviewLeftOutFiles(prepared.reviewLeftOut)); err != nil {
+			t.Fatal(err)
+		}
+		want := []review.LeftOutFile{{Path: "tests/fixtures/post/body.json", Change: "added", Bytes: 3, Reason: gitx.OmittedExcluded}}
+		if !slices.Equal(capture.LeftOut, want) {
+			t.Errorf("include %q: left out = %+v; want %+v", include, capture.LeftOut, want)
+		}
 	}
 }
