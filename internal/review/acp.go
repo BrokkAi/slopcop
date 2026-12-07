@@ -929,6 +929,14 @@ func (s *runner) lookAgain(second string) bool {
 		s.result.SecondPass = &SecondPass{Error: err.Error()}
 		return true
 	}
+	// A second reply that explains itself and ends in the clean reply is no
+	// verdict either: the pass did not finish, so the first reply stands and
+	// the report says so, without turning the prose into a finding or
+	// dropping it unseen. Its text stays in the record.
+	if proseBeforeClean(text) {
+		s.result.SecondPass = &SecondPass{Text: text, Error: errProseBeforeClean.Error()}
+		return true
+	}
 	s.result.SecondPass = &SecondPass{Text: text}
 	s.result.Text = joinPasses(s.result.Text, passAdds(text))
 	return true

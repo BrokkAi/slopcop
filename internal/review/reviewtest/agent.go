@@ -595,6 +595,8 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 				text = "No additional findings."
 			case "second-prose", "second-prose-alone":
 				text = "The retry path has the same fault.\nIt drops the error in change.txt."
+			case "second-prose-clean":
+				text = "I could not read the patch files, so I looked at the changed files.\n\nNo findings."
 			case "second-empty":
 				text = ""
 			default:

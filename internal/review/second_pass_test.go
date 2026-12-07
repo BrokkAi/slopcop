@@ -249,6 +249,20 @@ func TestSecondPassInItsOwnWordsIsReported(t *testing.T) {
 	}
 }
 
+// TestSecondPassProseBeforeCleanDidNotFinish checks that a second reply that
+// explains itself and ends in "No findings." is no verdict: the first reply
+// stands, with its one finding and no malformed one, and the pass is recorded
+// as not finished with its text kept.
+func TestSecondPassProseBeforeCleanDidNotFinish(t *testing.T) {
+	v, _ := secondPassReview(t, "second-prose-clean", largeChange(), 0)
+	findings := v.Findings()
+	p := v.Reviewers[0].SecondPass
+	if v.Status != StatusFindings || len(findings) != 1 || findings[0].Malformed || p == nil || !strings.Contains(p.Error, "not a verdict") || !strings.HasSuffix(p.Text, CleanReply) {
+		t.Fatalf("%+v", v)
+	}
+	sameOnReplay(t, v)
+}
+
 // TestSmallChangesAndLaterRoundsGetOnePass checks both limits of the second
 // pass against a reviewer that would report more in one.
 func TestSmallChangesAndLaterRoundsGetOnePass(t *testing.T) {
