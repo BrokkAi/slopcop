@@ -622,7 +622,11 @@ func flushSharedSends(ctx context.Context, target sharedTarget, repoRoot string)
 		}
 		client := *target.client
 		client.Workspace = send.Workspace
-		answer, err := client.PostReviewOverride(ctx, send.Kind == review.SendUndo, send.Body)
+		body := send.Body
+		if send.Kind == review.SendShare {
+			body = withCurrentReason(repoRoot, send)
+		}
+		answer, err := client.PostReviewOverride(ctx, send.Kind == review.SendUndo, body)
 		if err != nil && !refused(err) {
 			return
 		}
@@ -635,11 +639,37 @@ func flushSharedSends(ctx context.Context, target sharedTarget, repoRoot string)
 			_ = review.ForgetCachedOverride(repoRoot, send.Place(), send.Key, true)
 		case answer.Status == service.ReviewOverrideShared || answer.Status == service.ReviewOverrideUpdated:
 			var sent service.ShareReviewOverrideRequest
-			_ = json.Unmarshal(send.Body, &sent)
+			_ = json.Unmarshal(body, &sent)
 			sent.Key = send.Key
 			markShared(repoRoot, send.Place(), answer.Override, sent)
 		}
 	}
+}
+
+// withCurrentReason is a queued share's body with the reason the clone's
+// override has now: a reason given since, by a command that could not send
+// it, is the one that stands. Anything that cannot be read leaves the body
+// as it was queued.
+func withCurrentReason(repoRoot string, send review.SharedSend) []byte {
+	overrides, err := review.LoadFindingOverrides(repoRoot)
+	if err != nil {
+		return send.Body
+	}
+	for _, o := range overrides {
+		reason := review.SharedReason(o.Reason)
+		if o.ID != send.Key || reason == "" {
+			continue
+		}
+		var request service.ShareReviewOverrideRequest
+		if json.Unmarshal(send.Body, &request) != nil || request.Reason == reason {
+			return send.Body
+		}
+		request.Reason = reason
+		if body, err := json.Marshal(request); err == nil {
+			return body
+		}
+	}
+	return send.Body
 }
 
 // withoutQueuedUndos is the list without the overrides whose undo still
