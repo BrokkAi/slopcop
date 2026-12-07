@@ -1278,6 +1278,10 @@ type jsonReport struct {
 	// Setup is what the service says the caller's setup is missing, for an
 	// agent to pass on to its user once. See service.SetupNote.
 	Setup []service.SetupNote `json:"setup,omitempty"`
+	// PullRequestOverlap is the service's note that the SlopCop GitHub App
+	// also started a static check of the workflow's pull request head.
+	// `slopcop comment` puts it in the job summary.
+	PullRequestOverlap *service.PullRequestOverlap `json:"pullRequestOverlap,omitempty"`
 	// CheckID is the check that answered. A service from before it omits
 	// it.
 	CheckID  string `json:"checkId,omitempty"`
@@ -1407,6 +1411,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		Status:               status(response.Status, options),
 		Checks:               response.Checks,
 		Setup:                response.Setup,
+		PullRequestOverlap:   response.PullRequestOverlap,
 		Approved:             options.Approved,
 		StaticStatus:         options.StaticStatus,
 		ExitReason:           options.ExitReason,

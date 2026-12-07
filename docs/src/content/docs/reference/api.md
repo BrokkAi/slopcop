@@ -32,7 +32,12 @@ the check adds it. The CLI refuses a repository the workspace has disabled, or
 has past its active limit, locally, before sending anything.
 Run from an agent session, the request also carries an `attribution` object
 with the harness, its version, the session id, and each model and effort with
-the files it wrote. The service rejects any other field.
+the files it wrote. Run in a GitHub Actions pull request workflow, it carries a
+`workflow` object naming the pull request and its full head commit, such as
+`{"provider": "github_actions", "pullRequest": 12, "headCommit": "<40 hex>",
+"runId": 4242}` (`runId` optional); a wait by id sends the same pair as
+`workflowPullRequest` and `workflowHeadCommit`. The service
+rejects any other field.
 
 The response carries `status`, `baseCommit`, `applied`, `summary`, `findings`
 (each with an `id` and `new`, `startColumn` and `endColumn` when the
@@ -44,7 +49,10 @@ and `directiveWarnings` when the check met a `slopcop: ignore` comment
 (counted in `summary.inlineSuppressed` and `summary.directiveWarnings`), `failure` when
 the analysis did not complete, `repositoryAdded: true` when the check added
 the repository to the workspace, and `reusedFrom` (`name`, `startedAt`) when
-another member of the workspace started the identical check that answered it. [Output formats](/checks/output-formats/) shows
+another member of the workspace started the identical check that answered it,
+and `pullRequestOverlap` (`pullRequest`, `headCommit`, `appCheckId`,
+`appCheckUrl`, `message`) when the request named a workflow's pull request
+head and the SlopCop GitHub App also started a static check of it. [Output formats](/checks/output-formats/) shows
 the `json` rendering, which is this response plus `emptyChange` and
 `skillUpdated` added by the CLI.
 

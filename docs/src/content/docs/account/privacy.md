@@ -45,6 +45,17 @@ sidebar:
 sent: the endpoint, the base commit, how many files and bytes the patch holds,
 the fail-on level and any attribution. It does not print the patch.
 
+## What a pull request workflow adds
+
+Run in a GitHub Actions `pull_request` or `pull_request_target` workflow of
+the checked repository, a check also sends the pull request's number and its
+head commit, read from the workflow's event, and the workflow run's id when
+GitHub sets `GITHUB_RUN_ID`. SlopCop
+uses them only to note when the SlopCop GitHub App also started a static check
+of that commit: in the workflow's job summary, and on the App check's page,
+which links the workflow run. Run anywhere else, a check sends none
+of it.
+
 ## What an agent session adds
 
 Run by Claude Code or Codex, a check also sends which models wrote the change:

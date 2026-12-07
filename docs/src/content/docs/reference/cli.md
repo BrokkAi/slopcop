@@ -642,7 +642,9 @@ The token comes from `GITHUB_TOKEN` (or `GH_TOKEN`) and needs
 fork, nothing is written to the pull request. In GitHub Actions the summary
 also goes to the job summary, and the step's outputs carry `status`,
 `exit-reason`, `static-findings`, `review-findings`, `headline` and
-`summary-url`. It exits `0` whatever the check found: the check's exit code is
+`summary-url`. When the SlopCop GitHub App had started a static check of the
+pull request's head by the time the check finished, the job summary says so,
+with a link to the App's check when the report has one; the comments do not. It exits `0` whatever the check found: the check's exit code is
 the gate. The [GitHub Action](/checks/ci/) runs it for you.
 
 ## `slopcop update`
@@ -691,6 +693,7 @@ Print the version. A release binary prints its tag; a plain `go install` prints
 | `GROK_SESSION_ID`, `GROK_HOME` | set by Grok; the same |
 | `KIMI_CODE_HOME` | Kimi Code's data directory, read by its Stop hook |
 | `COPILOT_AGENT_SESSION_ID`, `COPILOT_HOME` | set by Copilot CLI or you; name the session the CLI reads model attribution from, and where its hooks are installed |
+| `GITHUB_ACTIONS`, `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH`, `GITHUB_RUN_ID` | set by GitHub Actions; in a `pull_request` or `pull_request_target` run of the checked repository, a check names the pull request and its head commit to the service |
 | `CURSOR_PROJECT_DIR` | set by the Grok Build desktop app (formerly Cursor) for its hooks; the Stop hook checks there when the payload names no workspace root |
 
 See [Configuration](/reference/configuration/) for precedence and the files

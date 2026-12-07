@@ -68,7 +68,10 @@ workflow's event, and the token from GITHUB_TOKEN, which needs
 fork, nothing is written to the pull request. When GITHUB_STEP_SUMMARY is
 set the summary also goes to the job summary, and when GITHUB_OUTPUT is set
 the outcome goes to the step's outputs: status, exit-reason,
-static-findings, review-findings, headline and summary-url.
+static-findings, review-findings, headline and summary-url. When the report
+says the SlopCop GitHub App had also started a static check of the pull
+request's head by the time the check finished, the job summary and stderr say so, with a link to the App's
+check when the report has one; the comments do not.
 
 It exits 0 whatever the check found; the check's own exit code is the gate.`,
 		Example: `  slopcop check --base origin/main --format json > slopcop.json
@@ -159,7 +162,7 @@ func runComment(cmd *cobra.Command, opts *commentOptions, version string) error 
 			// The outcome still reaches the job summary and the step's
 			// outputs, so a workflow can say what the check found.
 			result = prcomment.Render(parsed, target.Commit)
-			if writeErr := writeGitHubFiles(result); writeErr != nil {
+			if writeErr := writeGitHubFiles(result, parsed); writeErr != nil {
 				return writeErr
 			}
 			return err
@@ -178,13 +181,22 @@ func runComment(cmd *cobra.Command, opts *commentOptions, version string) error 
 		}
 	}
 	fmt.Fprintln(stderr, "slopcop: "+result.Outcome.Headline)
-	return writeGitHubFiles(result)
+	if line := prcomment.OverlapLine(parsed); line != "" {
+		fmt.Fprintln(stderr, "slopcop: "+line)
+	}
+	return writeGitHubFiles(result, parsed)
 }
 
 // writeGitHubFiles puts the summary in the job summary and the outcome in the
-// step's outputs, in GitHub Actions.
-func writeGitHubFiles(result prcomment.Result) error {
-	if err := appendGitHubFile("GITHUB_STEP_SUMMARY", result.Summary); err != nil {
+// step's outputs, in GitHub Actions. The job summary also says when the
+// SlopCop GitHub App checked the same pull request head; the pull request's
+// comments do not.
+func writeGitHubFiles(result prcomment.Result, parsed prcomment.Report) error {
+	jobSummary := result.Summary
+	if note := prcomment.Overlap(parsed); note != "" {
+		jobSummary = strings.TrimRight(jobSummary, "\n") + "\n\n" + note
+	}
+	if err := appendGitHubFile("GITHUB_STEP_SUMMARY", jobSummary); err != nil {
 		return err
 	}
 	return appendGitHubFile("GITHUB_OUTPUT", outputs(result))
