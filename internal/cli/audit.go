@@ -347,7 +347,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	// so everything written to stderr from here on takes one lock.
 	var stderrLock sync.Mutex
 	stderr := cmd.ErrOrStderr()
-	cmd.SetErr(&auditStderr{lock: &stderrLock, out: stderr})
+	cmd.SetErr(&lockedStderr{lock: &stderrLock, out: stderr})
 	static, gate := gateCheck(cmd, &checkOpts, &prepared, version)
 	if gate != gateSend {
 		// gateCheck already said why on stderr.
@@ -436,7 +436,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 				// slice said them.
 				sub := &cobra.Command{}
 				sub.SetContext(cmd.Context())
-				sub.SetErr(&auditStderr{lock: &stderrLock, out: stderr, prefix: "[" + slice.Name + "] "})
+				sub.SetErr(&lockedStderr{lock: &stderrLock, out: stderr, prefix: "[" + slice.Name + "] "})
 				outcomes[i] = runStaticCheck(sub, &checkOpts, &one, failOn, false)
 			}
 		}()
@@ -831,15 +831,16 @@ func plural(count int, noun string) string {
 	return fmt.Sprintf("%d %ss", count, noun)
 }
 
-// auditStderr prefixes each line a slice writes with the slice's name, one
-// write at a time across slices.
-type auditStderr struct {
+// lockedStderr lets goroutines that hold the same lock write to stderr one
+// write at a time. An audit gives each slice its own, with the slice's name
+// as the prefix of every line the slice writes.
+type lockedStderr struct {
 	lock   *sync.Mutex
 	out    io.Writer
 	prefix string
 }
 
-func (a *auditStderr) Write(p []byte) (int, error) {
+func (a *lockedStderr) Write(p []byte) (int, error) {
 	a.lock.Lock()
 	defer a.lock.Unlock()
 	lines := strings.SplitAfter(string(p), "\n")

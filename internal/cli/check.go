@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -292,10 +293,12 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	var reviewDone chan review.Verdict
 	if mode != modeStatic {
 		reviewDone = make(chan review.Verdict, 1)
-		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: reviewing with %s; this can take several minutes.\n", reviewerNames(settings.Reviewers, settings.ReviewerEfforts))
-		if review.UsesCodex(settings) {
-			fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+review.CodexReadNotice())
-		}
+		// The review says that its reviewers are starting from its own
+		// goroutine, while the static half reports on this one, so stderr
+		// takes one lock until the check ends.
+		stderr := cmd.ErrOrStderr()
+		cmd.SetErr(&lockedStderr{lock: &sync.Mutex{}, out: stderr})
+		defer cmd.SetErr(stderr)
 		go func() {
 			v := review.Verdict{Status: review.StatusFailed}
 			if storeErr != nil {
@@ -316,7 +319,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				BaseCommit: prepared.request.BaseCommit,
 				Intent:     opts.intent,
 				Settings:   settings,
-				Progress:   cmd.ErrOrStderr(),
+				Starting:   func() { reviewersStartingNotice(cmd.ErrOrStderr(), settings) },
 			})
 			reviewDone <- v
 		}()
@@ -2826,6 +2829,16 @@ func approvalReason(empty, reviewPassed bool, verdict review.Verdict, static sta
 		return "the service rate-limited the static check, so it checked nothing; " + remedy
 	}
 	return "the static check did not complete (failed, pending, or unknown status)"
+}
+
+// reviewersStartingNotice says which reviewers are about to run and, when one
+// of them or a fallback runs on Codex, what a Codex reviewer can read. A check
+// that reuses a saved review starts no reviewer, so it says neither.
+func reviewersStartingNotice(w io.Writer, settings review.Settings) {
+	fmt.Fprintf(w, "slopcop: reviewing with %s; this can take several minutes.\n", reviewerNames(settings.Reviewers, settings.ReviewerEfforts))
+	if review.UsesCodex(settings) {
+		fmt.Fprintln(w, "slopcop: "+review.CodexReadNotice())
+	}
 }
 
 func reviewerNames(families []review.Family, efforts ...[]string) string {

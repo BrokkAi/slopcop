@@ -181,6 +181,11 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		save()
 		return v
 	}
+	// Nothing above starts a reviewer, so whoever must be told that the
+	// reviewers run, and what they can read, hears it before the first does.
+	if opts.Starting != nil {
+		opts.Starting()
+	}
 	v.Reviewers = p.run(order)
 	settle(v.Reviewers, opts.Settings)
 	v.DurationsMs = p.durations

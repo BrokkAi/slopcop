@@ -4,10 +4,7 @@
 // exactly "No findings." for the review to be clean.
 package review
 
-import (
-	"io"
-	"time"
-)
+import "time"
 
 // Family is a reviewer model family, in the order reviewers are chosen.
 type Family string
@@ -307,8 +304,10 @@ type Options struct {
 	// the user's own messages.
 	Intent   string
 	Settings Settings
-	// Progress, when set, receives one-line progress notes for a person.
-	Progress io.Writer
+	// Starting, when set, is called once, just before the first reviewer
+	// starts. A review that is reused, or that ends before any reviewer
+	// starts, does not call it.
+	Starting func()
 }
 
 // Record is what last.json holds: the latest check that ran a review, with

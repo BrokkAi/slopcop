@@ -204,7 +204,9 @@ func siblingsAlong(top, target string) ([]string, error) {
 	return out, nil
 }
 
-// CodexReadNotice is the one line a check prints when a Codex reviewer runs.
+// CodexReadNotice is the one line a check prints before its reviewers start
+// when one of them, or a fallback that may take a failed one's place, runs on
+// Codex. A check that reuses a saved review starts none and does not print it.
 // It names the home directory as readable when the temporary directory, where
 // the reviewer's workspace goes, lies inside it.
 func CodexReadNotice() string {
