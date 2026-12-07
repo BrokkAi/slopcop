@@ -3,6 +3,7 @@ package review
 import (
 	_ "embed"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -44,6 +45,105 @@ func retryNote(firstError string) string {
 		"Every request for approval, escalated permissions, or a command outside the read-only sandbox is refused and ends the attempt. " +
 		"Review from the diffstat, per-file diffs, and file reads with read tools. Do not build or run tests. " +
 		"Finish with your findings, or exactly `No findings.`\n"
+}
+
+// secondPassLines is the size of change from which the first review of a
+// change gets a second pass, where review.secondPass is on. A smaller change
+// is read whole in one.
+const secondPassLines = 300
+
+// secondPassRevision is in both reuse keys of a review run with
+// Settings.SecondPass, as reviewRevision is in every review's. Bump it when
+// secondPassPrompt changes, or how a second reply is joined to the first or
+// judged, so that the saved reviews that had a second pass run again. A
+// review without the setting keeps its keys, and with them its saved reviews.
+// TestReviewRevisionPinsThePrompt fails on a change to the prompt.
+const secondPassRevision = 1
+
+// secondPassPrompt asks a reviewer to look again, in the session of its first
+// reply. One pass over a large change reports part of what the reviewer would:
+// over the thirteen reviews of one 3,400-line change, eleven findings were in
+// lines an earlier review had read without flagging, and of twenty-five
+// findings the two reviewers agreed on one (BrokkAi/slopcop#357). The prompt
+// names where those misses were: the mirror of a defect already reported, and
+// changed code the reviewer did not open.
+const secondPassPrompt = "## Second pass\n" +
+	"That was your first pass over this change. One pass over a change this large usually leaves findings unreported, so look again before the review is final:\n" +
+	"- For each finding you reported, check its mirror cases: the other side of the same comparison, the other branch of the same condition, and the sibling functions and other callers that share the pattern. Report each one that has the same defect.\n" +
+	"- Go through the changed files in the diffstat, largest first, and read each changed hunk you have not read yet.\n" +
+	"- In the code you did read, check what a first pass skips: empty and boundary inputs, error paths, ordering, and state that one step leaves for the next.\n" +
+	"The bar for a finding has not moved: the guidelines above apply, and a finding is one the author would fix. Do not repeat or reword a finding of your first reply, and do not take one back: that reply stands.\n" +
+	"Reply with the additional findings only, in the same format. If there are none, your entire reply must be exactly `" + CleanReply + "`\n"
+
+// secondPass is the prompt a reviewer on adapter gets after its first reply
+// in review round `round` of capture, or "" when it gets none. It is off
+// unless review.secondPass is set: on one replayed change it found about what
+// another round finds, in about the time another round takes, so it saves a
+// fix and a recheck, not reviewer time. Only the first
+// round has one: a later round's prompt lists the earlier rounds' findings
+// and what became of them, and the reviewers have already read the change
+// once by then. Only Codex and Claude Code reviewers have one, the adapters a
+// second prompt in one session was tried on.
+func secondPass(on bool, round int, capture Capture, adapter string) string {
+	if !on || round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != "claude" {
+		return ""
+	}
+	return secondPassPrompt
+}
+
+// secondPassMark heads a second pass's reply where it follows the first in a
+// reviewer's text. ParseFindings reads what follows the line as a reply of
+// its own: text before its first tagged finding belongs to no finding, and a
+// reply without a tagged finding is one malformed finding. So nothing the
+// reviewer said in its second reply is cut from its text, a point it made in
+// its own words is not lost, and none of it is read as the end of the first
+// reply's last finding.
+const secondPassMark = "Second pass of this reviewer:"
+
+// nothingAdded matches the ways a second pass says it has nothing more, since
+// a reviewer asked for "additional findings" may answer in those words.
+var nothingAdded = regexp.MustCompile("(?i)^`?no (?:(?:additional|further|more|new|other) )?findings\\.?`?$")
+
+// taggedFindings is a reply from its first tagged list item on, or "" when
+// it has none.
+func taggedFindings(reply string) string {
+	lines := strings.Split(reply, "\n")
+	for i, line := range lines {
+		if findingStart.MatchString(line) {
+			return strings.TrimSpace(strings.Join(lines[i:], "\n"))
+		}
+	}
+	return ""
+}
+
+// passAdds is what a second pass's reply adds to the first: nothing when it
+// says it has no more findings, and otherwise the whole reply under
+// secondPassMark.
+func passAdds(reply string) string {
+	reply = strings.TrimSpace(reply)
+	if reply == "" || nothingAdded.MatchString(reply) {
+		return ""
+	}
+	return secondPassMark + "\n" + reply
+}
+
+// hasVerdict reports whether a first reply is one a second pass can add to:
+// the clean reply, or one with a tagged finding. Any other reply is kept
+// whole as one malformed finding, which added findings would displace.
+func hasVerdict(reply string) bool {
+	return strings.TrimSpace(reply) == CleanReply || taggedFindings(reply) != ""
+}
+
+// joinPasses is a reviewer's reply over both passes: its first reply and
+// what passAdds took from the second.
+func joinPasses(first, added string) string {
+	switch {
+	case added == "":
+		return first
+	case strings.TrimSpace(first) == CleanReply:
+		return added
+	}
+	return strings.TrimSpace(first) + "\n\n" + added
 }
 
 // reviewPrompt pins both trees and labels transcript and repository text as

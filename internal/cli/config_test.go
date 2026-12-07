@@ -11,7 +11,7 @@ import (
 
 func TestConfigCommandGetSetUnset(t *testing.T) {
 	isolateUserConfig(t)
-	for _, tc := range []struct{ key, want string }{{"mode", "static (not set; no reviewers are configured)"}, {"review.reviewers", "(not set)"}, {"review.timeout", "20m0s"}, {"review.minCompleted", "2 (not set; at most the number of reviewers)"}, {"review.fallbacks", "(not set)"}, {"review.provider", "(not set; each family uses its own adapter)"}} {
+	for _, tc := range []struct{ key, want string }{{"mode", "static (not set; no reviewers are configured)"}, {"review.reviewers", "(not set)"}, {"review.timeout", "20m0s"}, {"review.minCompleted", "2 (not set; at most the number of reviewers)"}, {"review.secondPass", "false (not set)"}, {"review.fallbacks", "(not set)"}, {"review.provider", "(not set; each family uses its own adapter)"}} {
 		code, out, errOut := runCLI(t, "config", "get", tc.key)
 		if code != 0 || strings.TrimSpace(out) != tc.want {
 			t.Fatalf("get %s: code=%d out=%q err=%q", tc.key, code, out, errOut)
@@ -55,6 +55,18 @@ func TestConfigCommandGetSetUnset(t *testing.T) {
 	code, _, errOut = runCLI(t, "config", "unset", "review.minCompleted")
 	if code != 0 {
 		t.Fatalf("unset minCompleted: code=%d err=%q", code, errOut)
+	}
+	code, _, errOut = runCLI(t, "config", "set", "review.secondPass", "yes")
+	if code == 0 || !strings.Contains(errOut, "invalid review.secondPass") {
+		t.Fatalf("invalid secondPass: code=%d err=%q", code, errOut)
+	}
+	for _, step := range []struct{ args, want string }{{"set review.secondPass true", "true"}, {"set review.secondPass false", "false (not set)"}, {"set review.secondPass true", "true"}, {"unset review.secondPass", "false (not set)"}} {
+		if code, _, errOut = runCLI(t, append([]string{"config"}, strings.Fields(step.args)...)...); code != 0 {
+			t.Fatalf("config %s: code=%d err=%q", step.args, code, errOut)
+		}
+		if code, out, _ := runCLI(t, "config", "get", "review.secondPass"); code != 0 || strings.TrimSpace(out) != step.want {
+			t.Fatalf("after config %s: %q, want %q", step.args, out, step.want)
+		}
 	}
 	code, _, errOut = runCLI(t, "config", "set", "review.provider", "pi")
 	if code == 0 || !strings.Contains(errOut, "invalid review.provider") {

@@ -284,6 +284,39 @@ The note is advice: it changes neither the status nor the exit code. Split a
 large source file by responsibility, or keep a generated one out of checks with
 `[check] exclude`. In `json` the list is `largeFiles`.
 
+## The second pass
+
+One pass over a large change reports part of what a reviewer would. You can
+have the reviewers look twice:
+
+```bash
+slopcop config set review.secondPass true
+```
+
+It is off by default, because the review it applies to takes about twice as
+long. With it on, on the
+first review of a change of 300 changed lines or more, each Codex and Claude
+Code reviewer is asked to look again once it has replied, in the
+same session: at the mirror cases of what it reported (the other side of a
+comparison, the other branch, the other callers), at changed code it has not
+read yet, and at edge cases. Its findings are those of both replies.
+
+The reviewer's lines in the report say what the second pass added, and in
+JSON its `secondPass` holds the second reply. A second reply that reports
+something follows the first in the reviewer's text, under the line `Second
+pass of this reviewer:`; one that has nothing to add is only in `secondPass`. A second reply that reports
+something without the `- [Pn]` format is kept as a finding of its own, with
+no priority or location, like a whole reply without one. A second pass that
+fails, sends nothing for ten minutes or runs into `review.timeout` does not
+fail the reviewer: its first reply stands, and the report says the pass did
+not finish and why. A check you interrupt during it is not a finished review.
+
+A later round of the same change gets one pass. It still reads the whole
+change, and its prompt lists the earlier rounds' findings and what became of
+them. So does a smaller change, and a reviewer on any other adapter. A second
+pass is one more prompt on the reviewer's login; it reads mostly from the
+cache. Turning the setting on or off runs a saved review again.
+
 ## The human summary line
 
 ```text

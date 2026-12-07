@@ -102,7 +102,7 @@ func probeOne(ctx context.Context, root, logDir, adapter string, argv []string, 
 		return r
 	}
 	r.Model, r.Effort, r.Warning = s.result.Model, s.result.Effort, s.result.Warning
-	reply, err := s.prompt("Reply with exactly the word ok and nothing else. Do not use any tools.")
+	reply, err := s.prompt("Reply with exactly the word ok and nothing else. Do not use any tools.", "")
 	switch {
 	case err != nil:
 		r.Reason = err.Error()

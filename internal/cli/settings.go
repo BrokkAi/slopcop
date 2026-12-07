@@ -176,6 +176,7 @@ func reviewSettings(cfg config.Config, timeoutFlag time.Duration) (review.Settin
 			}
 			settings.MinCompleted = n
 		}
+		settings.SecondPass = cfg.Review.SecondPass
 		switch cfg.Review.Provider {
 		case "":
 		case review.ProviderCopilot:

@@ -352,10 +352,26 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
 	a.record("prompt")
 	// Keeps the exact text this reviewer was sent, for a test to inspect.
+	// A second pass is kept beside the review prompt, not over it.
+	second := strings.HasPrefix(promptText(p), "## Second pass")
+	if second {
+		a.record("second-pass")
+	}
 	if strings.HasSuffix(a.mode, "capture-prompt") {
-		if err := os.WriteFile(a.trace+".prompt", []byte(promptText(p)), 0600); err != nil {
+		name := a.trace + ".prompt"
+		if second {
+			name = a.trace + ".second"
+		}
+		if err := os.WriteFile(name, []byte(promptText(p)), 0600); err != nil {
 			return acp.PromptResponse{}, err
 		}
+	}
+	if second && a.mode == "second-errors" {
+		return acp.PromptResponse{}, &acp.RequestError{Code: -32603, Message: "Second prompt failed"}
+	}
+	if second && a.mode == "second-hangs" {
+		<-ctx.Done()
+		return acp.PromptResponse{}, ctx.Err()
 	}
 	if a.opencode() {
 		return a.opencodePrompt(ctx, p)
@@ -550,6 +566,29 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	}
 	if a.mode == "empty" || a.mode == "fail-second-start" {
 		text = ""
+	}
+	// A reviewer that is asked to look again: second-adds reports one
+	// finding in each pass, second-alone only in the second, second-none
+	// says it has no additional ones, second-prose and second-prose-alone
+	// report a second point outside the finding format, and the others
+	// report one finding and then fail the second pass.
+	if strings.HasPrefix(a.mode, "second-") {
+		text = "- [P1] fake defect `change.txt:1`\nThe first line is wrong."
+		if a.mode == "second-alone" || a.mode == "second-hangs" || a.mode == "second-prose-alone" {
+			text = "No findings."
+		}
+		if second {
+			switch a.mode {
+			case "second-none":
+				text = "No additional findings."
+			case "second-prose", "second-prose-alone":
+				text = "The retry path has the same fault.\nIt drops the error in change.txt."
+			case "second-empty":
+				text = ""
+			default:
+				text = "One more after a second look:\n- [P2] mirror defect `change.txt:2`\nThe second line has the same fault."
+			}
+		}
 	}
 	if a.mode == "offline" {
 		// Codex ends its turn normally with its connection error as the reply.

@@ -664,7 +664,11 @@ line when none work; `slopcop init --verbose` says why each one failed.
 `slopcop init --no-reviewers` skips probing. A reviewer that cannot start does
 not stop the others. One that ends without a verdict runs once more in a fresh
 session; if it still fails, the next unused fallback stands in for it,
-preferring another provider. The review is clean when at least
+preferring another provider. With `review.secondPass` set to `true` (it is
+off by default), the first review of a change of 300 changed
+lines or more asks each Codex and Claude Code reviewer to look again in the
+same session, and adds what the second pass finds to its findings; that
+review takes about twice as long. The review is clean when at least
 `review.minCompleted` reviewers (default 2, at most the number of reviewers)
 finished clean, and fails with exit `2` when fewer did. Findings from any
 reviewer count. The minimum only tolerates a failure when more reviewers can
@@ -673,7 +677,8 @@ reviewers: one outage or empty account then cannot fail every check. Set the
 ordered list (1–4
 entries; duplicates allowed) with `slopcop config set review.reviewers terra,sol`.
 Set `review.fallbacks` (ordered, like `review.reviewers`), `review.timeout`
-(default `20m`), `review.minCompleted` (1 up to the number of reviewers) or
+(default `20m`), `review.minCompleted` (1 up to the number of reviewers),
+`review.secondPass` (`true` or `false`) or
 `mode` with `slopcop config set`;
 adapter commands are under `review.adapters.<codex|dsh|claude|copilot|antigravity|kimi|grok|opencode|openrouter>.command`.
 The prompt carries the captured diff. Reviewers read repository content,

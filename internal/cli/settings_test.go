@@ -98,6 +98,13 @@ func TestReviewSettingsValidation(t *testing.T) {
 	if err != nil || got.MinCompleted != 2 {
 		t.Fatalf("minCompleted = %+v, %v", got, err)
 	}
+	if got.SecondPass {
+		t.Fatalf("the second pass is on without its setting: %+v", got)
+	}
+	got, err = reviewSettings(config.Config{Review: &config.Review{Reviewers: []string{"terra"}, SecondPass: true}}, 0)
+	if err != nil || !got.SecondPass {
+		t.Fatalf("secondPass = %+v, %v", got, err)
+	}
 }
 
 func TestReviewSettingsChatModels(t *testing.T) {

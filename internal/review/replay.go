@@ -145,10 +145,22 @@ func Replay(v Verdict) (Verdict, []error) {
 		if r.Log == "" {
 			continue
 		}
-		text, err := replayLog(r.Log)
+		turns, err := replayLog(r.Log)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: kept the recorded reply: %w", r.Name, err))
 			continue
+		}
+		// The reply is the last turn's, or, for a reviewer that looked
+		// twice, its first reply and what the second pass added.
+		text := ""
+		if len(turns) > 0 {
+			text = turns[len(turns)-1]
+		}
+		if r.SecondPass != nil && len(turns) > 0 {
+			text = turns[0]
+			if r.SecondPass.Error == "" && len(turns) > 1 && hasVerdict(text) {
+				text = joinPasses(text, passAdds(turns[1]))
+			}
 		}
 		finished := r.Status != StatusFailed
 		r.Text = text
@@ -174,22 +186,37 @@ func Replay(v Verdict) (Verdict, []error) {
 }
 
 // replayLog feeds the session/update notifications of a reviewer's inbound
-// ACP stream to a reviewClient and returns the reply it assembles.
-func replayLog(path string) (string, error) {
+// ACP stream to a reviewClient and returns the reply it assembles for each
+// prompt: one for each turn the adapter ended, then the text of a turn the
+// log ends inside, if any. A turn ends at the adapter's response to
+// session/prompt, the only response that carries a stop reason.
+func replayLog(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer f.Close()
 	c := &reviewClient{}
+	var turns []string
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 64*1024*1024)
 	for scanner.Scan() {
 		var message struct {
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Result *struct {
+				StopReason string `json:"stopReason"`
+			} `json:"result"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &message) != nil || message.Method != acp.ClientMethodSessionUpdate {
+		if json.Unmarshal(scanner.Bytes(), &message) != nil {
+			continue
+		}
+		if message.Method == "" && message.Result != nil && message.Result.StopReason != "" {
+			turns = append(turns, c.reply())
+			c.newTurn()
+			continue
+		}
+		if message.Method != acp.ClientMethodSessionUpdate {
 			continue
 		}
 		var n acp.SessionNotification
@@ -198,11 +225,14 @@ func replayLog(path string) (string, error) {
 			continue
 		}
 		if err := c.SessionUpdate(context.Background(), n); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
-	return c.reply(), nil
+	if rest := c.reply(); rest != "" || len(turns) == 0 {
+		turns = append(turns, rest)
+	}
+	return turns, nil
 }

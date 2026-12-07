@@ -47,6 +47,8 @@ type reviewClient struct {
 	fence *readFence
 	// cost is the session's cost so far, from an adapter that reports it.
 	cost *acp.Cost
+	// costThisTurn is set once an update of the current turn brought cost.
+	costThisTurn bool
 	// spent is what SlopCop's own chat agent says its requests used so far.
 	// It sends that as it goes because a prompt that fails returns no usage.
 	spent *chatagent.UsageMeta
@@ -101,7 +103,7 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 	}
 	if u.UsageUpdate != nil {
 		if u.UsageUpdate.Cost != nil {
-			c.cost = u.UsageUpdate.Cost
+			c.cost, c.costThisTurn = u.UsageUpdate.Cost, true
 		}
 		if m := chatagent.ReadUsageMeta(u.UsageUpdate.Meta); m != nil {
 			c.spent = m
@@ -271,6 +273,9 @@ func withoutInstallScripts(env []string) []string {
 
 // runner owns an adapter process, its ACP session, and the per-reviewer timeout.
 type runner struct {
+	// parent is the check's context, which an interrupt cancels; ctx adds
+	// the reviewer's own timeout and watchdog to it.
+	parent          context.Context
 	ctx             context.Context
 	cancel          context.CancelFunc
 	cmd             *exec.Cmd
@@ -409,7 +414,7 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	// setup step that fails on the cancellation reports.
 	stopped, stop := context.WithCancelCause(ctx)
 	timed, cancelTimed := context.WithTimeout(stopped, timeout)
-	s.ctx, s.stopWith = timed, stop
+	s.parent, s.ctx, s.stopWith = ctx, timed, stop
 	s.cancel = func() { cancelTimed(); stop(nil) }
 	started := wallNow()
 	var err error
@@ -835,8 +840,21 @@ func (s *runner) prepare(root string, efforts ...string) error {
 	}
 	return nil
 }
-func (s *runner) prompt(prompt string) (Reviewer, error) {
-	defer s.stop()
+
+// newTurn forgets the reply so far, before another prompt goes out in the
+// same session, so that prompt's reply is read alone.
+func (c *reviewClient) newTurn() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.text.Reset()
+	c.messageID = ""
+	c.toolSinceText, c.callSinceText = false, false
+	c.costThisTurn = false
+}
+
+// turn sends one prompt in the reviewer's session. It returns the reply, what
+// the turn used, and why the turn is not a reply, if it is not.
+func (s *runner) turn(prompt string) (string, *Usage, error) {
 	// Inactivity counts from the prompt: a prepared reviewer may have waited
 	// for other reviewers' adapters to start, which is not its own.
 	if s.meter != nil {
@@ -850,6 +868,7 @@ func (s *runner) prompt(prompt string) (Reviewer, error) {
 		err = s.ollama.finish(err, r.Usage)
 	}
 	s.client.mu.Lock()
+	defer s.client.mu.Unlock()
 	reported, partial := r.Usage, false
 	if m := s.client.spent; m != nil {
 		if reported == nil {
@@ -857,18 +876,67 @@ func (s *runner) prompt(prompt string) (Reviewer, error) {
 		}
 		partial = m.Partial
 	}
-	s.result.Usage = turnUsage(reported, s.client.cost, s.multiplier)
+	// The cost is the session's so far. One that no update of this turn
+	// brought is an earlier turn's: it does not cover this one, so the turn
+	// has none, and the sum of the two is marked partial.
+	cost := s.client.cost
+	if !s.client.costThisTurn {
+		cost = nil
+	}
+	usage := turnUsage(reported, cost, s.multiplier)
 	// OpenCode reports the turn's last model call, not the turn.
-	s.result.Usage.Partial = partial || s.ollama != nil && r.Usage != nil
-	s.result.Text = s.client.reply()
+	usage.Partial = partial || s.ollama != nil && r.Usage != nil
+	text := s.client.reply()
 	// Some adapters end the turn normally with their own connection error
 	// as the reply. That is a failed reviewer, not a finding.
-	if err == nil && connectionReply(s.result.Text) {
-		err = fmt.Errorf("the adapter could not reach its provider and replied with its error instead of a review: %s", s.result.Text)
+	if err == nil && connectionReply(text) {
+		err = fmt.Errorf("the adapter could not reach its provider and replied with its error instead of a review: %s", text)
 	}
-	if err == nil && s.copilot && copilotErrorReply(s.result.Text) {
-		err = fmt.Errorf("Copilot ended the turn with its own error instead of a review: %s", s.result.Text)
+	if err == nil && s.copilot && copilotErrorReply(text) {
+		err = fmt.Errorf("Copilot ended the turn with its own error instead of a review: %s", text)
 	}
+	return text, usage, err
+}
+
+// lookAgain sends the second pass after a first reply that is a verdict, and
+// adds the findings it reports to that reply. A second pass that does not
+// finish leaves the first reply as the reviewer's review, as it was before
+// reviewers looked twice, and says so. It reports whether the pass was sent.
+func (s *runner) lookAgain(second string) bool {
+	s.client.mu.Lock()
+	sound := s.client.permissionError == nil && s.client.violation == nil
+	s.client.mu.Unlock()
+	if !sound || s.ctx.Err() != nil || !hasVerdict(s.result.Text) {
+		return false
+	}
+	s.client.newTurn()
+	text, usage, err := s.turn(second)
+	s.result.Usage = s.result.Usage.then(usage)
+	if err == nil && text == "" {
+		err = errors.New("the reviewer gave no reply")
+	}
+	if err != nil {
+		// A stopped reviewer's turn ends with the cancellation; say why it
+		// was stopped instead.
+		if cause := context.Cause(s.ctx); cause != nil {
+			err = cause
+		}
+		s.result.SecondPass = &SecondPass{Error: err.Error()}
+		return true
+	}
+	s.result.SecondPass = &SecondPass{Text: text}
+	s.result.Text = joinPasses(s.result.Text, passAdds(text))
+	return true
+}
+
+// prompt sends the review prompt and returns the reviewer's result. second,
+// when set, is sent after the first reply, in the same session.
+func (s *runner) prompt(prompt, second string) (Reviewer, error) {
+	defer s.stop()
+	var err error
+	s.result.Text, s.result.Usage, err = s.turn(prompt)
+	looked := err == nil && second != "" && s.lookAgain(second)
+	s.client.mu.Lock()
 	if err == nil && s.verify != nil {
 		if unread := s.verify(); unread != nil {
 			if s.result.Text == CleanReply {
@@ -889,7 +957,15 @@ func (s *runner) prompt(prompt string) (Reviewer, error) {
 	}
 	violation := s.client.violation
 	s.client.mu.Unlock()
-	if s.ctx.Err() != nil {
+	// A reviewer that its own timeout or watchdog stopped during the second
+	// pass has given its review: the first reply. One stopped because the
+	// check was canceled or interrupted has not, since the check is over,
+	// and neither has one stopped for what it tried to do.
+	excused := looked && s.parent != nil && s.parent.Err() == nil
+	if excused && (errors.Is(violation, errNoProgress) || errors.Is(violation, context.DeadlineExceeded)) {
+		violation = nil
+	}
+	if s.ctx.Err() != nil && !excused {
 		err = s.ctx.Err()
 	}
 	if violation != nil {

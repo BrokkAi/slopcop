@@ -275,7 +275,25 @@ one failure still fails the review. Configure fallbacks on another provider
 than the reviewers (Codex for `terra`/`sol`, Claude for `haiku`/`sonnet`/`opus`, dsh for
 `flash`), so one outage or empty account cannot take out every reviewer. With
 no reviewers configured, run `slopcop init` or set `review.reviewers`. Do not
-change reviewers or adapters to get past a failure; report it to the user. The prompt carries the captured diff. Reviewers read repository content,
+change reviewers or adapters to get past a failure; report it to the user.
+
+Where the user has set `review.secondPass` to `true` (it is off by default),
+the first review of a change of 300 changed lines or more asks each Codex and
+Claude Code reviewer to look again, with a second prompt in the same session:
+at the mirror cases of what it reported, at changed code it has not read, and
+at edge cases. The findings of both replies are the reviewer's findings, so
+expect that first round to report more and to take about twice as long. Do
+not change the setting yourself: it is the user's choice of how long a review
+takes. Each such reviewer's `secondPass` holds its second reply (`text`), or
+why the pass did not finish (`error`); the first reply then stands and the
+review is still complete, unless the check itself was canceled or
+interrupted: that reviewer then has `status: failed` like any other, and the
+check has to run again. A second reply that reports something outside the
+`- [Pn]` format is a finding of its own with `malformed: true`: read it, and
+override it if it reports nothing. A later round and a smaller change get one
+pass, and so does every review without the setting.
+
+The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
 files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
 reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files.

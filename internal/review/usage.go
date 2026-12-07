@@ -129,6 +129,18 @@ func (u *Usage) plus(later *Usage) *Usage {
 	return &sum
 }
 
+// then adds the usage of a later prompt in the same session. The tokens add
+// up like two attempts'. The cost does not: an adapter reports what its
+// session has cost so far, so the later figure already holds the earlier one.
+func (u *Usage) then(later *Usage) *Usage {
+	sum := u.plus(later)
+	if u != nil && later != nil && later.ReportedUSD != nil {
+		amount := *later.ReportedUSD
+		sum.ReportedUSD = &amount
+	}
+	return sum
+}
+
 // copilotMultiplier reads the request multiplier Copilot lists for a model,
 // such as "1x" or "0.33x".
 func copilotMultiplier(o acp.SessionConfigSelectOption) *float64 {
