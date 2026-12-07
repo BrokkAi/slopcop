@@ -56,7 +56,7 @@ the summary and never fail the check.
 
 ## Re-run a check
 
-To check a head again without pushing, for example after a top-up or once a
+To check a head again without pushing, for example once a
 manager has turned the setting back on, open the **SlopCop** check on GitHub,
 from the pull request's **Checks** tab or the check's own page, and press
 **Re-run** or **Re-run all checks**. GitHub shows the button to anyone with
@@ -117,7 +117,7 @@ contributors without asking.
 | The change is too large | A check takes at most 4 MiB and 2,000 files, and GitHub must produce the diff. Split the pull request, or run `slopcop check` on part of it. |
 | The change cannot be checked | The diff touches a path a check refuses, such as one outside the repository. |
 | GitHub did not return the change | Push again or re-run the check. |
-| Out of credits | A workspace owner [tops up](/account/credits/), then re-runs the check. |
+| Out of credits | Shown only on checks skipped before paid plans were paused. Checks no longer stop for credits; re-run the check. See [Credits](/account/credits/). |
 | The repository is turned off | A workspace owner turns it on in **Repositories**. See [Repositories](/account/repositories/). |
 | At its limit | Re-run the check later, or raise the workspace's limit. |
 | Need turning on again | The person who turned it on no longer manages the workspace. A manager turns **Check pull requests** on again. |
@@ -334,9 +334,9 @@ with Bitbucket in place of GitHub.
 ## What it costs
 
 A pull request check costs what any check costs: it uses one of the
-workspace's free checks for the calendar month, then credits. The
-repository itself is free. See [Credits and what it costs](/account/credits/)
-and the [pricing page](https://slopcop.com/pricing).
+workspace's free checks for the calendar month. Paid plans are coming soon;
+until then, checks past the free ones run at no charge. The repository itself
+is free. See [Credits and what it costs](/account/credits/).
 
 ## Compared with CI
 

@@ -104,5 +104,5 @@ resolves.
   logins.
 
 The web app's own scans of a repository are a different surface: broader,
-triggered by pushes and pull requests or on a schedule, and paid in credits.
+triggered by pushes and pull requests or on a schedule, and counted against the same free checks.
 See [The web app](/account/web-app/).

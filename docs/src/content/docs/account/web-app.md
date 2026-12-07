@@ -69,17 +69,18 @@ it. [Workspaces](/account/workspaces/) lists what each role may do.
 
 ## Credits
 
-The Credits page shows the workspace's balance, what each kind of run costs,
-the free checks left this month, and where credits went. The owner buys credits there,
-sets billing alerts, can turn on auto top-up, and subscribes a team workspace
-to the Team plan. A coupon you hold can be
-applied to a workspace from the same page. See
+The Credits page shows the workspace's balance, the free checks left this
+month, and where credits went. Paid plans are coming soon, so nothing is sold
+there yet: the page says so and has a **Notify me** button, and checks past the
+free ones run at no charge. The owner sets billing alerts there, and manages a
+team workspace's Team plan subscription if it already has one. A coupon you
+hold can be applied to a workspace from the same page. See
 [Credits and what it costs](/account/credits/).
 
 ## Scans
 
 Besides checks, the web app can scan a whole repository: by hand, on a push or
 pull request through the GitHub App, or over the repository's history. Scans
-use the same monthly free checks and credits as checks, and produce reports with
+use the same monthly free checks as checks, and produce reports with
 source-linked findings. They are a separate surface from the CLI's checks: a
 check never starts a scan and never needs one to have run.
