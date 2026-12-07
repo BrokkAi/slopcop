@@ -700,7 +700,9 @@ func QueuedSharedSends(root string) []SharedSend {
 	if _, err = readCloneFile(dir, sharedQueueFile, &queue); err != nil {
 		return nil
 	}
-	return queue.Sends
+	// One too old is not sent; the next change of the queue removes it.
+	cutoff := time.Now().Add(-maxQueuedAge)
+	return slices.DeleteFunc(queue.Sends, func(s SharedSend) bool { return s.QueuedAt.Before(cutoff) })
 }
 
 // SharedCache is the service's last list for one repository in one
