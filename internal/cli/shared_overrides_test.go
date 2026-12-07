@@ -376,7 +376,7 @@ func TestAShareThatGetsNoAnswerIsQueuedAndSentByTheNextCheck(t *testing.T) {
 	// A refusal is dropped: sending it again would be refused again.
 	server.set(func(s *sharedService) { s.shareStatus = http.StatusUnprocessableEntity })
 	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
-	if code != 0 || stderr != "" || strings.Contains(stdout, "shared") || len(review.QueuedSharedSends(repo)) != 0 {
+	if code != 0 || stderr != "" || !strings.Contains(stdout, "the service did not take it for the workspace") || len(review.QueuedSharedSends(repo)) != 0 {
 		t.Fatalf("refused share: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 

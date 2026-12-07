@@ -89,12 +89,15 @@ func sharedOverridesTarget(ctx context.Context, cfg config.Config, serviceFlag, 
 	}
 	client = client.BestEffort(timeout)
 	if err = useWorkspace(ctx, client, chooseWorkspace(workspace, cfg, serviceURL, repoURL)); err != nil {
-		return target, "the workspace could not be resolved: " + err.Error(), false
+		return target, workspaceUnresolved + ": " + err.Error(), false
 	}
 	// The refusal text of a stale mapping is for a command that prints it.
 	client.WorkspaceRefusal = nil
 	return sharedTarget{client: client, repoURL: repoURL}, "", true
 }
+
+// workspaceUnresolved starts the reason a target has no workspace.
+const workspaceUnresolved = "the workspace could not be resolved"
 
 // overrideActor says who is running the command: an agent, with its harness,
 // when one is detected in the environment, else a person.
@@ -280,6 +283,8 @@ func sharedLine(ctx context.Context, target sharedTarget, repoRoot, outcome stri
 		return "slopcop: the override stays in this clone: the workspace already shares as many overrides of this repository as a review reads. Undo ones that no longer apply (`slopcop override --list`, then `--undo <id>`), then run `slopcop override --share <id>`."
 	case shareUncited:
 		return "slopcop: the override stays in this clone: the finding cites no file and line range, so it is not shared with the workspace."
+	case shareDropped:
+		return "slopcop: the override stays in this clone: the service did not take it for the workspace. `slopcop override --share <id>` tries again."
 	}
 	return ""
 }
@@ -325,8 +330,13 @@ func shareAfterOverride(ctx context.Context, out io.Writer, opts *overrideOption
 	}
 	// Without a login or a remote there is no workspace to share with, and
 	// nothing to say about sharing.
-	target, _, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, opts.workspace, repoRoot, reviewReportTimeout)
+	target, why, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, opts.workspace, repoRoot, reviewReportTimeout)
 	if !ok {
+		// A workspace that could not be asked for is the one failure with a
+		// login and a remote: the override was meant to be shared and is not.
+		if strings.HasPrefix(why, workspaceUnresolved) {
+			fmt.Fprintf(out, "slopcop: the override stays in this clone for now: %s. `slopcop override --share %s` shares it later.\n", report.Printable(why), id)
+		}
 		// A share of it that still waits is sent later with this command's
 		// reason, and as made by who ran this command.
 		reason, actor := review.SharedReason(made.Reason), overrideActor(repoRoot)
