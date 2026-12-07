@@ -49,7 +49,7 @@ Use the root and scoped project instruction files applicable to changed files, r
 
 Review the diff independently and deduplicate findings by changed location and defect/remedy. A finding is rule-supported only when applicable guidance materially contributes repository-specific scope, an invariant, remedy, convention, or confirmation behavior beyond generic correctness advice. Preserve and union rule support when candidates merge, then check every final candidate against the applicable rules. Do not omit ordinary findings or invent findings solely because a rule file exists.
 
-For each rule-supported final finding, verify the applicable project instruction file that supplies the rule and its smallest supporting line range, then include one compact Markdown or local-file reference in the finding body. Do not fabricate citations or add hidden metadata or output fields.
+For each rule-supported final finding, verify the applicable project instruction file that supplies the rule and its smallest supporting line range, then include one compact Markdown or local-file reference in the finding body. Do not fabricate citations or add hidden metadata or output fields other than the `Tags:` line the output format asks for.
 
 The comments will be presented in the code review as inline comments. You should avoid providing unnecessary location details in the comment body. Always keep the line range as short as possible for interpreting the issue. Avoid ranges longer than 5–10 lines; instead, choose the most suitable subrange that pinpoints the problem.
 
@@ -58,13 +58,19 @@ At the beginning of the finding title, tag the bug with priority level. For exam
 Ignore non-blocking issues such as style, formatting, typos, documentation, and other nits.
 
 FORMATTING GUIDELINES:
-The finding description should be one paragraph.
+The finding description should be one paragraph, followed by the finding's `Tags:` line.
 
 OUTPUT FORMAT:
 
-Write your findings as plain text, highest priority first. Start each finding on its own line with a dash, then the `[Pn]` tag and title, then the file path and the shortest line range that locates the problem, in backticks (`path/to/file.rs:120-124`), then one paragraph explaining why it is a problem. The location must overlap the diff. Do not generate a fix.
+Write your findings as plain text, highest priority first. Start each finding on its own line with a dash, then the `[Pn]` tag and title, then the file path and the shortest line range that locates the problem, in backticks (`path/to/file.rs:120-124`), then one paragraph explaining why it is a problem, then the `Tags:` line described below. The location must overlap the diff. Do not generate a fix.
 
-You may close a finding with one extra line naming what kind of defect it is and the API or library it concerns, leaving out what does not apply: `Tags: category=resource-leak api=tokio::fs::File`. The category is one of: api-misuse, compatibility, concurrency, correctness, data-loss, error-handling, input-validation, performance, resource-leak, security. Leave the line out when none fits.
+End every finding with a line of its own naming what kind of defect it is and the API or library it concerns: `Tags: category=resource-leak api=tokio::fs::File`. The category is required: choose the closest of api-misuse, compatibility, concurrency, correctness, data-loss, error-handling, input-validation, performance, resource-leak, security. For `api=`, give the fully qualified name of the function, type or library the defect is about; leave out only `api=`, and only when the defect involves no API or library. Write the line as plain text in exactly this form, not in bold or as a list item.
+
+A finding looks like this:
+
+- [P1] Leaked file handle on parse error `internal/store/load.go:42-44`
+`load` returns the parse error before the deferred `Close` is registered, so every malformed file leaks a descriptor and a long-running caller eventually hits the open-file limit.
+Tags: category=resource-leak api=os.File
 
 If there is no finding that a person would definitely want to fix, your entire answer must be exactly:
 
