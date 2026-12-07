@@ -47,6 +47,8 @@ type reviewClient struct {
 	fence *readFence
 	// cost is the session's cost so far, from an adapter that reports it.
 	cost *acp.Cost
+	// costThisTurn is set once an update of the current turn brought cost.
+	costThisTurn bool
 	// spent is what SlopCop's own chat agent says its requests used so far.
 	// It sends that as it goes because a prompt that fails returns no usage.
 	spent *chatagent.UsageMeta
@@ -101,7 +103,7 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 	}
 	if u.UsageUpdate != nil {
 		if u.UsageUpdate.Cost != nil {
-			c.cost = u.UsageUpdate.Cost
+			c.cost, c.costThisTurn = u.UsageUpdate.Cost, true
 		}
 		if m := chatagent.ReadUsageMeta(u.UsageUpdate.Meta); m != nil {
 			c.spent = m
@@ -847,6 +849,7 @@ func (c *reviewClient) newTurn() {
 	c.text.Reset()
 	c.messageID = ""
 	c.toolSinceText, c.callSinceText = false, false
+	c.costThisTurn = false
 }
 
 // turn sends one prompt in the reviewer's session. It returns the reply, what
@@ -873,7 +876,14 @@ func (s *runner) turn(prompt string) (string, *Usage, error) {
 		}
 		partial = m.Partial
 	}
-	usage := turnUsage(reported, s.client.cost, s.multiplier)
+	// The cost is the session's so far. One that no update of this turn
+	// brought is an earlier turn's: it does not cover this one, so the turn
+	// has none, and the sum of the two is marked partial.
+	cost := s.client.cost
+	if !s.client.costThisTurn {
+		cost = nil
+	}
+	usage := turnUsage(reported, cost, s.multiplier)
 	// OpenCode reports the turn's last model call, not the turn.
 	usage.Partial = partial || s.ollama != nil && r.Usage != nil
 	text := s.client.reply()

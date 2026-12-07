@@ -139,7 +139,7 @@ func TestUsageThenKeepsTheSessionCost(t *testing.T) {
 	}
 	// A second turn that ended without a report is counted as unreported.
 	got = first.then(&Usage{Prompts: 1, Unreported: 1})
-	if got.Prompts != 2 || got.Unreported != 1 || got.InputTokens != 100 || got.ReportedUSD == nil || *got.ReportedUSD != 0.25 {
+	if got.Prompts != 2 || got.Unreported != 1 || got.InputTokens != 100 || got.ReportedUSD == nil || *got.ReportedUSD != 0.25 || !got.Partial {
 		t.Fatalf("%+v", got)
 	}
 	if got = (*Usage)(nil).then(second); got != second {
@@ -283,6 +283,26 @@ func TestSmallChangesAndLaterRoundsGetOnePass(t *testing.T) {
 	}
 	if v = Run(context.Background(), store, next, o); v.Reused || v.Convergence == nil || v.Convergence.Round != 2 || v.Reviewers[0].SecondPass != nil || v.Reviewers[0].Usage.Prompts != 1 {
 		t.Fatalf("%+v", v)
+	}
+}
+
+// TestSecondPassWithoutACostLeavesItPartial checks the session cost of a
+// reviewer that looked twice: the figure of the second turn stands for both,
+// and a second turn that ended before its adapter sent one leaves the first
+// turn's figure, marked as covering less than the reviewer used.
+func TestSecondPassWithoutACostLeavesItPartial(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		partial bool
+	}{{"second-adds", false}, {"second-errors", true}} {
+		root, c, store := reviewRepoWith(t, largeChange())
+		adapter := append(fakeAdapter(tc.mode, "gpt-6.1-terra", filepath.Join(t.TempDir(), "trace")), "--fake-usage=100,0,0,10,0,110,0.25")
+		o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, SecondPass: true, Adapters: map[string][]string{"codex": adapter}}}
+		v := Run(context.Background(), store, c, o)
+		u := v.Reviewers[0].Usage
+		if v.Reviewers[0].SecondPass == nil || u == nil || u.Prompts != 2 || u.ReportedUSD == nil || *u.ReportedUSD != 0.25 || u.Partial != tc.partial {
+			t.Fatalf("%s: usage %+v of %+v", tc.mode, u, v.Reviewers[0])
+		}
 	}
 }
 
