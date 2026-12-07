@@ -164,17 +164,17 @@ func TestOverriddenFindingIsLeftOutOfLaterReviews(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	id := v.Findings()[0].ID
-	if _, _, err := OverrideFinding(root, "rv-000000000000", "x"); err == nil {
+	if _, _, err := OverrideFinding(root, "rv-000000000000", "x", ""); err == nil {
 		t.Fatal("overrode an id no review reported")
 	}
-	if _, _, err := OverrideFinding(root, id, "  "); err == nil {
+	if _, _, err := OverrideFinding(root, id, "  ", ""); err == nil {
 		t.Fatal("overrode a finding without a reason")
 	}
-	override, added, err := OverrideFinding(root, id, "the npm job needs goreleaser")
+	override, added, err := OverrideFinding(root, id, "the npm job needs goreleaser", "")
 	if err != nil || !added || override.Finding.Title == "" {
 		t.Fatalf("%+v %v %v", override, added, err)
 	}
-	if _, added, err = OverrideFinding(root, id, "the npm job needs goreleaser"); err != nil || added {
+	if _, added, err = OverrideFinding(root, id, "the npm job needs goreleaser", ""); err != nil || added {
 		t.Fatalf("second override: %v %v", added, err)
 	}
 
@@ -230,7 +230,7 @@ func TestFindingOverridesAreSharedByWorktrees(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", trace)}}}
 	v := Run(context.Background(), s, c, o)
-	if _, _, err := OverrideFinding(root, v.Findings()[0].ID, "the npm job needs goreleaser"); err != nil {
+	if _, _, err := OverrideFinding(root, v.Findings()[0].ID, "the npm job needs goreleaser", ""); err != nil {
 		t.Fatal(err)
 	}
 	other := filepath.Join(t.TempDir(), "other")
@@ -263,7 +263,7 @@ func TestSettleOverridesRecordsTreesAndFailsOnAnUndoneOverride(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", trace)}}}
 	id := Run(context.Background(), s, c, o).Findings()[0].ID
-	if _, _, err := OverrideFinding(root, id, "the npm job needs goreleaser"); err != nil {
+	if _, _, err := OverrideFinding(root, id, "the npm job needs goreleaser", ""); err != nil {
 		t.Fatal(err)
 	}
 	// A reviewer that obeyed the prompt reported nothing to leave out, but
@@ -338,7 +338,7 @@ func TestOverrideReasonAndUndoOutliveTheReviews(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	o := Options{Root: root, Intent: "first", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", trace)}}}
 	id := Run(context.Background(), s, c, o).Findings()[0].ID
-	if _, _, err := OverrideFinding(root, id, "first reason"); err != nil {
+	if _, _, err := OverrideFinding(root, id, "first reason", ""); err != nil {
 		t.Fatal(err)
 	}
 	// A clean review replaces the record and clears the rounds; the reason
@@ -347,8 +347,18 @@ func TestOverrideReasonAndUndoOutliveTheReviews(t *testing.T) {
 	if v := Run(context.Background(), s, c, o); v.Status != StatusClean {
 		t.Fatalf("%+v", v)
 	}
-	if o, added, err := OverrideFinding(root, id, "second reason"); err != nil || added || o.Reason != "second reason" {
+	if o, added, err := OverrideFinding(root, id, "second reason", CategoryDefer); err != nil || added || o.Reason != "second reason" || o.Category != CategoryDefer {
 		t.Fatalf("%+v %v %v", o, added, err)
+	}
+	if _, _, err := OverrideFinding(root, id, "third reason", "later"); err == nil || !strings.Contains(err.Error(), "false-positive, defer, wont-fix") {
+		t.Fatalf("an unknown category: %v", err)
+	}
+	if stored, err := LoadFindingOverrides(root); err != nil || len(stored) != 1 || stored[0].Category != CategoryDefer || stored[0].Reason != "second reason" {
+		t.Fatalf("stored = %+v, %v", stored, err)
+	}
+	// Overriding again without a category clears it, as the service does.
+	if o, _, err := OverrideFinding(root, id, "second reason", ""); err != nil || o.Category != "" {
+		t.Fatalf("%+v %v", o, err)
 	}
 	// A reworded finding the latest record does not list as overridden is
 	// still resolved to the override it matches now.
@@ -401,7 +411,7 @@ func TestARecreatedOverrideDoesNotHoldForAnEarlierReview(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", trace)}}}
 	id := Run(context.Background(), s, c, o).Findings()[0].ID
-	if _, _, err := OverrideFinding(root, id, "first"); err != nil {
+	if _, _, err := OverrideFinding(root, id, "first", ""); err != nil {
 		t.Fatal(err)
 	}
 	v := Run(context.Background(), s, c, o)
@@ -411,7 +421,7 @@ func TestARecreatedOverrideDoesNotHoldForAnEarlierReview(t *testing.T) {
 	if _, _, err := UndoFindingOverride(root, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := OverrideFinding(root, id, "again"); err != nil {
+	if _, _, err := OverrideFinding(root, id, "again", ""); err != nil {
 		t.Fatal(err)
 	}
 	// The new override never recorded v's tree, so undoing it would not
@@ -436,7 +446,7 @@ func TestAnOverrideStoredRelativeStillMatchesItsAbsoluteCitation(t *testing.T) {
 	if err := s.write("last.json", Record{Verdict: v}); err != nil {
 		t.Fatal(err)
 	}
-	o, _, err := OverrideFinding(root, f.ID, "reason")
+	o, _, err := OverrideFinding(root, f.ID, "reason", "")
 	if err != nil || o.Finding.Path != "change.txt" {
 		t.Fatalf("%+v %v", o, err)
 	}

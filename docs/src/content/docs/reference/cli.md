@@ -389,7 +389,7 @@ shown it with the reason and told not to raise it again, and a finding that
 repeats it, even reworded near the same lines, is listed under
 `review.overridden` and does not fail the check. `--undo <rv-id>` removes one (the overridden id, or a
 left-out finding's id) and withdraws the push approval of every tree that
-relied on it; `--list [--format json]` lists them with their reasons. See
+relied on it; `--list [--format json]` lists them with their reasons and categories. See
 [Override a review finding](/checks/false-positives/#override-a-review-finding).
 
 An override of a finding is also shared with the workspace, unless the
@@ -402,6 +402,7 @@ and, for what is sent,
 | Flag | Meaning |
 |---|---|
 | `--reason "..."` | why the finding does not hold; required to override, shown to later reviewers and, for a shared override, to the workspace |
+| `--category <c>` | what kind of override it is: `false-positive` (the finding is wrong), `defer` (real, put off) or `wont-fix` (real, will not be fixed); optional, any other value is refused. Goes with an `rv-` id, the whole review and `--propose`; `--accept` takes the proposal's. With [review tracking](/account/privacy/#review-tracking) it is recorded with the reason |
 | `--local` | with an `rv-` id: keep the override in this clone and send nothing, including a send of it that still waited; refused for an override the workspace already shares |
 | `--share <rv-id>` | share an override the clone already has, as it stands |
 | `--share --all` | share every override made in this clone that the workspace does not have, except those a member undid for the workspace; one that arrived from another workspace is shared by id |
@@ -431,9 +432,9 @@ only. Both forms are recorded locally, never on the service, so they accept
 `slopcop override --propose --reason "..."` is the same override for an agent
 that may not approve its own work: it checks that the latest review could be
 overridden for the current working tree, records a proposal with the reason
-beside the override log, and approves nothing. A person accepts the latest
+and its category beside the override log, and approves nothing. A person accepts the latest
 proposal with `slopcop override --accept`, which approves the tree as
-`--reason` would with the proposal's reason, and records on the override that
+`--reason` would with the proposal's reason and category, and records on the override that
 it was accepted from that proposal. It is refused when the working tree or the
 review changed since the proposal. When no check has run in the checkout, so
 nothing reviewed the working tree, `--reason` refuses and says so, and `--propose` records an unchecked proposal for the

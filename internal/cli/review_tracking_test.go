@@ -276,7 +276,7 @@ func TestFindingOverrideAndUndoReachATrackedCheck(t *testing.T) {
 	runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json")
 	id := checkedFindingID(t, repo)
 
-	if code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "does  not\nhold"); code != 0 {
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "does  not\nhold", "--category", "false-positive"); code != 0 {
 		t.Fatalf("override: %d %s", code, stderr)
 	}
 	if code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id); code != 0 {
@@ -286,10 +286,10 @@ func TestFindingOverrideAndUndoReachATrackedCheck(t *testing.T) {
 		t.Fatalf("dispositions = %d", got)
 	}
 	first, second := server.disposed[0], server.disposed[1]
-	if first["kind"] != "finding_overridden" || first["key"] != id || first["reason"] != "does not hold" {
+	if first["kind"] != "finding_overridden" || first["key"] != id || first["reason"] != "does not hold" || first["category"] != "false-positive" {
 		t.Fatalf("override = %v", first)
 	}
-	if second["kind"] != "finding_override_undone" || second["key"] != id {
+	if _, has := second["category"]; second["kind"] != "finding_override_undone" || second["key"] != id || has {
 		t.Fatalf("undo = %v", second)
 	}
 	if !strings.HasSuffix(server.paths[len(server.paths)-1], "/v1/check/"+trackedCheckID+"/review/dispositions") {
@@ -305,6 +305,58 @@ func TestWholeReviewOverrideReachesATrackedCheck(t *testing.T) {
 		t.Fatalf("override: %d %s %s", code, out, stderr)
 	}
 	if _, got := server.counts(); got != 1 || server.disposed[0]["kind"] != "overridden" || server.disposed[0]["reason"] != "accepted for now" {
+		t.Fatalf("dispositions = %v", server.disposed)
+	}
+	// Without --category the key is left out.
+	if _, has := server.disposed[0]["category"]; has {
+		t.Fatalf("dispositions = %v", server.disposed)
+	}
+	if origin := server.reports[0]["origin"]; origin != "cli" {
+		t.Fatalf("report origin = %v", origin)
+	}
+}
+
+func TestAcceptedProposalSendsItsCategory(t *testing.T) {
+	repo := trackedRepo(t, "findings")
+	server := newTrackingService(t, "findings", nil)
+	runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json")
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--propose", "--reason", "deferred to the backlog", "--category", "defer"); code != 0 {
+		t.Fatalf("propose: %d %s", code, stderr)
+	}
+	pending, err := review.PendingProposals(repo)
+	if err != nil || len(pending) != 1 || pending[0].Category != review.CategoryDefer {
+		t.Fatalf("pending = %+v, %v", pending, err)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--accept", "--category", "wont-fix"); code == 0 || !strings.Contains(stderr, "--accept takes the proposal's reason and category") {
+		t.Fatalf("accept with its own category: %d %s", code, stderr)
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--accept"); code != 0 {
+		t.Fatalf("accept: %d %s", code, stderr)
+	}
+	if _, got := server.counts(); got != 1 || server.disposed[0]["kind"] != "overridden" || server.disposed[0]["reason"] != "deferred to the backlog" || server.disposed[0]["category"] != "defer" {
+		t.Fatalf("dispositions = %v", server.disposed)
+	}
+}
+
+func TestOverrideRefusesAnUnknownCategory(t *testing.T) {
+	repo := trackedRepo(t, "findings")
+	server := newTrackingService(t, "findings", nil)
+	runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json")
+	id := checkedFindingID(t, repo)
+	for _, args := range [][]string{
+		{id, "--reason", "wrong", "--category", "False-Positive"},
+		{"--reason", "wrong", "--category", "nope"},
+		{"--propose", "--reason", "wrong", "--category", "wontfix"},
+	} {
+		code, _, stderr := runCLI(t, append([]string{"override", "--root", repo, "--service", server.URL}, args...)...)
+		if code == 0 || !strings.Contains(stderr, "use false-positive, defer, wont-fix") {
+			t.Errorf("%v: exit = %d, stderr = %q", args, code, stderr)
+		}
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--undo", id, "--category", "defer"); code == 0 || !strings.Contains(stderr, "--category goes with an override") {
+		t.Errorf("undo with a category: exit = %d, stderr = %q", code, stderr)
+	}
+	if _, got := server.counts(); got != 0 {
 		t.Fatalf("dispositions = %v", server.disposed)
 	}
 }

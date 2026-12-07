@@ -81,9 +81,9 @@ in every format, with the count and where the review findings are listed.
 Fix the real ones the change causes or makes worse and check again. A real
 one outside the change's scope is a follow-up to raise with the user; if they
 defer it, run
-`slopcop override <rv-id> --reason "real, out of scope; deferred to <issue>: ..."`.
+`slopcop override <rv-id> --reason "real, out of scope; deferred to <issue>: ..." --category defer`.
 For a wrong one, run
-`slopcop override <rv-id> --reason "..."` and check again: the reused review
+`slopcop override <rv-id> --reason "..." --category false-positive` and check again: the reused review
 leaves it out, so the check passes, and later reviews do not report it.
 `slopcop override --reason "..."` without an id approves this tree for push
 with all its findings, but does not change the exit code; `--fail-on never`

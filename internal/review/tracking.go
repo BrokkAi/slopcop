@@ -35,6 +35,11 @@ import (
 // reporting on. Every other value, absent included, means send nothing.
 const TrackingFindings = "findings"
 
+// ReportOriginCLI is Report.Origin for a check started from the slopcop
+// command line. The service also takes "mcp", for one started through an MCP
+// server, but nothing that runs the local reviewers starts from one yet.
+const ReportOriginCLI = "cli"
+
 // The service's bounds on a report.
 const (
 	maxReportReviewers = 8
@@ -65,10 +70,12 @@ type Report struct {
 	CLIVersion   string `json:"cliVersion"`
 	Mode         string `json:"mode"`
 	IntentSource string `json:"intentSource,omitempty"`
-	BaseTree     string `json:"baseTree"`
-	Tree         string `json:"tree"`
-	Reused       bool   `json:"reused"`
-	Status       Status `json:"status"`
+	// Origin is where the check was started: ReportOriginCLI.
+	Origin   string `json:"origin,omitempty"`
+	BaseTree string `json:"baseTree"`
+	Tree     string `json:"tree"`
+	Reused   bool   `json:"reused"`
+	Status   Status `json:"status"`
 	// Change groups the reviews of one branch, so the service can add up
 	// what a change's reviews cost: ChangeKey of the check's workspace and
 	// the branch that was checked out, never the branch's name. Empty on a
@@ -166,6 +173,7 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 		CLIVersion:   version,
 		Mode:         "both",
 		IntentSource: intentLabel(v.IntentSource),
+		Origin:       ReportOriginCLI,
 		BaseTree:     v.Capture.BaseTree,
 		// The tree the reviewers read, without any omitted large files.
 		Tree:   v.Capture.CheckedTree(),

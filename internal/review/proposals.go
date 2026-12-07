@@ -38,6 +38,9 @@ type Proposal struct {
 	// not inherit it either.
 	Record string `json:"record"`
 	Reason string `json:"reason"`
+	// Category is one of OverrideCategories, or "" when none was given. An
+	// accepted proposal is reported with it.
+	Category string `json:"category,omitempty"`
 	// Unchecked says no check, of either half, had run in the checkout when
 	// the proposal was made, so nothing reviewed Tree. It answers no review, so it has no
 	// ReviewTime, Findings or Record, and the first check retires it, as the
@@ -162,16 +165,19 @@ func findingIDs(v Verdict) []string {
 // reviewed currentTree, it records an unchecked proposal for that tree
 // instead, which a person may accept knowing that nothing checked it. It
 // approves nothing.
-func (s *Store) Propose(reason, currentTree string) (Proposal, error) {
+func (s *Store) Propose(reason, category, currentTree string) (Proposal, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return Proposal{}, errors.New("a proposed override requires a nonempty reason")
+	}
+	if err := CheckOverrideCategory(category); err != nil {
+		return Proposal{}, err
 	}
 	id := make([]byte, 4)
 	if _, err := rand.Read(id); err != nil {
 		return Proposal{}, err
 	}
-	p := Proposal{ID: "op-" + hex.EncodeToString(id), Time: time.Now().UTC(), Tree: currentTree, Reason: reason}
+	p := Proposal{ID: "op-" + hex.EncodeToString(id), Time: time.Now().UTC(), Tree: currentTree, Reason: reason, Category: category}
 	r, err := s.overridable(currentTree, true)
 	switch {
 	case errors.Is(err, ErrUnchecked):

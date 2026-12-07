@@ -963,8 +963,8 @@ exit `1`. JSON `exitReason` names what failed it, and stderr says so in every
 format, with the count and where the review findings are listed. Fix the real
 ones the change causes or makes worse and check again. A real one outside the
 change's scope is a follow-up to raise with the user; if they defer it,
-`slopcop override <rv-id> --reason "real, out of scope; deferred to <issue>: ..."`.
-For a wrong one, `slopcop override <rv-id> --reason "..."`
+`slopcop override <rv-id> --reason "real, out of scope; deferred to <issue>: ..." --category defer`.
+For a wrong one, `slopcop override <rv-id> --reason "..." --category false-positive`
 and check again: the reused review leaves it out and later reviews do not
 report it. `slopcop override --reason "..."` without an id approves the tree
 for push but does not change the exit code (an agent that may not run it
