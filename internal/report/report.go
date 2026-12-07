@@ -2392,8 +2392,9 @@ type reviewJSON struct {
 	IntentSource string `json:"intentSource"`
 	// LogDir is the local review's LogDir field.
 	LogDir string `json:"logDir"`
-	// Reviewers is the local review's Reviewers field.
-	Reviewers []review.Reviewer `json:"reviewers"`
+	// Reviewers is the local review's Reviewers field, each with how long
+	// it ran.
+	Reviewers []reviewerJSON `json:"reviewers"`
 	// Findings is what the reviewers reported, parsed from their replies,
 	// without the findings Overridden lists.
 	Findings []review.Finding `json:"findings"`
@@ -2421,6 +2422,19 @@ type reviewJSON struct {
 	// calls cost. It is left out when no reviewer was prompted, as in a
 	// reused review.
 	Cost *review.CostSummary `json:"cost,omitempty"`
+	// DurationMs is how long the review ran, in milliseconds. It is left out
+	// when no reviewer ran, as in a reused review.
+	DurationMs int64 `json:"durationMs,omitempty"`
+}
+
+// reviewerJSON is a reviewer as the report prints it.
+type reviewerJSON struct {
+	review.Reviewer
+	// DurationMs is how long the reviewer ran, in milliseconds: its own
+	// adapter's launch and its review, retry included, but not the wait while
+	// the other reviewers' adapters started; the review's DurationMs counts
+	// that. It is left out when the reviewer did not run in this check.
+	DurationMs int64 `json:"durationMs,omitempty"`
 }
 
 // status applies the combined status only when one was supplied.
@@ -2436,9 +2450,18 @@ func reviewValue(v *review.Verdict) *reviewJSON {
 	if v == nil {
 		return nil
 	}
-	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: v.Reviewers, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused, Cost: v.Cost()}
-	if result.Reviewers == nil {
-		result.Reviewers = []review.Reviewer{}
+	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: []reviewerJSON{}, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused, Cost: v.Cost()}
+	// A reused review ran nothing in this check: the times it keeps are the
+	// run it reuses.
+	if !v.Reused {
+		result.DurationMs = v.DurationMs
+	}
+	for _, r := range v.Reviewers {
+		entry := reviewerJSON{Reviewer: r}
+		if !v.Reused {
+			entry.DurationMs = v.DurationsMs[r.Name]
+		}
+		result.Reviewers = append(result.Reviewers, entry)
 	}
 	return result
 }

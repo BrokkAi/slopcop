@@ -291,6 +291,9 @@ type Verdict struct {
 	// is kept here rather than on Reviewer because the check's JSON report
 	// prints Reviewer as it is.
 	DurationsMs map[string]int64 `json:"durationsMs,omitempty"`
+	// DurationMs is how long the review ran, from its start until its
+	// reviewers were done; zero on a review that ran no reviewer.
+	DurationMs int64 `json:"durationMs,omitempty"`
 }
 
 // OverriddenFinding is a reported finding that matched a finding override.
