@@ -1011,7 +1011,7 @@ func TestAQueuedShareIsSentWithTheReasonTheOverrideHasNow(t *testing.T) {
 		t.Fatalf("queued = %+v", queued)
 	}
 	// A reason changed without the command is still the one sent.
-	if _, _, err := review.OverrideFinding(repo, id, "wrong, for a third reason"); err != nil {
+	if _, _, err := review.OverrideFinding(repo, id, "wrong, for a third reason", ""); err != nil {
 		t.Fatal(err)
 	}
 	server.seen()

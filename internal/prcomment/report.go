@@ -44,6 +44,9 @@ type Report struct {
 	// RepositoryFailOn is the repository's [check] fail_on, set when the
 	// checked tree or its base sets one.
 	RepositoryFailOn *service.RepositoryFailOn `json:"repositoryFailOn"`
+	// PullRequestOverlap is the service's note that the SlopCop GitHub App
+	// also started a static check of the pull request head.
+	PullRequestOverlap *service.PullRequestOverlap `json:"pullRequestOverlap"`
 }
 
 // Summary is the service's counts, plus the review's.

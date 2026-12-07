@@ -100,7 +100,7 @@ func startKimi(ctx context.Context, root string, trees reviewTrees, base []strin
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory: %w", err)
 	}
-	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-kimi-")
+	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-kimi-", readToolBounds)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the Kimi workspace: %w", err)
 	}

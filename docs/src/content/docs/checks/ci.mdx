@@ -264,7 +264,11 @@ and `sarif-file`.
 [Pull request checks](/checks/pull-requests/) from the SlopCop GitHub App need
 no workflow, and annotate static findings in **Files changed**. The action adds
 the LLM review, comments, and your own inputs. Running both checks each push
-twice.
+twice. When the App has started a static check of the same pull request
+commit by the time the workflow's check finishes, the job summary says so, with
+a link to the App's check when SlopCop gives one. The App check's page links
+the workflow run whichever started first. Nothing else changes, and the
+workflow's LLM review is separate from either static check.
 </Aside>
 
 ### Without the action

@@ -148,7 +148,7 @@ func startChat(ctx context.Context, root string, trees reviewTrees, argv []strin
 		for i, file := range files {
 			paths[i] = file.Path
 		}
-		if err = requireChangedFiles(ctx, root, trees, paths); err != nil {
+		if err = requireChangedFiles(ctx, root, trees, paths, chatagent.MaxChangedFile); err != nil {
 			return nil, err
 		}
 		// The review diff ignores the repository's attributes, so a binary
@@ -199,7 +199,7 @@ func requireTextChanges(ctx context.Context, root, other, tree string) error {
 		}
 		object, ok := objects[path]
 		if !ok {
-			return fmt.Errorf("%w: %q", errChangeNotExported, path)
+			return fmt.Errorf("%w: %q (it reads changed files up to %d MiB)", errChangeNotExported, path, chatagent.MaxChangedFile>>20)
 		}
 		data, err := gitx.Blob(ctx, root, object)
 		if err != nil {

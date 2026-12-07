@@ -389,7 +389,7 @@ shown it with the reason and told not to raise it again, and a finding that
 repeats it, even reworded near the same lines, is listed under
 `review.overridden` and does not fail the check. `--undo <rv-id>` removes one (the overridden id, or a
 left-out finding's id) and withdraws the push approval of every tree that
-relied on it; `--list [--format json]` lists them with their reasons. See
+relied on it; `--list [--format json]` lists them with their reasons and categories. See
 [Override a review finding](/checks/false-positives/#override-a-review-finding).
 
 An override of a finding is also shared with the workspace, unless the
@@ -402,6 +402,7 @@ and, for what is sent,
 | Flag | Meaning |
 |---|---|
 | `--reason "..."` | why the finding does not hold; required to override, shown to later reviewers and, for a shared override, to the workspace |
+| `--category <c>` | what kind of override it is: `false-positive` (the finding is wrong), `defer` (real, put off) or `wont-fix` (real, will not be fixed); optional, any other value is refused. Goes with an `rv-` id, the whole review and `--propose`; `--accept` takes the proposal's. With [review tracking](/account/privacy/#review-tracking) it is recorded with the reason |
 | `--local` | with an `rv-` id: keep the override in this clone and send nothing, including a send of it that still waited; refused for an override the workspace already shares |
 | `--share <rv-id>` | share an override the clone already has, as it stands |
 | `--share --all` | share every override made in this clone that the workspace does not have, except those a member undid for the workspace; one that arrived from another workspace is shared by id |
@@ -431,9 +432,9 @@ only. Both forms are recorded locally, never on the service, so they accept
 `slopcop override --propose --reason "..."` is the same override for an agent
 that may not approve its own work: it checks that the latest review could be
 overridden for the current working tree, records a proposal with the reason
-beside the override log, and approves nothing. A person accepts the latest
+and its category beside the override log, and approves nothing. A person accepts the latest
 proposal with `slopcop override --accept`, which approves the tree as
-`--reason` would with the proposal's reason, and records on the override that
+`--reason` would with the proposal's reason and category, and records on the override that
 it was accepted from that proposal. It is refused when the working tree or the
 review changed since the proposal. When no check has run in the checkout, so
 nothing reviewed the working tree, `--reason` refuses and says so, and `--propose` records an unchecked proposal for the
@@ -519,10 +520,13 @@ push whose words do not say what it sends (no refspec, a bare commit id with
 no destination, `:`, `--all`, `--mirror`, a force or `+`, a glob, a variable,
 a `-c` setting) is judged on HEAD's tree, as before. So is every push on a
 line with any command other than pushes, `cd`, filters of their output such
-as `tail`, and a plain `git tag <name>` at `HEAD` or a full commit id (`git tag
-v1.2.3 && git push origin v1.2.3`), whose new tag is judged on the commit it
-will name: the gate reads refs before the line runs, and any other command
-beside the push (`git tag -f v1 HEAD && git push origin v1`) may move them. A
+as `tail`, and a plain `git tag <name>` at `HEAD` or a commit id, full or abbreviated (`git tag
+v1.2.3 4f2a91c && git push origin v1.2.3`), whose new tag is judged on the
+commit it will name: the gate reads refs before the line runs, and any other
+command beside the push (`git tag -f v1 HEAD && git push origin v1`) may move
+them. A branch name as the start point (`git tag v1.2.3 origin/main`) is
+judged on HEAD's tree too, since a push on the line may move it, and an
+abbreviated id is refused when the line also makes a tag of that name. A
 remote given as a URL or path is not looked up, and a remote that does not
 answer counts as not having the commit, so each source pushed to it needs a
 check.
@@ -638,7 +642,9 @@ The token comes from `GITHUB_TOKEN` (or `GH_TOKEN`) and needs
 fork, nothing is written to the pull request. In GitHub Actions the summary
 also goes to the job summary, and the step's outputs carry `status`,
 `exit-reason`, `static-findings`, `review-findings`, `headline` and
-`summary-url`. It exits `0` whatever the check found: the check's exit code is
+`summary-url`. When the SlopCop GitHub App had started a static check of the
+pull request's head by the time the check finished, the job summary says so,
+with a link to the App's check when the report has one; the comments do not. It exits `0` whatever the check found: the check's exit code is
 the gate. The [GitHub Action](/checks/ci/) runs it for you.
 
 ## `slopcop update`
@@ -687,6 +693,7 @@ Print the version. A release binary prints its tag; a plain `go install` prints
 | `GROK_SESSION_ID`, `GROK_HOME` | set by Grok; the same |
 | `KIMI_CODE_HOME` | Kimi Code's data directory, read by its Stop hook |
 | `COPILOT_AGENT_SESSION_ID`, `COPILOT_HOME` | set by Copilot CLI or you; name the session the CLI reads model attribution from, and where its hooks are installed |
+| `GITHUB_ACTIONS`, `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH`, `GITHUB_RUN_ID` | set by GitHub Actions; in a `pull_request` or `pull_request_target` run of the checked repository, a check names the pull request and its head commit to the service |
 | `CURSOR_PROJECT_DIR` | set by the Grok Build desktop app (formerly Cursor) for its hooks; the Stop hook checks there when the payload names no workspace root |
 
 See [Configuration](/reference/configuration/) for precedence and the files

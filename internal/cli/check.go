@@ -257,6 +257,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	attr := attribution.Detect(prepared.repoRoot)
 	prepared.request.Attribution = attr
 	prepared.request.LocalReview = localReviewPlan(mode, fallback, configuredReviewers(cfg), version)
+	prepared.request.Workflow = workflowOfCheck(prepared.request.RepoURL)
 	// Whether the workspace lets the check run at all is settled before the
 	// reviewers start, so a refused check neither spends reviewer time nor
 	// reports a review beside its refusal.
@@ -1307,10 +1308,21 @@ func repositoryName(repoURL string) string {
 func sendCheck(ctx context.Context, client *service.Client, request *service.Request, verbose io.Writer) (service.Response, error) {
 	response, err := client.Check(ctx, *request)
 	var rejected *service.Error
+	if request.Workflow != nil && errors.As(err, &rejected) && refusedField(rejected) {
+		// A service from before workflow refuses the unknown field, so the
+		// check is sent again without it. It goes first, as the newest
+		// field; the older fields' fallbacks below see the next answer.
+		if verbose != nil {
+			fmt.Fprintln(verbose, "slopcop: the service refused the request; sending the check again without the workflow's pull request")
+		}
+		request.Workflow = nil
+		response, err = client.Check(ctx, *request)
+		rejected = nil
+	}
 	if request.LocalReview != nil && errors.As(err, &rejected) && refusedField(rejected) {
 		// A service from before localReview refuses the unknown field, so
-		// the check is sent again without it. It goes first, as the newest
-		// field: a service that knows include or attribution keeps them. A
+		// the check is sent again without it. It goes before the older
+		// fields: a service that knows include or attribution keeps them. A
 		// request refused for another reason is refused again, and the
 		// older fields' fallbacks below then see that answer.
 		if verbose != nil {

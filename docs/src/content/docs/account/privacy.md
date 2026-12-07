@@ -45,6 +45,17 @@ sidebar:
 sent: the endpoint, the base commit, how many files and bytes the patch holds,
 the fail-on level and any attribution. It does not print the patch.
 
+## What a pull request workflow adds
+
+Run in a GitHub Actions `pull_request` or `pull_request_target` workflow of
+the checked repository, a check also sends the pull request's number and its
+head commit, read from the workflow's event, and the workflow run's id when
+GitHub sets `GITHUB_RUN_ID`. SlopCop
+uses them only to note when the SlopCop GitHub App also started a static check
+of that commit: in the workflow's job summary, and on the App check's page,
+which links the workflow run. Run anywhere else, a check sends none
+of it.
+
 ## What an agent session adds
 
 Run by Claude Code or Codex, a check also sends which models wrote the change:
@@ -236,8 +247,8 @@ With tracking on, after printing the report the CLI sends the service, for that
 check:
 
 - **About the run:** the CLI version, the mode, a label for where the intent came
-  from (never the intent), the base and reviewed tree ids, and whether the review
-  was reused. For each reviewer: its position, family, adapter and version,
+  from (never the intent), where the check was started (`cli`, the command
+  line), the base and reviewed tree ids, and whether the review was reused. For each reviewer: its position, family, adapter and version,
   model, effort, status, duration, how well its reply followed the format, and
   how many findings it reported, including how many a standing finding override
   left out.
@@ -280,7 +291,7 @@ check:
   prose can quote either. A finding that cites no place is sent with only its
   `rv-` id, priority and category tag, and no text.
 - **Later commands:** `slopcop override` of a finding or a whole review, with your
-  reason, and `--undo`. An override of a finding made with `--local` is not
+  reason and its `--category` when you gave one, and `--undo`. An override of a finding made with `--local` is not
   sent.
 
 **Never sent:** the review prompt, the diff, the intent text, and the reviewers'

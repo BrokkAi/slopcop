@@ -18,8 +18,8 @@ import (
 )
 
 type overrideOptions struct {
-	root, reason, workspace, undo, format string
-	list, propose, accept, pending        bool
+	root, reason, category, workspace, undo, format string
+	list, propose, accept, pending                  bool
 	// local keeps the override in the clone; share and all publish overrides
 	// the clone already has.
 	local, share, all bool
@@ -30,15 +30,26 @@ type overrideOptions struct {
 func newOverrideCommand(serviceURL *string, version string) *cobra.Command {
 	opts := &overrideOptions{}
 	command := &cobra.Command{
-		Use:   "override [rv-id] --reason \"why\"",
+		Use:   "override [rv-id] --reason \"why\" [--category false-positive|defer|wont-fix]",
 		Short: "Accept local review findings that are wrong, with a recorded reason",
 		Long: `Accept local review findings that are wrong, with a reason. An override
 takes effect locally. An override of one finding is also shared with your
 workspace, unless the workspace turned that off or you pass --local. If the
 workspace turned on review tracking for the check that reported the finding,
-the override and its reason are also recorded on that check.
+the override, its reason and its category are also recorded on that check.
 
-  slopcop override <rv-id> --reason "why it does not hold" [--local]
+--category says what kind of answer the override is, beside the reason,
+which it never replaces:
+  false-positive  the finding is wrong
+  defer           the finding is true and put off, such as a real problem
+                  outside the change's scope that the user deferred
+  wont-fix        the finding is true and will not be fixed
+It is optional: an override without one works the same. An agent should
+always give one. It goes with an override of one finding, of the whole
+review, and with --propose, whose category --accept sends.
+
+  slopcop override <rv-id> --reason "why it does not hold" --category false-positive [--local]
+  slopcop override <rv-id> --reason "real, out of scope; deferred to <issue>" --category defer
       Override one review finding, by the rv- id in review.findings. Later
       reviews in this clone, on any branch or worktree, do not report it
       again: reviewers are shown it with your reason and told not to raise
@@ -47,7 +58,8 @@ the override and its reason are also recorded on that check.
       'slopcop check' again afterwards: while the code and reviewers are
       unchanged, a review every reviewer finished is reused, even after a
       new user message, and leaves the finding out. Use this for a false
-      positive that keeps coming back.
+      positive that keeps coming back, or a real finding the user deferred.
+      Overriding the finding again replaces its reason and its category.
 
       The override is then shared with the workspace this checkout's checks
       run in: every member's later reviews of the repository leave the
@@ -68,7 +80,7 @@ the override and its reason are also recorded on that check.
       shares every override of the clone the workspace does not have,
       except those a member undid, which are shared again only by id.
 
-  slopcop override --reason "why the findings do not hold"
+  slopcop override --reason "why the findings do not hold" [--category ...]
       Accept every finding of the latest complete review, for the current
       working tree only, when the static check passed. The next change is
       reviewed afresh and its findings can come back.
@@ -78,7 +90,7 @@ the override and its reason are also recorded on that check.
       findings are accepted with it and no static finding blocks the push.
       Run the check again first: use this only for a run that keeps failing.
 
-  slopcop override --propose --reason "why the findings do not hold"
+  slopcop override --propose --reason "why the findings do not hold" --category false-positive
       For an agent: check that the latest review could be overridden as
       above, and record a proposal with the reason, without approving
       anything. A person then accepts it with one short command. When no
@@ -88,7 +100,7 @@ the override and its reason are also recorded on that check.
 
   slopcop override --accept [--root <checkout>]
       For a person: accept the latest proposed override, as the command
-      above would with its reason. It is refused when the working tree or
+      above would with its reason and category. It is refused when the working tree or
       the review changed since the proposal. The push gate's hook refuses it
       from an agent, so an agent cannot accept its own proposal; in Claude
       Code, type '! slopcop override --accept --root <checkout>' to run it
@@ -124,6 +136,7 @@ the override and its reason are also recorded on that check.
 	flags := command.Flags()
 	flags.StringVar(&opts.root, "root", ".", "repository path")
 	flags.StringVar(&opts.reason, "reason", "", "why the findings do not hold; later reviewers are shown it")
+	flags.StringVar(&opts.category, "category", "", "what kind of answer the override is: "+strings.Join(review.OverrideCategories, ", "))
 	flags.StringVar(&opts.undo, "undo", "", "undo the override of the review finding with this rv- id")
 	flags.BoolVar(&opts.list, "list", false, "list the clone's finding overrides")
 	flags.BoolVar(&opts.propose, "propose", false, "record a proposed override with --reason for a person to accept, approving nothing")
@@ -159,8 +172,14 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 	if opts.local && (len(args) == 0 || modes > 1 || opts.propose) {
 		return errors.New("--local goes with the override of one finding: slopcop override <rv-id> --reason \"...\" --local")
 	}
-	if opts.accept && opts.reason != "" {
-		return errors.New("--accept takes the proposal's reason; give no --reason, or run `slopcop override --reason \"...\"` to override with your own")
+	if opts.accept && (opts.reason != "" || opts.category != "") {
+		return errors.New("--accept takes the proposal's reason and category; give no --reason or --category, or run `slopcop override --reason \"...\"` to override with your own")
+	}
+	if opts.category != "" && (opts.undo != "" || opts.list || opts.pending) {
+		return errors.New("--category goes with an override: of an rv- id, of the whole review, or --propose")
+	}
+	if err := review.CheckOverrideCategory(opts.category); err != nil {
+		return err
 	}
 	if err := checkFormat(opts.format); err != nil {
 		return err
@@ -175,10 +194,10 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 	case opts.pending:
 		return listProposals(cmd.OutOrStdout(), repo, opts.format, acceptCommandFor(repo))
 	case opts.accept:
-		ref, reason, err := acceptProposal(cmd.OutOrStdout(), cmd.ErrOrStderr(), repo)
+		ref, p, err := acceptProposal(cmd.OutOrStdout(), cmd.ErrOrStderr(), repo)
 		if err == nil && ref != nil {
 			sendDispositions(cmd.Context(), serviceURL, version, []review.CheckRef{*ref}, service.ReviewDisposition{
-				Kind: service.DispositionReviewOverridden, Reason: review.DispositionReason(reason),
+				Kind: service.DispositionReviewOverridden, Reason: review.DispositionReason(p.Reason), Category: p.Category,
 			})
 		}
 		return err
@@ -198,14 +217,14 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		return errors.New("--reason is required: say why the findings do not hold; later reviewers are shown it")
 	}
 	if opts.propose {
-		return proposeOverride(cmd.OutOrStdout(), repo, opts.reason, acceptCommandFor(repo))
+		return proposeOverride(cmd.OutOrStdout(), repo, opts.reason, opts.category, acceptCommandFor(repo))
 	}
 	if len(args) > 0 {
 		id := strings.TrimSpace(args[0])
 		if opts.local && sharedAlready(repo, id) {
 			return fmt.Errorf("%s is shared with the workspace, so its reason is the workspace's and the next check would put it back: run the command without --local to change the reason for everyone, or `slopcop override --undo %s` first", id, id)
 		}
-		if err := overrideFinding(cmd.OutOrStdout(), repo, id, opts.reason); err != nil {
+		if err := overrideFinding(cmd.OutOrStdout(), repo, id, opts.reason, opts.category); err != nil {
 			return err
 		}
 		// --local sends nothing at all: not to the workspace's shared
@@ -222,7 +241,7 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		defer cancel()
 		if ref, ok := review.TrackedCheckOf(repo, id); ok {
 			sendDispositions(ctx, serviceURL, version, []review.CheckRef{ref}, service.ReviewDisposition{
-				Kind: service.DispositionFindingOverridden, Key: id, Reason: review.DispositionReason(opts.reason),
+				Kind: service.DispositionFindingOverridden, Key: id, Reason: review.DispositionReason(opts.reason), Category: opts.category,
 			})
 		}
 		shareAfterOverride(ctx, cmd.OutOrStdout(), opts, serviceURL, version, repo, id)
@@ -234,7 +253,7 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 	}
 	if ref != nil {
 		sendDispositions(cmd.Context(), serviceURL, version, []review.CheckRef{*ref}, service.ReviewDisposition{
-			Kind: service.DispositionReviewOverridden, Reason: review.DispositionReason(opts.reason),
+			Kind: service.DispositionReviewOverridden, Reason: review.DispositionReason(opts.reason), Category: opts.category,
 		})
 	}
 	return nil
@@ -263,11 +282,11 @@ func checkReviewFindingID(id string) error {
 }
 
 // overrideFinding overrides one review finding for later reviews.
-func overrideFinding(out io.Writer, repo, id, reason string) error {
+func overrideFinding(out io.Writer, repo, id, reason, category string) error {
 	if err := checkReviewFindingID(id); err != nil {
 		return err
 	}
-	override, added, err := review.OverrideFinding(repo, id, reason)
+	override, added, err := review.OverrideFinding(repo, id, reason, category)
 	if err != nil {
 		return err
 	}
@@ -300,7 +319,7 @@ func undoFindingOverride(out io.Writer, repo, id string) (*review.FindingOverrid
 
 // runShareOverrides is `slopcop override --share`.
 func runShareOverrides(cmd *cobra.Command, opts *overrideOptions, args []string, serviceURL, version string) error {
-	if opts.undo != "" || opts.list || opts.propose || opts.accept || opts.pending || opts.local || opts.reason != "" {
+	if opts.undo != "" || opts.list || opts.propose || opts.accept || opts.pending || opts.local || opts.reason != "" || opts.category != "" {
 		return errors.New("--share takes an rv- id or --all, and nothing else: it shares an override as it stands")
 	}
 	if opts.all == (len(args) > 0) {
@@ -408,7 +427,7 @@ func listFindingOverrides(out io.Writer, repo, format string) error {
 	}
 	fmt.Fprintf(out, "slopcop: %d review %s overridden in this clone\n", len(newest), noun)
 	for _, o := range newest {
-		fmt.Fprintf(out, "  %s (%s)\n    Reason: %s\n", report.ReviewFindingLine(o.Finding), overrideProvenance(o), report.Printable(o.Reason))
+		fmt.Fprintf(out, "  %s (%s)\n    Reason: %s\n", report.ReviewFindingLine(o.Finding), overrideProvenance(o), reasonLine(o.Reason, o.Category))
 	}
 	undo := "slopcop: undo one with `slopcop override --undo <id>`"
 	if slices.ContainsFunc(newest, func(o review.FindingOverride) bool { return overrideScope(o) == scopeShared }) {
@@ -493,13 +512,13 @@ const acceptCommand = "slopcop override --accept"
 
 // proposeOverride records a proposed override of the latest review for the
 // working tree, for a person to accept.
-func proposeOverride(out io.Writer, repo, reason, accept string) error {
+func proposeOverride(out io.Writer, repo, reason, category, accept string) error {
 	store, tree, err := openOverrideStore(repo)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	p, err := store.Propose(reason, tree)
+	p, err := store.Propose(reason, category, tree)
 	if err != nil {
 		return err
 	}
@@ -510,7 +529,7 @@ func proposeOverride(out io.Writer, repo, reason, accept string) error {
 	fmt.Fprintf(out, "slopcop: proposed override %s %s; nothing is approved until a person accepts it.\n"+
 		"  Reason: %s\n"+
 		"slopcop: ask the user to accept it by running `%s` (in Claude Code: `! %s`, as written, never after `cd ... &&`); you cannot run it yourself.\n",
-		p.ID, what, report.Printable(p.Reason), accept, accept)
+		p.ID, what, reasonLine(p.Reason, p.Category), accept, accept)
 	return nil
 }
 
@@ -566,32 +585,32 @@ func (e codedError) Error() string { return e.err.Error() }
 func (e codedError) Unwrap() error { return e.err }
 
 // acceptProposal accepts the latest proposed override, and returns the
-// tracked check its review ran beside, if any, and its reason. On success it
+// tracked check its review ran beside, if any, and the proposal. On success it
 // ends with one line on errOut that says what is now approved; any refusal
 // is a codedError naming the outcome.
-func acceptProposal(out, errOut io.Writer, repo string) (*review.CheckRef, string, error) {
+func acceptProposal(out, errOut io.Writer, repo string) (*review.CheckRef, review.Proposal, error) {
 	store, tree, err := openOverrideStore(repo)
 	if err != nil {
-		return nil, "", err
+		return nil, review.Proposal{}, err
 	}
 	defer store.Close()
 	p, err := store.Accept(tree)
 	if err != nil {
-		return nil, "", acceptRefusal(repo, err)
+		return nil, review.Proposal{}, acceptRefusal(repo, err)
 	}
-	fmt.Fprintf(out, "slopcop: accepted proposed override %s (proposed %s)\n  Reason: %s\n", p.ID, p.Time.UTC().Format("2006-01-02 15:04 UTC"), report.Printable(p.Reason))
+	fmt.Fprintf(out, "slopcop: accepted proposed override %s (proposed %s)\n  Reason: %s\n", p.ID, p.Time.UTC().Format("2006-01-02 15:04 UTC"), reasonLine(p.Reason, p.Category))
 	var ref *review.CheckRef
 	if p.Unchecked {
 		gitDir, err := gitx.Run(repo, "rev-parse", "--absolute-git-dir")
 		if err != nil {
-			return nil, "", err
+			return nil, review.Proposal{}, err
 		}
 		fmt.Fprintf(out, "slopcop: approved tree %s with no slopcop check; this is recorded with the reason in %s\n", tree, filepath.Join(gitDir, "slopcop", "overrides.jsonl"))
 	} else if ref, err = reportOverride(out, store, repo, tree); err != nil {
-		return nil, "", err
+		return nil, review.Proposal{}, err
 	}
 	fmt.Fprintln(errOut, acceptedLine(repo, p.ID, tree))
-	return ref, p.Reason, nil
+	return ref, p, nil
 }
 
 // acceptedLine is the closing line of a successful accept: what is approved,
@@ -691,8 +710,16 @@ func listProposals(out io.Writer, repo, format, accept string) error {
 		if p.Unchecked {
 			about = "no check ran"
 		}
-		fmt.Fprintf(out, "%s for tree %s (proposed %s, %s)\n  Reason: %s\n", p.ID, p.Tree, p.Time.UTC().Format("2006-01-02 15:04 UTC"), about, report.Printable(p.Reason))
+		fmt.Fprintf(out, "%s for tree %s (proposed %s, %s)\n  Reason: %s\n", p.ID, p.Tree, p.Time.UTC().Format("2006-01-02 15:04 UTC"), about, reasonLine(p.Reason, p.Category))
 	}
 	fmt.Fprintf(out, "slopcop: accept the latest with `%s`\n", accept)
 	return nil
+}
+
+// reasonLine is an override's reason as listed, with its category, if any.
+func reasonLine(reason, category string) string {
+	if category == "" {
+		return report.Printable(reason)
+	}
+	return report.Printable(reason) + " [" + category + "]"
 }

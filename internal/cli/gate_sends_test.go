@@ -88,9 +88,12 @@ func TestReadTagCreate(t *testing.T) {
 		{args: []string{"tag", "v1", "HEAD~1"}},
 		{args: []string{"tag", "v1", "origin/master"}},
 		{args: []string{"tag", "v1", sha, "extra"}},
-		// An abbreviated id may name a tag the line makes first.
-		{args: []string{"tag", "v1", "cafe"}},
-		{args: []string{"tag", "v1", sha[:12]}},
+		// An abbreviated id is read, and judged where it names one
+		// commit and no tag the line makes.
+		{args: []string{"tag", "v1", "cafe"}, name: "v1", rev: "cafe"},
+		{args: []string{"tag", "v1", sha[:7]}, name: "v1", rev: sha[:7]},
+		{args: []string{"tag", "v1", "caf"}},
+		{args: []string{"tag", "v1", "cafe~1"}},
 		{args: []string{"-C", "../x", "tag", "v1"}},
 		{args: []string{"push", "origin", "v1"}},
 	} {
@@ -141,7 +144,7 @@ func sendsRepo(t *testing.T) (repo, c1, c3, c3Tree string) {
 // commit the remote already has passes, and a tag of an unpushed commit
 // needs that commit's tree checked.
 func TestGateJudgesWhatAPushSends(t *testing.T) {
-	repo, _, c3, c3Tree := sendsRepo(t)
+	repo, c1, c3, c3Tree := sendsRepo(t)
 	headTree := gitAt(t, repo, "rev-parse", "HEAD^{tree}")
 	// Another checkout of the same repository, on the unpushed commit.
 	other := filepath.Join(t.TempDir(), "other")
@@ -177,8 +180,15 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		{"git tag v3 main && git push origin v3", true, []string{"HEAD's tree " + headTree}},
 		{"git tag v3 > .git/refs/tags/v1 && git push origin v1", true, []string{"HEAD's tree " + headTree}},
 		// A start point the gate cannot pin down blocks, whatever HEAD.
-		{"git tag v3 " + strings.Repeat("0", 40) + " && git push origin v3", true, []string{"the tag v3", "names no commit here"}},
-		{"git tag v3 " + strings.Repeat("a", 64) + " && git push origin v3", true, []string{"the tag v3", "not a full commit id"}},
+		{"git tag v3 " + strings.Repeat("0", 40) + " && git push origin v3", true, []string{"the tag v3", "names no single commit here"}},
+		{"git tag v3 " + strings.Repeat("a", 64) + " && git push origin v3", true, []string{"the tag v3", "names no single commit here"}},
+		// An abbreviated id, as a release is usually tagged, is read as
+		// git tag will read it,
+		{"git tag v3 " + c1[:7] + " && git push origin v3 2>&1 | tail -3", false, nil},
+		{"git tag v3 " + c3[:7] + " && git push origin v3", true, []string{"the tag v3 this line makes", "tree " + c3Tree}},
+		// unless a tag the line makes may take its name.
+		{"git tag v3 " + c1[:7] + " && git tag " + c1[:7] + " " + c3 + " && git push origin v3", true, []string{"the tag v3", "also makes a tag named " + c1[:7]}},
+		{"git tag " + c1[:7] + "; git tag v3 " + c1[:7] + " && git push origin v3", true, []string{"also makes a tag named " + c1[:7]}},
 		{"git push origin v1 && git push", true, []string{"HEAD's tree " + headTree}},
 		{"git push origin refs/tags/v2", true, []string{"sends refs/tags/v2", "tree " + c3Tree, "not HEAD"}},
 		{"git push origin v1 v2", true, []string{"sends v2"}},
@@ -273,8 +283,8 @@ func TestGateSaysWhyItJudgedHead(t *testing.T) {
 		says    []string
 		lacks   []string
 	}{
-		{"git tag v3 " + c1[:7] + " && git push origin v3", []string{"HEAD's tree " + headTree, why, "also runs git tag,", "full commit id"}, nil},
-		{"git push origin v1 2>&1 | tail -2; sleep 5; gh run list --limit 1", []string{why, "also runs sleep, gh,", "Run the push as its own command"}, []string{"full commit id"}},
+		{"git tag v3 master && git push origin v3", []string{"HEAD's tree " + headTree, why, "also runs git tag,", "not a branch name"}, nil},
+		{"git push origin v1 2>&1 | tail -2; sleep 5; gh run list --limit 1", []string{why, "also runs sleep, gh,", "Run the push as its own command"}, []string{"not a branch name"}},
 		{"make release && git push origin v1", []string{why, "also runs make,"}, nil},
 		// A push that names nothing is judged on HEAD whatever runs
 		// beside it, so there is nothing to explain.
@@ -298,7 +308,7 @@ func TestGateSaysWhyItJudgedHead(t *testing.T) {
 		}
 	}
 	// The same release tag, pushed as the hint says, passes.
-	for _, command := range []string{"git tag v3 " + c1 + " && git push origin v3", "git push origin v1 2>&1 | tail -2"} {
+	for _, command := range []string{"git tag v3 " + c1[:7] + " && git push origin v3", "git push origin v1 2>&1 | tail -2"} {
 		if blocked, stderr := runGateHook(t, repo, command); blocked {
 			t.Errorf("%q: blocked: %s", command, stderr)
 		}
@@ -312,7 +322,8 @@ func TestBesidePushes(t *testing.T) {
 	}{
 		{"git push origin v1", nil},
 		{"cd x && git tag v1 && git push origin v1 2>&1 | tail -3", nil},
-		{"git tag v1 abc1234 && git push origin v1", []string{"git tag"}},
+		{"git tag v1 abc1234 && git push origin v1", nil},
+		{"git tag v1 origin/main && git push origin v1", []string{"git tag"}},
 		{"git tag -f v1 && git fetch && git push origin v1; sleep 2; sleep 3", []string{"git tag", "git fetch", "sleep"}},
 		{"X=1 git push origin v1", []string{"a command the shell expands or sets variables for"}},
 		{"cat a > .git/refs/tags/v1 && git push origin v1", []string{"cat"}},

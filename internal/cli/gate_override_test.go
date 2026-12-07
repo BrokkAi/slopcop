@@ -18,6 +18,7 @@ func TestOverrideBeforePushShapes(t *testing.T) {
 	}{
 		{"git push", noOverride},
 		{`slopcop override --reason "wrong" && git push`, overrideThenPush},
+		{`slopcop override --reason "wrong" --category false-positive && git push`, overrideThenPush},
 		{`slopcop override --reason=wrong && git push origin HEAD`, overrideThenPush},
 		{`slopcop override -w SlopCop --reason 'wrong' --format json && git push && gh pr create --fill`, overrideThenPush},
 		{`/usr/local/bin/slopcop override --reason "a; b && git push" && git push`, overrideThenPush},

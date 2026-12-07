@@ -669,7 +669,7 @@ Other bounds in the report:
   larger (`near`), approaching the 1 MiB at which checks cover a file only in
   part (`limit`): over it, several analyzer rules skip a file, and reviewers
   that work from an export of the change read it only when the change touches
-  it (up to 8 MiB). `files` names at most ten, those the change touches first
+  it (up to 8 MiB, or 64 MiB for Codex). `files` names at most ten, those the change touches first
   (`changed: true`), each with `path`, `bytes` and `over`; `total`, `changed`
   and `over` count them all. It is advice, not a
   failure. Tell the user which files are near or over the limit. Don't split
@@ -770,10 +770,10 @@ them; offer a separate branch or pull request when it is large or the change
 is already under review. When they want it tracked, open the issue only with
 their go-ahead, and override that finding by its id with a reason that says
 where (`slopcop override <rv-id> --reason "real, out of scope; deferred to
-<issue>: ..."`), so the tree can be approved. Never use the whole-review
+<issue>: ..." --category defer`), so the tree can be approved. Never use the whole-review
 `slopcop override --reason` for this: it would also accept any in-scope
 finding still open. A finding they choose to leave gets the same override with the
-reason they gave. The override holds in this clone until undone, so run
+reason they gave and `--category wont-fix`. The override holds in this clone until undone, so run
 `slopcop override --undo <rv-id>` when you take up the follow-up. Never defer
 a bug in what the change adds, or a P0 or P1 or security problem the change
 causes or makes worse.
@@ -865,15 +865,22 @@ finished or failed. An override of one finding is shared with the workspace
 review tracking. Then the CLI reports each finding's location, title, message
 and tags, which reviewers ran, how they ended and what each used (token counts,
 the cost its adapter reported and how its login pays), a hash that names the
-branch, and each override with its reason, to the check's workspace. The
+branch, that the check was started from the command line, and each override
+with its reason and category, to the check's workspace. The
 prompt, the diff, the intent text, the branch name and reviewer transcripts
 are never sent, and a failed report never changes a check.
 
 `slopcop override` takes effect locally. Pass it the `-w` you passed to
 `check`. It has two forms.
 
+Give every override a `--category` beside its reason, which it never
+replaces: `false-positive` when the finding is wrong, `defer` when it is real
+and the user put it off (out of scope, tracked in an issue), and `wont-fix`
+when it is real and the user decided not to fix it. A workspace that tracks
+reviews is told it with the reason. Any other value is refused.
+
 **One wrong finding: `slopcop override <rv-id> --reason "why it does not
-hold"`.** Use this for a review finding that is demonstrably wrong, by the
+hold" --category false-positive`.** Use this for a review finding that is demonstrably wrong, by the
 `id` from `review.findings`. Then run the same `slopcop check` again: while the
 code and reviewers are unchanged, a review every reviewer finished is reused,
 even after a new user message, without running the reviewers, and the finding
@@ -883,7 +890,7 @@ worktree. Later reviewers are shown the finding with your reason and told not
 to raise it again, and a finding that repeats it, even reworded near the same
 lines, goes to `review.overridden` with `overrideId` set to the id you
 overrode. Write the reason for the reviewers: say why the finding does not
-hold. Overriding the same id again replaces the reason.
+hold. Overriding the same id again replaces the reason and the category.
 
 If the check reviews again instead (`review.reused` is `false`: the code,
 the reviewers or the slopcop release changed), the reviewers are shown the
@@ -940,7 +947,8 @@ different problem, fix it. Edit those lines and the findings can come back.
 Prefer overriding the one wrong finding.
 
 **Propose it for the user to accept: `slopcop override --propose --reason
-"concrete explanation"`.** When a permission check refuses
+"concrete explanation" --category false-positive`.** The accepted override
+carries the category you proposed. When a permission check refuses
 `slopcop override --reason` (Claude Code's auto mode does), or the user wants
 to approve overrides themselves, propose the whole-review override instead. It
 checks that the override could be accepted now, records it with the reason, and
@@ -1018,9 +1026,10 @@ checked. This covers `git tag vX.Y.Z && git push origin vX.Y.Z` and
 `git push --tags origin`; to tag a release, use one of those forms rather than
 checking the unchanged tree, since a check with no change approves nothing.
 Keep the line to the tag and the push (a `cd` or an output filter such as
-`| tail` may join them), and give `git tag` HEAD or the full commit id: any
-other command on the line, or an abbreviated id, makes the gate judge HEAD's
-tree instead, and the block says so.
+`| tail` may join them), and give `git tag` HEAD or a commit id, full or
+abbreviated (`git tag v1.2.3 4f2a91c && git push origin v1.2.3`): any other
+command on the line, or a branch name such as `origin/main`, makes the gate
+judge HEAD's tree instead, and the block says so.
 
 Run `slopcop init` once to install user-level skills, static Stop hooks, and
 push gates for Claude Code, Codex, Grok, Copilot CLI, the Grok Build desktop app (formerly Cursor), and OpenCode. A check updates existing skill

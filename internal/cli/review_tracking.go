@@ -55,12 +55,33 @@ func reviewCheckRef(mode string, static staticOutcome, client *service.Client) *
 // from the repository itself, since a fork's branch name, such as main, is
 // another branch here.
 func pullRequestOfCheck(path, repoURL string) (number int, headBranch string) {
-	if path == "" || repoURL == "" {
+	event, ok := pullRequestEventOf(path, repoURL)
+	if !ok {
 		return 0, ""
+	}
+	return event.number, event.headBranch
+}
+
+// pullRequestEvent is what a workflow event payload says of the checked
+// repository's pull request.
+type pullRequestEvent struct {
+	number int
+	// headBranch is the head branch, for a pull request from the repository
+	// itself only.
+	headBranch string
+	// headSHA is the pull request's head commit as the payload names it.
+	headSHA string
+}
+
+// pullRequestEventOf reads the event payload at path, and is false unless it
+// holds a pull request of the repository repoURL names.
+func pullRequestEventOf(path, repoURL string) (pullRequestEvent, bool) {
+	if path == "" || repoURL == "" {
+		return pullRequestEvent{}, false
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return 0, ""
+		return pullRequestEvent{}, false
 	}
 	type repository struct {
 		HTMLURL string `json:"html_url"`
@@ -71,24 +92,26 @@ func pullRequestOfCheck(path, repoURL string) (number int, headBranch string) {
 			Number int `json:"number"`
 			Head   struct {
 				Ref  string     `json:"ref"`
+				SHA  string     `json:"sha"`
 				Repo repository `json:"repo"`
 			} `json:"head"`
 		} `json:"pull_request"`
 	}
 	if json.Unmarshal(data, &event) != nil || event.PullRequest == nil || event.PullRequest.Number <= 0 {
-		return 0, ""
+		return pullRequestEvent{}, false
 	}
 	same := func(r repository) bool {
 		url, err := gitx.CanonicalRepoURL(r.HTMLURL)
 		return err == nil && strings.EqualFold(url, repoURL)
 	}
 	if !same(event.Repository) {
-		return 0, ""
+		return pullRequestEvent{}, false
 	}
+	found := pullRequestEvent{number: event.PullRequest.Number, headSHA: event.PullRequest.Head.SHA}
 	if same(event.PullRequest.Head.Repo) {
-		headBranch = event.PullRequest.Head.Ref
+		found.headBranch = event.PullRequest.Head.Ref
 	}
-	return event.PullRequest.Number, headBranch
+	return found, true
 }
 
 // firstWorkspaceID is the first candidate that is a workspace id, or "".

@@ -117,6 +117,16 @@ and `opus`, dsh for `flash`) between reviewers and fallbacks, so one outage or e
 not fail every check. Adapter command overrides
 are keyed by adapter at `review.adapters.<codex|dsh|claude|copilot|antigravity|kimi|grok|opencode|openrouter>.command`.
 
+A Codex reviewer (`terra` and `sol`, unless `review.provider` is `copilot`)
+reviews a temporary copy of the checked tree and its per-file patches, outside
+the checkout. The copy has no `.git` and leaves out unchanged files over 1 MiB.
+It keeps a changed file up to 64 MiB, because Codex reads files with shell
+commands and pages through a large one. A copy over 1 GiB fails the reviewer,
+and so does a change that adds or edits a larger file, a file's patch over 128
+MiB, or a changed path the copy cannot hold safely.
+Reviewers that read through their agent's read tool (Gemini, Kimi, Grok, Ollama
+and OpenRouter) keep a changed file only up to 8 MiB; see their sections below.
+
 dsh reads `DEEPSEEK_API_KEY`. To keep the DeepSeek key in a file instead, run:
 
 ```bash

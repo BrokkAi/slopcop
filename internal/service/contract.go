@@ -76,6 +76,42 @@ type Request struct {
 	// is advisory, like Attribution. A service from before it refuses a
 	// request that carries it, and the check is then sent again without it.
 	LocalReview *LocalReview `json:"localReview,omitempty"`
+	// Workflow names the pull request a CI workflow is checking, so the
+	// service can say when the SlopCop GitHub App also started a check of
+	// its head. It is advisory, like Attribution. A service from before it
+	// refuses a request that carries it, and the check is then sent again
+	// without it.
+	Workflow *Workflow `json:"workflow,omitempty"`
+}
+
+// WorkflowGitHubActions is the only Workflow.Provider the service knows.
+const WorkflowGitHubActions = "github_actions"
+
+// Workflow is the pull request a CI workflow's check is for. All of it is
+// asserted by the client; the service matches it only against checks of the
+// same workspace and repository.
+type Workflow struct {
+	Provider    string `json:"provider"`
+	PullRequest int    `json:"pullRequest"`
+	// HeadCommit is the pull request's head commit, 40 hex digits: not the
+	// merge commit a pull_request workflow checks out.
+	HeadCommit string `json:"headCommit"`
+	// RunID is the workflow run, when known.
+	RunID int64 `json:"runId,omitempty"`
+}
+
+// PullRequestOverlap is the service's note that the SlopCop GitHub App also
+// started a static check of the pull request head a workflow's check named.
+// It is advisory: it changes no status, exit code or comment.
+type PullRequestOverlap struct {
+	PullRequest int    `json:"pullRequest"`
+	HeadCommit  string `json:"headCommit"`
+	AppCheckID  string `json:"appCheckId"`
+	// AppCheckURL is the App check's page, when the service knows its own
+	// address.
+	AppCheckURL string `json:"appCheckUrl,omitempty"`
+	// Message is the service's wording, to print as it is.
+	Message string `json:"message"`
 }
 
 // The modes and skip reasons a LocalReview names.
@@ -236,6 +272,10 @@ type Response struct {
 	// Credits is what funds the workspace's next checks. Nil for a workspace
 	// that is never charged for a check, and from a service from before it.
 	Credits *Credits `json:"credits,omitempty"`
+	// PullRequestOverlap is set when the request named a workflow's pull
+	// request head and the SlopCop GitHub App also started a static check
+	// of it. A service from before it, and every other check, omit it.
+	PullRequestOverlap *PullRequestOverlap `json:"pullRequestOverlap,omitempty"`
 }
 
 // Credits mirrors CheckCredits: the workspace's free checks and credits as

@@ -66,7 +66,7 @@ func filePatch(ctx context.Context, root, base, tree, path string, maxFile int64
 	if truncated {
 		return nil, fmt.Errorf("%w: %q (limit %d)", ErrPatchTruncated, path, maxFile)
 	}
-	if strings.Contains(string(data), "Binary files ") || strings.Contains(string(data), "GIT binary patch") {
+	if bytes.Contains(data, []byte("Binary files ")) || bytes.Contains(data, []byte("GIT binary patch")) {
 		changes, sizes, err := changedBinaries(root, diffBase, diffTree, path)
 		if err != nil {
 			return nil, err

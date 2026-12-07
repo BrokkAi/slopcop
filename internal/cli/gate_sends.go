@@ -51,8 +51,11 @@ var tagCreateFlags = map[string]bool{
 // commit id, and moves no ref that already exists, since without -f git tag
 // refuses an existing name. Anything else (a global option, -f, -d, a list,
 // any other start point, a word the shell expands) returns nil. The start
-// point is only HEAD or a full commit id, which no other command the gate
-// allows beside a push can move.
+// point is only HEAD or a commit id, full or abbreviated, which no other
+// command the gate allows beside a push can move, save a tag the line makes
+// under the same name (see gatePlannedTag). A branch or other ref name is not
+// read: a push on the line may move a remote-tracking branch such as
+// origin/main before git tag reads it.
 func readTagCreate(args argv) *plannedTag {
 	if slices.Contains(args.dyn, true) {
 		return nil
@@ -88,10 +91,11 @@ func readTagCreate(args argv) *plannedTag {
 		rev := positional[1]
 		switch {
 		case rev == "HEAD", rev == "@":
-		case fullCommitID.MatchString(rev):
-			// Only a full id: git reads an abbreviated one as a
-			// ref first, and a tag the line makes earlier may take
-			// its name (git tag cafe HEAD && git tag v1 cafe).
+		case commitID.MatchString(rev):
+			// A full or abbreviated id. git reads it as a ref
+			// first, and a tag the line makes may take its name
+			// (git tag cafe HEAD && git tag v1 cafe): gatePlannedTag
+			// refuses that, and reads any other the way git tag will.
 			tag.rev = rev
 		default:
 			return nil
@@ -115,10 +119,6 @@ func (t plannedTag) names(src string) bool {
 
 // commitID matches a word that may be an abbreviated or full commit id.
 var commitID = regexp.MustCompile(`^[0-9a-fA-F]{4,64}$`)
-
-// fullCommitID matches a full SHA-1 or SHA-256 commit id, which git reads
-// as an object id even where a ref has the same name.
-var fullCommitID = regexp.MustCompile(`^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$`)
 
 // pushValueOptions are git push options whose value is the next word.
 var pushValueOptions = map[string]bool{"-o": true, "--push-option": true}
@@ -268,7 +268,7 @@ func gateSends(root string, head bool, sends []pushSends, tags []plannedTag) err
 					continue
 				}
 				planned = true
-				if err := gatePlannedTag(armed, s.remote, t); err != nil {
+				if err := gatePlannedTag(armed, s.remote, t, tags); err != nil {
 					return err
 				}
 			}
@@ -327,8 +327,10 @@ func resolves(root, src string) bool {
 
 // gatePlannedTag judges the commit a tag made on the line will name: HEAD or
 // a commit id, read in the directory git tag runs in, which may be another
-// checkout of the same repository.
-func gatePlannedTag(root, remote string, t plannedTag) error {
+// checkout of the same repository. planned are all the tags the line makes:
+// git reads a commit id as a ref name first, so one of them named like the id
+// could change what it names by the time git tag runs.
+func gatePlannedTag(root, remote string, t plannedTag, planned []plannedTag) error {
 	// Where the gate cannot pin down the commit, it blocks rather than
 	// judge HEAD, which need not be what the tag names.
 	unsure := func(why string) error {
@@ -338,18 +340,19 @@ func gatePlannedTag(root, remote string, t plannedTag) error {
 		return unsure("it runs in a directory that depends on the shell")
 	}
 	if t.rev != "HEAD" {
-		// 40 hex digits abbreviate a SHA-256 id, which a tag the line
-		// makes first may shadow: only the repository's full length.
-		format, err := gitx.Run(t.dir, "rev-parse", "--show-object-format")
-		want := map[string]int{"sha1": 40, "sha256": 64}[format]
-		if err != nil || len(t.rev) != want {
-			return unsure(t.rev + " is not a full commit id in this repository")
+		for _, other := range planned {
+			if other.names(t.rev) {
+				return unsure("the line also makes a tag named " + other.name + ", which git may read " + t.rev + " as")
+			}
 		}
 	}
+	// Nothing else the gate allows on the line moves a ref, so git tag
+	// reads the id as rev-parse does now. An id that names no commit, or
+	// more than one, fails here as it will there.
 	out, err := gitx.RunBytes(t.dir, asPushed(), "rev-parse", "--verify", "--quiet", "--end-of-options", t.rev+"^{commit}")
 	commit := strings.TrimSpace(string(out))
 	if err != nil || commit == "" {
-		return unsure(t.rev + " names no commit here")
+		return unsure(t.rev + " names no single commit here")
 	}
 	return gateCommit(root, remote, "the tag "+t.name+" this line makes", commit)
 }
@@ -392,7 +395,7 @@ func gateAllTags(root, remote string, planned []plannedTag) error {
 		}
 	}
 	for _, t := range planned {
-		if err := gatePlannedTag(root, remote, t); err != nil {
+		if err := gatePlannedTag(root, remote, t, planned); err != nil {
 			return err
 		}
 	}
@@ -567,7 +570,7 @@ func headFallbackHint(command string, sends []pushSends) string {
 	}
 	hint := fmt.Sprintf("The gate judged HEAD's tree, not what the push sends, because this line also runs %s, which may move the refs the push names. Run the push as its own command: then a push of a commit the remote already has, such as a release tag of a merged commit, passes without a check", strings.Join(others, ", "))
 	if slices.Contains(others, "git tag") {
-		hint += ". A plain `git tag <name>` may go before it with &&, naming HEAD or the full commit id (an abbreviated id may name another ref)"
+		hint += ". A plain `git tag <name>` may go before it with &&, naming HEAD or a commit id, not a branch name"
 	}
 	return hint
 }

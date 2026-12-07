@@ -535,7 +535,7 @@ func TestKimiDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 	}
 	trace := filepath.Join(t.TempDir(), "trace")
 	v := Run(context.Background(), store, c, Options{Root: root, Settings: kimiSettings("clean", trace)})
-	if v.Status != StatusFailed || !strings.Contains(v.Reviewers[0].Error, "large.py") || !strings.Contains(v.Reviewers[0].Error, "over 8 MiB") {
+	if v.Status != StatusFailed || !strings.Contains(v.Reviewers[0].Error, "large.py") || !strings.Contains(v.Reviewers[0].Error, "up to 8 MiB") {
 		t.Fatalf("%+v", v)
 	}
 	if _, err := os.Stat(trace); !os.IsNotExist(err) {
