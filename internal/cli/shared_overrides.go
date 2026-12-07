@@ -327,6 +327,20 @@ func shareAfterOverride(ctx context.Context, out io.Writer, opts *overrideOption
 	// nothing to say about sharing.
 	target, _, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, opts.workspace, repoRoot, reviewReportTimeout)
 	if !ok {
+		// A share of it that still waits is sent later with this command's
+		// reason, and as made by who ran this command.
+		reason, actor := review.SharedReason(made.Reason), overrideActor(repoRoot)
+		_ = review.RewriteSharedShares(repoRoot, id, func(body []byte) []byte {
+			var request service.ShareReviewOverrideRequest
+			if reason == "" || json.Unmarshal(body, &request) != nil {
+				return body
+			}
+			request.Reason, request.Actor = reason, actor
+			if rewritten, err := json.Marshal(request); err == nil {
+				return rewritten
+			}
+			return body
+		})
 		return
 	}
 	outcome, _ := shareOverride(ctx, target, repoRoot, version, *made)

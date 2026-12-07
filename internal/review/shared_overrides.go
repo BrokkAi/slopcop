@@ -643,6 +643,23 @@ func DropSharedSharesOf(root, key string) (dropped int, err error) {
 	return dropQueued(root, func(s SharedSend) bool { return s.Key == key && s.Kind == SendShare })
 }
 
+// RewriteSharedShares replaces the body of every queued share of an
+// override, to any place, with what rewrite makes of it.
+func RewriteSharedShares(root, key string, rewrite func(body []byte) []byte) error {
+	waits := func(s SharedSend) bool { return s.Key == key && s.Kind == SendShare }
+	if !slices.ContainsFunc(QueuedSharedSends(root), waits) {
+		return nil
+	}
+	return changeQueue(root, func(sends []SharedSend) []SharedSend {
+		for i := range sends {
+			if waits(sends[i]) {
+				sends[i].Body = rewrite(sends[i].Body)
+			}
+		}
+		return sends
+	})
+}
+
 func dropQueued(root string, drop func(SharedSend) bool) (dropped int, err error) {
 	// Most clones never queue anything, and then there is nothing to lock.
 	if !slices.ContainsFunc(QueuedSharedSends(root), drop) {

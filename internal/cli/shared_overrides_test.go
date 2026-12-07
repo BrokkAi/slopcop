@@ -997,17 +997,25 @@ func TestAQueuedShareIsSentWithTheReasonTheOverrideHasNow(t *testing.T) {
 	id := checkedFindingID(t, repo)
 	server.set(func(s *sharedService) { s.shareStatus = http.StatusBadGateway })
 	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
-	if _, _, err := review.OverrideFinding(repo, id, "wrong, and here is why"); err != nil {
+	token := os.Getenv("SLOPCOP_TOKEN")
+	t.Setenv("SLOPCOP_TOKEN", "")
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong, and here is why")
+	t.Setenv("SLOPCOP_TOKEN", token)
+	if queued := review.QueuedSharedSends(repo); len(queued) != 1 || !strings.Contains(string(queued[0].Body), "wrong, and here is why") {
+		t.Fatalf("queued = %+v", queued)
+	}
+	// A reason changed without the command is still the one sent.
+	if _, _, err := review.OverrideFinding(repo, id, "wrong, for a third reason"); err != nil {
 		t.Fatal(err)
 	}
 	server.seen()
 	server.set(func(s *sharedService) { s.shareStatus = 0 })
 	checkedReview(t, repo, server)
 	requests := server.seen()
-	if len(requests) == 0 || requests[0].method != http.MethodPost || requests[0].body["reason"] != "wrong, and here is why" {
+	if len(requests) == 0 || requests[0].method != http.MethodPost || requests[0].body["reason"] != "wrong, for a third reason" {
 		t.Fatalf("requests = %+v", requests)
 	}
-	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "wrong, and here is why" || entry.Shared == nil {
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "wrong, for a third reason" || entry.Shared == nil {
 		t.Fatalf("entry = %+v", entry)
 	}
 }
