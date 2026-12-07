@@ -36,6 +36,12 @@ type setupReport struct {
 	// the user-level install wrote into this checkout.
 	Legacy []string `json:"legacy"`
 	Notes  []string `json:"notes,omitempty"`
+	// Login says a credential for the service, the one --service names
+	// when given, is stored here or in $SLOPCOP_TOKEN. Whether the service still accepts it is not checked.
+	Login bool `json:"login"`
+	// Reviewers is how many AI reviewers the user config names. With none,
+	// a check runs the rules alone.
+	Reviewers int `json:"reviewers"`
 }
 
 // setupHarness is one installed harness's view of SlopCop.
@@ -46,7 +52,7 @@ type setupHarness struct {
 	PushGate bool   `json:"pushGate"`
 }
 
-func newDoctorCommand(version string) *cobra.Command {
+func newDoctorCommand(serviceFlag *string, version string) *cobra.Command {
 	var root, format string
 	command := &cobra.Command{
 		Use:   "doctor",
@@ -59,6 +65,8 @@ ones that are, and whether a check installs it or only 'slopcop init' does.
 Run inside a checkout, doctor also lists per-repository hooks and skills left
 by releases that installed per repository, which 'slopcop init' there removes.
 
+It also says whether a login is stored and how many AI reviewers are set up.
+
 Doctor reads local files only: it sends nothing, probes no reviewer and
 changes nothing, so an agent can run it at the start of a session. Codex runs
 user-level hooks only after you trust them with /hooks, which doctor cannot
@@ -70,6 +78,11 @@ see.`,
 			}
 			report := diagnoseSetup(root)
 			report.Notes = append(report.Notes, missingSkillNotes(skillRepoRoot(root), version)...)
+			// An unreadable config reads as no login and no reviewers,
+			// which is what a check would find too.
+			cfg, _ := config.Load()
+			report.Login = resolveToken(cfg, resolveServiceURL(cfg, *serviceFlag)) != ""
+			report.Reviewers = configuredReviewers(cfg)
 			if format == "json" {
 				return writeJSON(cmd.OutOrStdout(), report)
 			}
@@ -242,6 +255,16 @@ func writeSetupReport(out io.Writer, report setupReport) {
 	for _, h := range report.Harnesses {
 		fmt.Fprintf(out, "%-13sskill %s, Stop hook %s, push gate %s\n", harnessTitles[h.Name]+":",
 			presentText(h.Skill), presentText(h.StopHook), presentText(h.PushGate))
+	}
+	if report.Login {
+		fmt.Fprintln(out, "Login:       signed in")
+	} else {
+		fmt.Fprintln(out, "Login:       not signed in; run `slopcop login`")
+	}
+	if report.Reviewers > 0 {
+		fmt.Fprintf(out, "Reviewers:   %d set up\n", report.Reviewers)
+	} else {
+		fmt.Fprintln(out, "Reviewers:   none set up, so checks run the rules without the AI review; sign in to Claude Code, Codex or GitHub Copilot, then run `slopcop init`")
 	}
 	for _, item := range report.Missing {
 		fmt.Fprintf(out, "Missing:     %s\n", item)

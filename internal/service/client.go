@@ -728,6 +728,12 @@ func (c *Client) ReportReview(ctx context.Context, checkID string, report any) (
 	return c.postReview(ctx, checkPath+"/"+url.PathEscape(checkID)+"/review", report)
 }
 
+// ReportReviewSummary posts whether the local review of a check ran and how
+// many reviewers finished, and returns the service's status for it.
+func (c *Client) ReportReviewSummary(ctx context.Context, checkID string, summary LocalReviewSummary) (string, error) {
+	return c.postReview(ctx, checkPath+"/"+url.PathEscape(checkID)+"/review/summary", summary)
+}
+
 // RecordReviewDisposition posts a command run on a reported review and
 // returns the service's status for it.
 func (c *Client) RecordReviewDisposition(ctx context.Context, checkID string, disposition ReviewDisposition) (string, error) {

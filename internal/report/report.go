@@ -1275,6 +1275,9 @@ type jsonReport struct {
 	OmittedFiles []OmittedFile         `json:"omittedFiles,omitempty"`
 	BinaryFiles  []BinaryFile          `json:"binaryFiles,omitempty"`
 	Checks       []service.CheckNotice `json:"checks,omitempty"`
+	// Setup is what the service says the caller's setup is missing, for an
+	// agent to pass on to its user once. See service.SetupNote.
+	Setup []service.SetupNote `json:"setup,omitempty"`
 	// CheckID is the check that answered. A service from before it omits
 	// it.
 	CheckID  string `json:"checkId,omitempty"`
@@ -1403,6 +1406,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		CheckID:              response.CheckID,
 		Status:               status(response.Status, options),
 		Checks:               response.Checks,
+		Setup:                response.Setup,
 		Approved:             options.Approved,
 		StaticStatus:         options.StaticStatus,
 		ExitReason:           options.ExitReason,

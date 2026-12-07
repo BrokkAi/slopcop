@@ -72,6 +72,49 @@ func TestConfiguredReviewersNoFallback(t *testing.T) {
 		t.Fatal(string(data))
 	}
 }
+
+// TestProseBeforeCleanReplyIsNoFinding checks that a reviewer whose reply
+// ends in "No findings." after other text, and tags no finding, fails without
+// a verdict instead of counting as one malformed finding: it is retried, and
+// when it never gives a verdict the review is incomplete, not one with
+// findings.
+func TestProseBeforeCleanReplyIsNoFinding(t *testing.T) {
+	t.Run("retried", func(t *testing.T) {
+		root, c, store := reviewRepo(t)
+		o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra, Flash}, Adapters: map[string][]string{"codex": fakeAdapter("clean", "gpt-6-terra", ""), "dsh": fakeAdapter("prose-clean-once", "deepseek-flash", "")}}}
+		v := Run(context.Background(), store, c, o)
+		r := v.Reviewers[1]
+		if v.Status != StatusClean || len(v.Findings()) != 0 || r.Status != StatusClean || !strings.Contains(r.FirstError, "not a verdict") {
+			t.Fatalf("%+v", v)
+		}
+	})
+	t.Run("never", func(t *testing.T) {
+		root, c, store := reviewRepo(t)
+		o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra, Flash}, Adapters: map[string][]string{"codex": fakeAdapter("clean", "gpt-6-terra", ""), "dsh": fakeAdapter("prose-clean", "deepseek-flash", "")}}}
+		v := Run(context.Background(), store, c, o)
+		r := v.Reviewers[1]
+		if v.Status != StatusFailed || !v.Incomplete || len(v.Findings()) != 0 || r.Status != StatusFailed || !strings.Contains(r.Error, "not a verdict") {
+			t.Fatalf("%+v", v)
+		}
+	})
+}
+
+func TestProseBeforeClean(t *testing.T) {
+	for text, want := range map[string]bool{
+		"No findings.":     false,
+		"  No findings.\n": false,
+		"I could not read the patches.\n\nNo findings.": true,
+		"Looks fine.\nNo findings.\n":                   true,
+		"- [P1] a defect\nNo findings.":                 false,
+		"Looks fine to me.":                             false,
+		"Not quite: No findings.":                       false,
+	} {
+		if got := proseBeforeClean(text); got != want {
+			t.Errorf("proseBeforeClean(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
 func TestAuthFailureKeepsPartial(t *testing.T) {
 	root, c, store := reviewRepo(t)
 	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra, Flash}, Adapters: map[string][]string{"codex": fakeAdapter("findings", "gpt-6-terra", ""), "dsh": fakeAdapter("auth-required", "deepseek-flash", "")}}}
@@ -314,6 +357,87 @@ func TestFallbackStandsIn(t *testing.T) {
 		t.Fatal("override allowed while a reviewer failed")
 	}
 }
+
+// TestUnreadChangeSkipsAReplacedReviewer checks that what a failed primary
+// could not read does not block a slot its fallback finished.
+func TestUnreadChangeSkipsAReplacedReviewer(t *testing.T) {
+	v := Verdict{Status: StatusFindings, Reviewers: []Reviewer{
+		{Name: "1-terra", Error: "boom", UnreadChange: "big.rs was not read"},
+		{Name: "2-sol", Text: "- [P1] x"},
+		{Name: "fallback1-opus", StandsInFor: "1-terra", Text: CleanReply},
+	}}
+	if got := v.unreadChange(); got != "" || !v.Overridable() {
+		t.Fatalf("unreadChange %q, overridable %v", got, v.Overridable())
+	}
+	v.Reviewers = v.Reviewers[:2]
+	if got := v.unreadChange(); got == "" || v.Overridable() {
+		t.Fatalf("unreadChange %q, overridable %v", got, v.Overridable())
+	}
+}
+
+// TestOverrideAcceptsAFallbacksFindings checks that a review whose failed
+// primary was replaced by a fallback that reported findings can be
+// overridden: the slot finished, so the check's "override" advice and the
+// override itself agree. A failed reviewer no fallback replaced still blocks
+// the override, and the refusal names it instead of saying there is nothing
+// to override.
+func TestOverrideAcceptsAFallbacksFindings(t *testing.T) {
+	t.Run("replaced", func(t *testing.T) {
+		root, c, s := reviewRepo(t)
+		o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra, Flash}, Fallbacks: []Family{Haiku}, Adapters: map[string][]string{
+			"codex":  fakeAdapter("clean", "gpt-6.10-terra", ""),
+			"dsh":    fakeAdapter("escalate-always", "deepseek-flash", ""),
+			"claude": fakeAdapter("findings", "haiku", ""),
+		}}}
+		v := Run(context.Background(), s, c, o)
+		if v.Status != StatusFindings || v.Incomplete || len(v.Reviewers) != 3 || v.Reviewers[1].Status != StatusFailed || v.Reviewers[2].StandsInFor != "2-flash" {
+			t.Fatalf("%+v", v)
+		}
+		if !v.Overridable() {
+			t.Fatalf("not overridable: %+v", v.Reviewers)
+		}
+		if err := s.Override("reason", c.Tree); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("not replaced", func(t *testing.T) {
+		root, c, s := reviewRepo(t)
+		o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra, Flash}, MinCompleted: 1, Adapters: map[string][]string{
+			"codex": fakeAdapter("findings", "gpt-6.10-terra", ""),
+			"dsh":   fakeAdapter("escalate-always", "deepseek-flash", ""),
+		}}}
+		v := Run(context.Background(), s, c, o)
+		if v.Status != StatusFindings || v.Reviewers[1].Status != StatusFailed {
+			t.Fatalf("%+v", v)
+		}
+		err := s.Override("reason", c.Tree)
+		if err == nil || !strings.Contains(err.Error(), "reviewer 2-flash did not finish") || strings.Contains(err.Error(), "nothing to override") {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+func TestGroupVerdictJudgesASlotByItsLastStandIn(t *testing.T) {
+	failed := Reviewer{Name: "1-terra", Error: "boom"}
+	for _, tc := range []struct {
+		rs   []Reviewer
+		want Status
+	}{
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}}, StatusFailed},
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-opus", StandsInFor: "1-terra", Text: CleanReply}}, StatusClean},
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-opus", StandsInFor: "1-terra", Text: "- [P1] x"}}, StatusFindings},
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-opus", StandsInFor: "1-terra", Text: CleanReply}, {Name: "fallback2-flash", StandsInFor: "1-terra", Error: "boom"}}, StatusFailed},
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-flash", StandsInFor: "1-terra", Error: "boom"}, {Name: "fallback2-opus", StandsInFor: "1-terra", Text: CleanReply}}, StatusClean},
+		// A saved stand-in whose prose ends in the clean reply, from before
+		// such a reply failed the reviewer, did not finish its slot.
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-flash", StandsInFor: "1-terra", Status: StatusFindings, Text: "I could not read the patches.\n\nNo findings."}}, StatusFailed},
+	} {
+		if got := groupVerdict(tc.rs); got != tc.want {
+			t.Errorf("groupVerdict(%+v) = %s, want %s", tc.rs, got, tc.want)
+		}
+	}
+}
+
 func TestEmptyReviewers(t *testing.T) {
 	root, c, store := reviewRepo(t)
 	v := Run(context.Background(), store, c, Options{Root: root})
@@ -367,6 +491,28 @@ func TestReviewerWithoutRestrictiveModeFails(t *testing.T) {
 	data, _ := os.ReadFile(trace)
 	if strings.Contains(string(data), "prompt") {
 		t.Fatalf("reviewer was prompted: %s", data)
+	}
+}
+
+// TestFlashSessionOpensThePatchesAsARoot checks that a dsh reviewer, whose
+// file tools read only inside its workspace roots, gets the exported patches
+// it is told to read as an additional root of its session.
+func TestFlashSessionOpensThePatchesAsARoot(t *testing.T) {
+	root, c, s := reviewRepo(t)
+	trace := filepath.Join(t.TempDir(), "trace")
+	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Flash}, Adapters: map[string][]string{"dsh": fakeAdapter("cwd", "deepseek-flash", trace)}}}
+	if v := Run(context.Background(), s, c, o); v.Status != StatusClean {
+		t.Fatalf("%+v", v)
+	}
+	data, _ := os.ReadFile(trace)
+	var roots []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if v, ok := strings.CutPrefix(line, "session-root="); ok {
+			roots = append(roots, v)
+		}
+	}
+	if len(roots) != 1 || !strings.Contains(roots[0], "slopcop-patches-") || !strings.HasSuffix(roots[0], " patches=true") {
+		t.Fatalf("session roots %q; trace: %s", roots, data)
 	}
 }
 

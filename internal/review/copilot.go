@@ -383,6 +383,11 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 		return nil, err
 	}
 	s.result.Adapter = adapter
+	// dsh's file tools read only inside its workspace roots, so the exported
+	// patches it is told to read must be one of them.
+	if adapter == dshAdapter && trees.patches != "" {
+		s.extraRoots = []string{trees.patches}
+	}
 	if err = s.prepare(root, efforts...); err != nil {
 		err = startError(s.ctx, err)
 		s.stop()

@@ -24,7 +24,7 @@ var rubric string
 // guard. Reviewer and adapter commands are in the keys themselves, and so are
 // a capture's non-code files, which add a section to the prompt. It is a
 // variable so a test can bump it.
-var reviewRevision = 3
+var reviewRevision = 4
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
@@ -132,6 +132,29 @@ func passAdds(reply string) string {
 // whole as one malformed finding, which added findings would displace.
 func hasVerdict(reply string) bool {
 	return strings.TrimSpace(reply) == CleanReply || taggedFindings(reply) != ""
+}
+
+// errProseBeforeClean fails a reviewer whose reply ends in the clean reply
+// after other text and reports no tagged finding. Such a reply is not a
+// verdict: the text before it often says what the reviewer could not do, as
+// in "I could not read the patch files ... No findings.", so it neither
+// approves the change nor counts as a finding. The reviewer is retried, and a
+// fallback may stand in, as for any reviewer that ends without a verdict.
+var errProseBeforeClean = fmt.Errorf("the reviewer wrote other text before %q and reported no tagged finding, so its reply was not a verdict", CleanReply)
+
+// proseBeforeClean reports whether a reply ends in a line that is exactly
+// the clean reply, has other text before it, and holds no tagged finding.
+func proseBeforeClean(text string) bool {
+	t := strings.TrimSpace(text)
+	if t == CleanReply || !strings.HasSuffix(t, "\n"+CleanReply) {
+		return false
+	}
+	for _, line := range strings.Split(t, "\n") {
+		if findingStart.MatchString(line) {
+			return false
+		}
+	}
+	return true
 }
 
 // joinPasses is a reviewer's reply over both passes: its first reply and

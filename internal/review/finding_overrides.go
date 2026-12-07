@@ -465,9 +465,10 @@ func (f *OverriddenFinding) attribute(o FindingOverride) {
 	f.Reason = cutRunes(oneLine(o.Reason), MaxDispositionReason)
 }
 
-// unreadChange is what a reviewer with findings could not read, or "".
+// unreadChange is what a reviewer with findings could not read, or "". A
+// reviewer a fallback replaced does not count: its slot is the fallback's.
 func (v Verdict) unreadChange() string {
-	for _, r := range v.Reviewers {
+	for _, r := range slotOutcomes(v.Reviewers) {
 		if r.UnreadChange != "" {
 			return r.UnreadChange
 		}

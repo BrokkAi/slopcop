@@ -24,7 +24,7 @@ from the agent's edit to the report.
 | --- | --- |
 | **The `slopcop` CLI** | An open-source Go binary ([BrokkAi/slopcop](https://github.com/BrokkAi/slopcop)). It builds one git patch from your base commit to your working tree, sends it to the service, and prints the report. It carries the agent skill and the Stop hook that teach Claude Code and Codex to use it. |
 | **The hosted check service** | [slopcop.com](https://slopcop.com). It keeps its own clone of your repository, applies the patch at the base commit, runs the hosted policy catalog plus any repository rules you selected, and answers with structured results. |
-| **The web app** | Where you sign in, approve a CLI login, see what your agents' checks found and ignored, manage workspace members and repositories, and add credits. |
+| **The web app** | Where you sign in, approve a CLI login, see what your agents' checks found and ignored, manage workspace members and repositories, and see the workspace's checks and credits. |
 
 The static analyzer needs no per-language install. In default `both` mode, the
 CLI also runs local review. In `ai` mode, it runs review without the service,

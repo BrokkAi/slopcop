@@ -134,10 +134,11 @@ reviewer's opencode is the exception: its install script unpacks its binary.
 
 ### What the local review sends to SlopCop
 
-A review sends the SlopCop service nothing about itself on its own. Before it
-runs, the check asks the service for the repository's shared overrides, a
-request that carries only the repository URL. Two things about a review can
-reach the service, each described below:
+SlopCop learns whether the local review ran and how many reviewers finished,
+as described under [Whether the review ran](#whether-the-review-ran). Before a
+review runs, the check also asks the service for the repository's shared
+overrides, a request that carries only the repository URL. What the review
+found stays on your machine, with two exceptions, each described below:
 
 - **A finding you override.** When someone runs `slopcop override <rv-id>`,
   that override is shared with the workspace. Sharing is on by default.
@@ -146,6 +147,28 @@ reach the service, each described below:
 
 **Never sent, by either:** the review prompt, the diff, the intent text, and the
 reviewers' replies as written, transcripts, logs and stderr.
+
+### Whether the review ran
+
+SlopCop learns whether the local review ran and how many reviewers finished.
+What they found stays on your machine, apart from a finding you override
+([shared review overrides](#shared-review-overrides)) and what your workspace
+asks for with [review tracking](#review-tracking).
+
+Every check request says which halves the check runs. A check that runs only
+the hosted half says why: no reviewers are set up, the run is in CI, an
+agent's Stop hook made it, or you chose `static`. With that go the number of
+reviewers set up on the machine and the CLI version. After a check that ran
+both halves, the CLI sends three more facts: how many reviewers finished, how
+many failed, and whether an earlier review was reused.
+
+That is all of it. Which models or providers you use, the findings, how many
+there were, and whether the review was clean are not sent. `--mode ai` sends none of
+these facts. The service uses these facts to show you, in the
+web app's setup checklist and in a `Setup:` line after a check, when the AI
+review is not running, and to show a team's owners and managers which members
+have run a check with it. There is no switch for this. A release from before
+it sends none of it.
 
 ### Shared review overrides
 
