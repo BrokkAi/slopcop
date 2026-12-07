@@ -707,6 +707,16 @@ func ForgetCachedOverride(root string, place SharedPlace, key string, undone boo
 		if undone {
 			cache.List.Overrides = slices.DeleteFunc(cache.List.Overrides, func(o FindingOverride) bool { return o.ID == key })
 		} else {
+			// A share the service took can replace the reason and author of
+			// an override the kept list still has as it was. The list is no
+			// longer the workspace's word on it, so it is not kept: a check
+			// that cannot read a new one leaves the clone as it is.
+			if slices.ContainsFunc(cache.List.Overrides, func(o FindingOverride) bool { return o.ID == key }) {
+				if err := os.Remove(filepath.Join(dir, sharedCacheFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				return nil
+			}
 			cache.List.Undone = slices.DeleteFunc(cache.List.Undone, func(u SharedUndone) bool { return u.Key == key })
 		}
 		return (&Store{dir: dir}).write(sharedCacheFile, cache)

@@ -589,4 +589,12 @@ func TestTheKeptListForgetsAnOverrideAfterALaterAnswer(t *testing.T) {
 	if !found || len(cache.List.Overrides) != 1 || cache.List.Overrides[0].ID != two.ID || len(cache.List.Undone) != 1 || cache.List.Undone[0].Key != "rv-000000000003" {
 		t.Fatalf("cache = %+v %v", cache, found)
 	}
+	// A share the service took for an override the list still holds as it
+	// was: the list is no longer kept.
+	if err := ForgetCachedOverride(root, testPlace, two.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := LoadSharedCache(root, testPlace.Service, testPlace.Workspace, testPlace.RepoURL); found {
+		t.Fatal("the superseded list was kept")
+	}
 }
