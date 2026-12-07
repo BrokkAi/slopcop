@@ -16,13 +16,13 @@ import (
 // Run performs or reuses a review; setup failures become a failed Verdict.
 func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdict {
 	v := Verdict{Status: StatusFailed, Capture: capture, Time: time.Now().UTC()}
-	key, contentKey := "", ""
+	key, contentKey, configKey := "", "", ""
 	// The reviewers can run for minutes and the checkout may switch branches
 	// meanwhile, so every read and write of the round ledger below names the
 	// branch the snapshot was taken on, not the one checked out by then.
 	branch := capture.Branch
 	save := func() {
-		if err := store.saveOn(branch, Record{Mode: opts.Mode, Verdict: v, ReuseKey: key, ContentKey: contentKey}); err != nil {
+		if err := store.saveOn(branch, Record{Mode: opts.Mode, Verdict: v, ReuseKey: key, ContentKey: contentKey, ConfigKey: configKey}); err != nil {
 			v.Status = StatusFailed
 			v.Error = "save state: " + err.Error()
 		}
@@ -73,11 +73,16 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	// A second pass changes what the reviewers are asked. Its mark is left
 	// out when the setting is off, so turning it on or off runs the review
 	// again and a review without it keeps the key it always had.
+	configParts := []any{"patchReuse", reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)}
 	if opts.Settings.SecondPass {
 		mark := map[string]int{"secondPass": secondPassRevision}
 		keyParts = append(keyParts, mark)
 		contentParts = append(contentParts, mark)
+		configParts = append(configParts, mark)
 	}
+	configData, _ := json.Marshal(configParts)
+	configHash := sha256.Sum256(configData)
+	configKey = hex.EncodeToString(configHash[:])
 	keyData, _ := json.Marshal(keyParts)
 	hash := sha256.Sum256(keyData)
 	key = hex.EncodeToString(hash[:])
@@ -159,6 +164,21 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		save()
 		return v
 	}
+	// After the base moves under a branch whose last review was clean, the
+	// reviewers read only what changed since that review's snapshot: what the
+	// new base brought in, merge resolutions and any edit since. They are
+	// asked how it and the change bear on each other, so a merge of a busy
+	// base does not review the whole change again, while a base change that
+	// breaks it is still read. A delta as large as the change is reviewed as
+	// a whole change. The approval is still of this snapshot's tree, once this
+	// check passes.
+	promptCapture := capture
+	if from := sinceCleanFrom(previous, capture, configKey, overrides); from != nil {
+		if since, reuse, err := sinceClean(opts.Root, capture, from.Capture); err == nil && reuse != nil {
+			promptCapture = since
+			v.PatchReuse = reuse
+		}
+	}
 	// A failed record invalidates override eligibility before any adapter starts.
 	if err = store.saveOn(branch, Record{Mode: opts.Mode, Verdict: v}); err != nil {
 		v.Error = "invalidate last review: " + err.Error()
@@ -175,22 +195,25 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	overriddenText, shown := overriddenSection(overrides, capture)
 	v.PromptOverrides = shown
 	history := earlierRounds(opts.Root, rounds, capture) + overriddenText
-	p := &panel{ctx: ctx, root: opts.Root, trees: reviewTrees{base: capture.BaseTree, checked: capture.CheckedTree()}, dir: dir, timeout: timeout, commands: commands, adapters: adapters, copilot: copilot, ollamaModel: opts.Settings.Models[Ollama], min: minCompleted, fallbacks: slices.Clone(opts.Settings.Fallbacks), reviewerEfforts: opts.Settings.ReviewerEfforts, fallbackEfforts: slices.Clone(opts.Settings.FallbackEfforts)}
+	if v.PatchReuse != nil {
+		history = sinceCleanBrief(v.PatchReuse.From, capture) + history
+	}
+	p := &panel{ctx: ctx, root: opts.Root, trees: reviewTrees{base: promptCapture.BaseTree, checked: capture.CheckedTree()}, dir: dir, timeout: timeout, commands: commands, adapters: adapters, copilot: copilot, ollamaModel: opts.Settings.Models[Ollama], min: minCompleted, fallbacks: slices.Clone(opts.Settings.Fallbacks), reviewerEfforts: opts.Settings.ReviewerEfforts, fallbackEfforts: slices.Clone(opts.Settings.FallbackEfforts)}
 	defer p.cleanupPatches()
 	p.prompt = func(f Family) string {
 		patchDir := ""
 		if needsPatchDir(adapters[f]) {
 			patchDir, _ = p.ensurePatches()
 		}
-		return reviewPrompt(opts.Root, capture, in, history, patchDir, adapters[f])
+		return reviewPrompt(opts.Root, promptCapture, in, history, patchDir, adapters[f])
 	}
 	round := nextRound(rounds)
-	p.second = func(f Family) string { return secondPass(opts.Settings.SecondPass, round, capture, adapters[f]) }
+	p.second = func(f Family) string { return secondPass(opts.Settings.SecondPass, round, promptCapture, adapters[f]) }
 	promptPatchDir := ""
 	if needsPatchDir(adapters[order[0]]) {
 		promptPatchDir, _ = p.ensurePatches()
 	}
-	prompt := reviewPrompt(opts.Root, capture, in, history, promptPatchDir, adapters[order[0]])
+	prompt := reviewPrompt(opts.Root, promptCapture, in, history, promptPatchDir, adapters[order[0]])
 	if err = os.WriteFile(filepath.Join(dir, "prompt.txt"), []byte(prompt), 0600); err != nil {
 		v.Error = "write review prompt: " + err.Error()
 		save()
@@ -210,8 +233,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	v.Convergence = &Convergence{Round: round}
 	v.converge(opts.Root, rounds)
 	v.settleOverrides(opts.Root)
-	r := Record{Mode: opts.Mode, Verdict: v, ReuseKey: key, ContentKey: contentKey}
-	if err = store.saveOn(branch, r); err != nil {
+	if err = store.saveOn(branch, Record{Mode: opts.Mode, Verdict: v, ReuseKey: key, ContentKey: contentKey, ConfigKey: configKey}); err != nil {
 		v.Status = StatusFailed
 		v.Error = "save review: " + err.Error()
 	}

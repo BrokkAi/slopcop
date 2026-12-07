@@ -287,6 +287,11 @@ type Verdict struct {
 	// Convergence places the review in its branch's rounds and says how many
 	// of its findings are new; nil on a record from before it was kept.
 	Convergence *Convergence `json:"convergence,omitempty"`
+	// PatchReuse is set on a review after the base moved under a branch
+	// whose last review was clean: the reviewers read only what changed
+	// since that review's snapshot. With Reused, a later check reused that
+	// review.
+	PatchReuse *PatchReuse `json:"patchReuse,omitempty"`
 	// DurationsMs is how long each reviewer ran, retry included, by Name. It
 	// is kept here rather than on Reviewer because the check's JSON report
 	// prints Reviewer as it is.
@@ -342,6 +347,10 @@ type Record struct {
 	// and who read it. A clean review of an approved tree, and a review with
 	// a new finding override, are reused when only the intent changed.
 	ContentKey string `json:"contentKey,omitempty"`
+	// ConfigKey is ContentKey without the capture: who read the change and
+	// how they were asked. After the base moves, only a clean review under the
+	// same one lets the next review read just what changed since.
+	ConfigKey string `json:"configKey,omitempty"`
 	// Mode is "both" or "ai".
 	Mode string `json:"mode"`
 	// StaticExit is the static half's exit code; nil in "ai" mode.

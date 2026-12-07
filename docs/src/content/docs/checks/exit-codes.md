@@ -58,6 +58,18 @@ message or squash commits, nor a review that a
 since its last check leaves a finding out of. Undoing an override that the
 reviewers were told about reruns the review.
 
+After a merge, pull or rebase moves the base under a branch whose last review
+was clean, the next review reads only what changed since that review's
+snapshot: what the new base brought in, merge resolutions and edits since,
+and the whole diff of each file of the change that the new base also changed,
+so a merge that reverses a base change is seen. The
+reviewers are asked how those changes and the branch's change bear on each
+other, not to review the change again. `review.patchReuse` names that
+snapshot (`from`), the files read (`reviewed`) and the change's other files
+(`reused`). When what changed since is as large as the change itself, or the
+delta holds a binary file, or nothing changed since, the change is reviewed
+whole, as before.
+
 ## Exit 1: findings
 
 New findings that cross `--fail-on` exit `1` even when some rule did not
