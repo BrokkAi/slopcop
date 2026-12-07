@@ -88,6 +88,34 @@ commit and each file's path. A check of the `.slopcop` repository runs its
 rules as that repository's own, so you test them there the way you test any
 repository rule (see below).
 
+### On GitLab
+
+GitLab doesn't allow a project path that starts with a dot, so a GitLab group
+keeps its shared rules in a project named `slopcop`, at the same path:
+
+```text
+acme/slopcop
+  .slopcop/
+    policies/
+      sql/
+        no-raw-query.rqlp        # :id "acme.sql.no-raw-query"
+```
+
+Every check of a project in the group runs them, subgroups included: a check
+of `acme/platform/api` runs the rules in `acme/slopcop`. A subgroup can't keep
+its own set. Everything above applies, with these differences:
+
+- **Access.** For a private project, SlopCop reads `slopcop` with your
+  workspace's GitLab connection, the one it checks the project with. That
+  connection's GitLab user needs at least the Reporter role on `slopcop`. When
+  SlopCop cannot read it, checks run without its rules.
+- **Private rules.** Rules in a private or internal `slopcop` project run only
+  in the group's private and internal projects. Rules in a public one run in
+  every project of the group.
+- **Version.** A change merged to `slopcop`'s default branch applies to checks
+  started about a minute later. New rules in a group that had none take up to
+  five minutes.
+
 ## Name a rule
 
 A rule's id is what a finding reports as its `policyId`, what
