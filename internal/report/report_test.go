@@ -1470,6 +1470,38 @@ func TestReviewJSONHasNoUnavailableField(t *testing.T) {
 	}
 }
 
+// TestReviewJSONHasDurations checks that the report says how long the review
+// and each reviewer ran, and leaves the times out of a reused review, which
+// ran nothing in this check.
+func TestReviewJSONHasDurations(t *testing.T) {
+	verdict := review.Verdict{Status: review.StatusClean, DurationMs: 300000, DurationsMs: map[string]int64{"1-terra": 120000, "fallback1-opus": 200000},
+		Reviewers: []review.Reviewer{{Name: "1-terra", Status: review.StatusClean}, {Name: "2-sol", Status: review.StatusFailed}, {Name: "fallback1-opus", Status: review.StatusClean}}}
+	data, err := json.Marshal(reviewValue(&verdict))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		DurationMs int64 `json:"durationMs"`
+		Reviewers  []struct {
+			Name       string `json:"name"`
+			Status     string `json:"status"`
+			DurationMs *int64 `json:"durationMs"`
+		} `json:"reviewers"`
+	}
+	if err = json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.DurationMs != 300000 || len(got.Reviewers) != 3 || got.Reviewers[0].Name != "1-terra" || got.Reviewers[0].Status != "clean" ||
+		got.Reviewers[0].DurationMs == nil || *got.Reviewers[0].DurationMs != 120000 || got.Reviewers[1].DurationMs != nil ||
+		got.Reviewers[2].DurationMs == nil || *got.Reviewers[2].DurationMs != 200000 {
+		t.Fatalf("%s", data)
+	}
+	verdict.Reused = true
+	if data, err = json.Marshal(reviewValue(&verdict)); err != nil || strings.Contains(string(data), "durationMs") {
+		t.Fatalf("%s %v", data, err)
+	}
+}
+
 // cut is a check whose incomplete list the service cut: it counted 10 and
 // named 4, most of them for one reason.
 func cut() service.Response {

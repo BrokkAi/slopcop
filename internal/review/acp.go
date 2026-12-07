@@ -95,6 +95,12 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	u := n.Update
+	if subagentCompletion(u) {
+		// Codex reports a subagent finishing as a tool call of its own, and
+		// may send it after the final reply. It is no call the reviewer made,
+		// so it neither ends the message before it nor discards the reply.
+		return nil
+	}
 	if u.ToolCall != nil || u.ToolCallUpdate != nil {
 		c.toolSinceText = true
 	}
@@ -126,6 +132,22 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 		c.text.WriteString(u.AgentMessageChunk.Content.Text.Text)
 	}
 	return nil
+}
+
+// codexSubagentCompleted prefixes the id of the tool call the Codex adapter
+// sends when a subagent finishes.
+const codexSubagentCompleted = "subagent-completed-"
+
+// subagentCompletion reports whether an update is the Codex adapter's notice
+// that a subagent finished, which the reviewer did not call.
+func subagentCompletion(u acp.SessionUpdate) bool {
+	switch {
+	case u.ToolCall != nil:
+		return strings.HasPrefix(string(u.ToolCall.ToolCallId), codexSubagentCompleted)
+	case u.ToolCallUpdate != nil:
+		return strings.HasPrefix(string(u.ToolCallUpdate.ToolCallId), codexSubagentCompleted)
+	}
+	return false
 }
 
 // declineOptionID is the Codex adapter's refusal that lets the turn go on

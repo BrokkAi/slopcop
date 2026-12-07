@@ -204,6 +204,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	v.Reviewers = p.run(order)
 	settle(v.Reviewers, opts.Settings)
 	v.DurationsMs = p.durations
+	v.DurationMs = time.Since(v.Time).Milliseconds()
 	v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
 	// Again, now that the findings name the files they cite.
 	v.applyOverrides(v.located(opts.Root, overrides), accepted)

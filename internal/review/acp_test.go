@@ -22,6 +22,8 @@ func TestReviewClientKeepsLastMessage(t *testing.T) {
 	thought := acp.UpdateAgentThoughtText("Review is complete")
 	tool := acp.StartToolCall("call", "read")
 	toolDone := acp.UpdateToolCall("call", acp.WithUpdateStatus(acp.ToolCallStatusCompleted))
+	subagent := acp.StartToolCall(codexSubagentCompleted+"01a2", "Complete subagent review_packages")
+	subagentDone := acp.UpdateToolCall(codexSubagentCompleted+"01a2", acp.WithUpdateStatus(acp.ToolCallStatusCompleted))
 	for _, tc := range []struct {
 		name    string
 		updates []acp.SessionUpdate
@@ -43,6 +45,10 @@ func TestReviewClientKeepsLastMessage(t *testing.T) {
 		// final reply, so the text before it is not the verdict.
 		{"tool call after the text", []acp.SessionUpdate{msg("a", "No findings."), tool}, ""},
 		{"tool call after the text, then its update", []acp.SessionUpdate{msg("a", "No findings."), tool, toolDone}, ""},
+		// Codex reports a subagent finishing as a call of its own, at times
+		// after the final reply; the reply stands.
+		{"subagent completion after the reply", []acp.SessionUpdate{tool, msg("a", "- [P2] Bug in x.go"), subagent, subagentDone}, "- [P2] Bug in x.go"},
+		{"subagent completion inside unnamed chunks", []acp.SessionUpdate{msg("", "- [P2] Bug "), subagent, subagentDone, msg("", "in x.go")}, "- [P2] Bug in x.go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &reviewClient{}
