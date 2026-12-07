@@ -929,6 +929,28 @@ func TestARetryableRefusalIsQueuedNotDropped(t *testing.T) {
 	}
 }
 
+// A refused update takes the older send that waited with it: sent later, it
+// would put back the reason the update replaced.
+func TestARefusedUpdateDropsTheOlderSendThatWaited(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.shareStatus = http.StatusBadGateway })
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	if len(review.QueuedSharedSends(repo)) != 1 {
+		t.Fatal("the first share was not queued")
+	}
+	server.set(func(s *sharedService) { s.shareStatus = http.StatusUnprocessableEntity })
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong, and here is why")
+	if queued := review.QueuedSharedSends(repo); len(queued) != 0 {
+		t.Fatalf("queued = %+v", queued)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "wrong, and here is why" {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
 // What `--share --all` shares is what the workspace it runs in lacks: an
 // override shared with another workspace is not yet shared with this one.
 func TestShareAllIsRelativeToTheWorkspaceItRunsIn(t *testing.T) {

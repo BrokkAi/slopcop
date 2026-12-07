@@ -220,6 +220,9 @@ func shareOverride(ctx context.Context, target sharedTarget, repoRoot, version s
 	answer, err := target.client.ShareReviewOverride(ctx, request)
 	switch {
 	case refused(err):
+		// An older send about this override must not follow and put back
+		// the reason this command replaced.
+		_, _ = review.DropSharedSends(repoRoot, target.place(), o.ID)
 		return shareDropped, err
 	case err != nil:
 		body, encodeErr := json.Marshal(request)
