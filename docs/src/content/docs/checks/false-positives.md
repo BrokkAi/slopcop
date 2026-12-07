@@ -199,7 +199,9 @@ slopcop override --share rv-3f9a1c0b7d2e                  # share one the clone 
 slopcop override --share --all                            # share every one the workspace lacks
 ```
 
-- `--local` keeps one override in the clone and sends nothing.
+- `--local` keeps one override in the clone and sends nothing. It is
+  refused for an override the workspace already shares, whose reason is the
+  workspace's.
 - A finding that cites no file and line range is never shared, and the command
   says so.
 - Overrides the clone already had are not uploaded on their own; `--share`

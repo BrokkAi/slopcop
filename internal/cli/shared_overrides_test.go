@@ -929,6 +929,24 @@ func TestARetryableRefusalIsQueuedNotDropped(t *testing.T) {
 	}
 }
 
+// --local cannot change the reason of an override the workspace shares: the
+// next sync would put the workspace's reason back.
+func TestLocalRefusesToChangeASharedOverridesReason(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	server.seen()
+	code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "only here", "--local")
+	if code == 0 || !strings.Contains(stderr, "is shared with the workspace") || len(server.seen()) != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "wrong" {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
 // A refused update takes the older send that waited with it: sent later, it
 // would put back the reason the update replaced.
 func TestARefusedUpdateDropsTheOlderSendThatWaited(t *testing.T) {

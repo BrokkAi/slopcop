@@ -201,6 +201,9 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 	}
 	if len(args) > 0 {
 		id := strings.TrimSpace(args[0])
+		if opts.local && sharedAlready(repo, id) {
+			return fmt.Errorf("%s is shared with the workspace, so its reason is the workspace's and the next check would put it back: run the command without --local to change the reason for everyone, or `slopcop override --undo %s` first", id, id)
+		}
 		if err := overrideFinding(cmd.OutOrStdout(), repo, id, opts.reason); err != nil {
 			return err
 		}
@@ -230,6 +233,16 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		})
 	}
 	return nil
+}
+
+// sharedAlready reports whether the clone holds the override as one the
+// workspace shares, whether it was made here or arrived by a sync.
+func sharedAlready(repo, id string) bool {
+	overrides, err := review.LoadFindingOverrides(repo)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(overrides, func(o review.FindingOverride) bool { return o.ID == id && o.Shared != nil })
 }
 
 // checkReviewFindingID refuses an id that is not a review finding's.
