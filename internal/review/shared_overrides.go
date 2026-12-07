@@ -449,7 +449,7 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 				shared := *incoming.Shared
 				shared.Origin, shared.SharedPlace = OriginSynced, place
 				incoming.Shared, incoming.Trees = &shared, o.Trees
-				if !sameSynced(o, incoming) {
+				if !waiting[o.ID] && !sameSynced(o, incoming) {
 					o, changed = incoming, true
 				}
 			case isActive:

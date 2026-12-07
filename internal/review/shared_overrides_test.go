@@ -220,6 +220,22 @@ func TestASyncedOverrideActsAsALocalOneUntilItIsUndone(t *testing.T) {
 		t.Fatalf("overrides = %+v", overrides)
 	}
 
+	// A reason given here that still waits to be sent is not replaced by the list's.
+	held := SharedSend{Kind: SendShare, Key: finding.ID, Service: testPlace.Service, Workspace: testPlace.Workspace, RepoURL: testPlace.RepoURL, Body: []byte(`{}`)}
+	if err = QueueSharedSend(root, held); err != nil {
+		t.Fatal(err)
+	}
+	list.Overrides[0] = syncedFrom(finding, "the list's older reason")
+	if _, err = MergeSharedOverrides(root, testPlace, list); err != nil {
+		t.Fatal(err)
+	}
+	if overrides, _ = LoadFindingOverrides(root); overrides[0].Reason != "a better reason" {
+		t.Fatalf("overrides = %+v", overrides)
+	}
+	if err = DropSharedSend(root, held); err != nil {
+		t.Fatal(err)
+	}
+
 	undone := SharedList{Sharing: true, Undone: []SharedUndone{{Key: finding.ID, By: &OverrideAuthor{Username: "grace"}, At: time.Now()}}}
 	merge, err = MergeSharedOverrides(root, testPlace, undone)
 	if err != nil || !slices.Equal(merge.Removed, []string{finding.ID}) {
