@@ -2430,9 +2430,10 @@ type reviewJSON struct {
 // reviewerJSON is a reviewer as the report prints it.
 type reviewerJSON struct {
 	review.Reviewer
-	// DurationMs is how long the reviewer ran, in milliseconds, from its
-	// adapter's launch to its reply, retry included. It is left out when
-	// the reviewer did not run in this check.
+	// DurationMs is how long the reviewer ran, in milliseconds: its own
+	// adapter's launch and its review, retry included, but not the wait while
+	// the other reviewers' adapters started; the review's DurationMs counts
+	// that. It is left out when the reviewer did not run in this check.
 	DurationMs int64 `json:"durationMs,omitempty"`
 }
 
