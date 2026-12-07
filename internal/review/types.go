@@ -335,6 +335,13 @@ type Options struct {
 	// the user's own messages.
 	Intent   string
 	Settings Settings
+	// Scope, when set, scopes the delta of a review since a clean one, from
+	// base to tree, as the check scoped the change: omitted are the paths the
+	// review would leave out of it (by .bifrostignore, [check] exclude or the
+	// size filter, less what --include and the [review] scopes bring back),
+	// and nonCode the ones it reads as documentation. Without it the delta
+	// is read whole, and as code.
+	Scope func(base, tree string) (omitted, nonCode []string, err error)
 	// Starting, when set, is called once, just before the first reviewer
 	// starts. A review that is reused, or that ends before any reviewer
 	// starts, does not call it.

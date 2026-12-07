@@ -68,7 +68,11 @@ func sinceCleanFrom(previous *Record, capture Capture, configKey string, overrid
 // base instead, so the reviewers see the change's whole diff in it: a merge
 // that kept the branch's side of a base change reverses that change without
 // changing the snapshot, and only that diff shows it.
-func sinceClean(root string, capture, was Capture) (since Capture, reuse *PatchReuse, err error) {
+//
+// scope, when set, scopes the delta as the check scoped the change: a path
+// it omits is left out, its base holding it as the snapshot does, and the
+// paths it names non-code are read as documentation.
+func sinceClean(root string, capture, was Capture, scope func(base, tree string) (omitted, nonCode []string, err error)) (since Capture, reuse *PatchReuse, err error) {
 	baseMoved, err := rawChanges(root, was.BaseTree, capture.BaseTree)
 	if err != nil {
 		return Capture{}, nil, err
@@ -88,6 +92,22 @@ func sinceClean(root string, capture, was Capture) (since Capture, reuse *PatchR
 	base, err := withEntries(root, was.CheckedTree(), baseMoved, both)
 	if err != nil {
 		return Capture{}, nil, err
+	}
+	var deltaNonCode []string
+	if scope != nil {
+		var omitted []string
+		if omitted, deltaNonCode, err = scope(base, capture.CheckedTree()); err != nil {
+			return Capture{}, nil, err
+		}
+		if len(omitted) > 0 {
+			delta, err := rawChanges(root, base, capture.CheckedTree())
+			if err != nil {
+				return Capture{}, nil, err
+			}
+			if base, err = withEntries(root, base, delta, omitted); err != nil {
+				return Capture{}, nil, err
+			}
+		}
 	}
 	since, err = NewCaptureWithBaseTree(root, capture.Branch, capture.BaseCommit, base, capture.Tree, capture.CheckedTree(), nil, "")
 	if err != nil {
@@ -150,11 +170,18 @@ func sinceClean(root string, capture, was Capture) (since Capture, reuse *PatchR
 	if !slices.Equal(scoped(was.NonCode, changeFiles), scoped(capture.NonCode, changeFiles)) {
 		return Capture{}, nil, nil
 	}
-	for _, p := range capture.NonCode {
+	// Without a scope the delta's non-code files are the change's own; with
+	// one, they are what the check's [review] non_code names in the delta.
+	nonCode := capture.NonCode
+	if scope != nil {
+		nonCode = deltaNonCode
+	}
+	for _, p := range nonCode {
 		if changed[p] {
 			since.NonCode = append(since.NonCode, p)
 		}
 	}
+	slices.Sort(since.NonCode)
 	since.LeftOut = capture.LeftOut
 	return since, reuse, nil
 }

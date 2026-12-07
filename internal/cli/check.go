@@ -336,6 +336,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				Intent:     opts.intent,
 				Settings:   settings,
 				Starting:   func() { reviewersStartingNotice(cmd.ErrOrStderr(), settings) },
+				Scope:      prepared.reviewScope,
 			})
 			reviewDone <- v
 		}()
@@ -1399,6 +1400,9 @@ type preparedCheck struct {
 	// reviewNonCode are the non-code files in the review tree, which the
 	// reviewers are told to read as documentation.
 	reviewNonCode []string
+	// reviewScope scopes the delta of a review since a clean one, from base
+	// to tree, as the check scoped the change: see reviewScopeDelta.
+	reviewScope func(base, tree string) (omitted, nonCode []string, err error)
 	// reviewLeftOut are the changed files the filters kept out of the review
 	// tree, which the reviewers are told exist, so a reference to one is not
 	// reported as missing.
@@ -1666,7 +1670,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, reviewLeftOut: reviewLeftOut, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, reviewScope: reviewScopeDelta(repoRoot, exclude, opts.include, reviewScopes), reviewLeftOut: reviewLeftOut, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1906,6 +1910,38 @@ func withIncludedPaths(repoRoot, base, tree string, exclude gitx.Excluder, inclu
 // [review] non_code matches as gitignore lines from the repository root,
 // sorted. A path in two scopes is an error: one [review] include names too
 // would be read as documentation and as code at once.
+// reviewScopeDelta scopes a review's delta from base to tree as the check
+// scopes the change itself: it runs the same review filter, so omitted names
+// the paths the filter leaves out (by .bifrostignore, [check] exclude or the
+// size filter, less what --include and the [review] scopes bring back), and
+// nonCode the ones [review] non_code has the reviewers read as
+// documentation.
+func reviewScopeDelta(repoRoot string, exclude gitx.Excluder, include []string, scopes reposize.Review) func(base, tree string) (omitted, nonCode []string, err error) {
+	return func(base, tree string) ([]string, []string, error) {
+		var nonCode []string
+		var err error
+		if len(scopes.NonCode) > 0 {
+			if nonCode, err = nonCodeChanged(repoRoot, base, tree, exclude, scopes); err != nil {
+				return nil, nil, err
+			}
+		}
+		patterns, err := withIncludedPaths(repoRoot, base, tree, exclude, include)
+		if err != nil {
+			return nil, nil, err
+		}
+		filtered, err := gitx.FilterReviewTree(repoRoot, base, tree, includeOverExclude(exclude, include, nil), patterns, scopes.Include, nonCode...)
+		if err != nil {
+			return nil, nil, err
+		}
+		omitted := make([]string, 0, len(filtered.OmittedFiles))
+		for _, file := range filtered.OmittedFiles {
+			omitted = append(omitted, file.Path)
+		}
+		nonCode = slices.DeleteFunc(nonCode, func(name string) bool { return slices.Contains(omitted, name) })
+		return omitted, nonCode, nil
+	}
+}
+
 func nonCodeChanged(repoRoot, base, tree string, exclude gitx.Excluder, scopes reposize.Review) ([]string, error) {
 	changed, err := gitx.RunBytes(repoRoot, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-only", "-z", "--no-renames", base, tree)
 	if err != nil {

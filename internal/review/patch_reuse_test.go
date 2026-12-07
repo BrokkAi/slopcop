@@ -353,3 +353,37 @@ func TestAnEditedFileThatChangedScopeReviewsEverything(t *testing.T) {
 		t.Fatalf("after a scope change: %+v", v)
 	}
 }
+
+// TestAnExcludedBaseFileStaysOutOfTheDelta checks that a file the review
+// leaves out, which only the new base changed, is not handed to the
+// reviewers as part of what changed since.
+func TestAnExcludedBaseFileStaysOutOfTheDelta(t *testing.T) {
+	m := cleanBranch(t)
+	m.opts.Scope = func(base, tree string) ([]string, []string, error) {
+		changed, err := gitx.ChangedFiles(context.Background(), m.root, base, tree)
+		if err != nil {
+			return nil, nil, err
+		}
+		var omitted []string
+		for _, p := range changed {
+			if strings.HasPrefix(p, "generated/") {
+				omitted = append(omitted, p)
+			}
+		}
+		return omitted, nil, nil
+	}
+	m.moveBase(func() {
+		if err := os.MkdirAll(filepath.Join(m.root, "generated"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		m.write("generated/out.txt", "generated\n")
+		m.write("other.txt", "from the base\n")
+	})
+	v := m.check()
+	if v.PatchReuse == nil || !slices.Equal(v.PatchReuse.Reviewed, []string{"other.txt"}) {
+		t.Fatalf("after merging an excluded file: %+v", v.PatchReuse)
+	}
+	if diffstat := section(t, readTrace(t, m.trace+".prompt"), "<changed_files", "</changed_files>"); strings.Contains(diffstat, "generated/") {
+		t.Fatalf("diffstat sent: %s", diffstat)
+	}
+}

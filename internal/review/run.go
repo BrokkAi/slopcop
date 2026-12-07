@@ -174,7 +174,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	// check passes.
 	promptCapture := capture
 	if from := sinceCleanFrom(previous, capture, configKey, overrides); from != nil {
-		if since, reuse, err := sinceClean(opts.Root, capture, from.Capture); err == nil && reuse != nil {
+		if since, reuse, err := sinceClean(opts.Root, capture, from.Capture, opts.Scope); err == nil && reuse != nil {
 			promptCapture = since
 			v.PatchReuse = reuse
 		}
