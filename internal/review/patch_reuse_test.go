@@ -82,6 +82,9 @@ func cleanBranch(t *testing.T) *mergeRepo {
 	t.Helper()
 	m := &mergeRepo{t: t, root: t.TempDir()}
 	m.git("init", "-q", "-b", "main")
+	// The tests edit files by their "\n" line ends, which a Windows
+	// checkout would turn into "\r\n".
+	m.git("config", "core.autocrlf", "false")
 	lines := func(prefix string) string {
 		var b strings.Builder
 		for i := range 30 {
