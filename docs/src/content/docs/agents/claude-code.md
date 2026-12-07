@@ -116,7 +116,8 @@ tag of a merged commit, pushed from a checkout whose HEAD is elsewhere), and
 any other commit needs a passing check of its own tree. That holds for
 `git tag v1.2.3 && git push origin v1.2.3` and `git push --tags origin` too,
 when nothing else runs on the line but a `cd` or an output filter and `git tag`
-names HEAD or a full commit id; otherwise the gate judges HEAD's tree, and its
+names HEAD or a commit id, full or abbreviated (`git tag v1.2.3 4f2a91c`), not
+a branch name; otherwise the gate judges HEAD's tree, and its
 block message names the commands that made it. It matches commands by text, so it can also block an unquoted
 mention such as `echo git push`; `git push` inside a quoted argument (a commit
 message, a `sed` script) or a heredoc of data does not count. Neither does
