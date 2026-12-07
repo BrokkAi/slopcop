@@ -119,7 +119,7 @@ func TestScopesSplitAChangeBetweenTheTwoHalves(t *testing.T) {
 	if !strings.Contains(string(prompt), "<non_code_files source=\"[review] non_code of .slopcop/config.toml\" trust=\"deterministic\">\ndocs/guide.md\n</non_code_files>") {
 		t.Errorf("the reviewer was not told docs/guide.md is non-code:\n%s", prompt)
 	}
-	if !strings.Contains(string(prompt), "\tmain.go") || strings.Contains(string(prompt), "data/run.csv") {
+	if changed := promptSection(string(prompt), "changed_files"); !strings.Contains(changed, "\tmain.go") || strings.Contains(changed, "data/run.csv") || !strings.Contains(promptSection(string(prompt), "left_out_files"), "data/run.csv") {
 		t.Errorf("the reviewer's changed files are not main.go and docs/guide.md alone:\n%s", prompt)
 	}
 	var doc struct {
@@ -414,4 +414,18 @@ func TestExcludedFilesAreNamedToTheReview(t *testing.T) {
 			t.Errorf("include %q: left out = %+v; want %+v", include, capture.LeftOut, want)
 		}
 	}
+}
+
+// promptSection is the body of the first <tag ...>...</tag> section of a
+// review prompt, or "" when it has none.
+func promptSection(prompt, tag string) string {
+	start := strings.Index(prompt, "<"+tag+" ")
+	if start < 0 {
+		return ""
+	}
+	end := strings.Index(prompt[start:], "</"+tag+">")
+	if end < 0 {
+		return ""
+	}
+	return prompt[start : start+end]
 }
