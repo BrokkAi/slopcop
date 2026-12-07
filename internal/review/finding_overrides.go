@@ -175,19 +175,13 @@ func OverrideFinding(root, id, reason string) (override FindingOverride, added b
 		finding = existing[i].Finding
 	} else {
 		var found bool
-		if finding, found, err = reportedFinding(root, id); err != nil {
+		if finding, _, found, err = reportedFinding(root, id); err != nil {
 			return FindingOverride{}, false, err
 		} else if !found {
 			return FindingOverride{}, false, fmt.Errorf("no review of this checkout reported finding %s; use an id from review.findings of the latest `slopcop check`", id)
 		}
 	}
-	// Parsing leaves a path absolute when it cannot tell which changed file
-	// it is; the repository root can, and later reviews cite paths relative.
-	if filepath.IsAbs(finding.Path) {
-		if rel, err := filepath.Rel(root, finding.Path); err == nil && filepath.IsLocal(rel) {
-			finding.Path = filepath.ToSlash(rel)
-		}
-	}
+	finding.Path = repositoryPath(root, finding.Path)
 	override = FindingOverride{ID: id, Finding: finding, Reason: reason, OverriddenAt: time.Now().UTC()}
 	if prints := LineFingerprints(root, finding); len(prints) > 0 {
 		override.LineFingerprints = prints
@@ -196,8 +190,8 @@ func OverrideFinding(root, id, reason string) (override FindingOverride, added b
 		for i := range overrides {
 			if overrides[i].ID == id {
 				overrides[i].Reason = reason
-				// An override from before fingerprints gets them when its
-				// lines can still be read where it cited them.
+				// An override from before fingerprints gets them when the
+				// review that reported its finding is still on record.
 				if len(overrides[i].LineFingerprints) == 0 {
 					overrides[i].LineFingerprints = override.LineFingerprints
 				}
@@ -337,14 +331,14 @@ func (v *Verdict) settleOverrides(root string) {
 
 // reportedFinding finds the finding with the given id in the latest review
 // of the checkout, then in the rounds still on record, newest first.
-func reportedFinding(root, id string) (Finding, bool, error) {
+func reportedFinding(root, id string) (finding Finding, tree string, found bool, err error) {
 	store, err := stateStore(root)
 	if err != nil {
-		return Finding{}, false, err
+		return Finding{}, "", false, err
 	}
 	last, err := store.Last()
 	if err != nil {
-		return Finding{}, false, err
+		return Finding{}, "", false, err
 	}
 	if last != nil {
 		// `slopcop review show` prints ids from the replies rebuilt from the
@@ -354,13 +348,13 @@ func reportedFinding(root, id string) (Finding, bool, error) {
 		// any reviewer's finding in it.
 		for _, f := range slices.Concat(last.reported(), replayed.reported(), last.parsed(), replayed.parsed()) {
 			if f.ID == id {
-				return f, true, nil
+				return f, last.Capture.CheckedTree(), true, nil
 			}
 		}
 	}
 	ledger, _, err := store.ledger()
 	if err != nil {
-		return Finding{}, false, err
+		return Finding{}, "", false, err
 	}
 	var newest *Finding
 	var newestTime time.Time
@@ -368,15 +362,27 @@ func reportedFinding(root, id string) (Finding, bool, error) {
 		for _, round := range rounds {
 			for _, f := range round.Findings {
 				if f.ID == id && (newest == nil || round.Time.After(newestTime)) {
-					newest, newestTime = &f, round.Time
+					newest, newestTime, tree = &f, round.Time, round.Capture.CheckedTree()
 				}
 			}
 		}
 	}
 	if newest != nil {
-		return *newest, true, nil
+		return *newest, tree, true, nil
 	}
-	return Finding{}, false, nil
+	return Finding{}, "", false, nil
+}
+
+// repositoryPath is a finding's path relative to the repository root.
+// Parsing leaves a path absolute when it cannot tell which changed file it
+// is; the root can, and later reviews cite paths relative.
+func repositoryPath(root, path string) string {
+	if filepath.IsAbs(path) {
+		if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return path
 }
 
 // ApplyFindingOverrides is applyOverrides with the clone's finding

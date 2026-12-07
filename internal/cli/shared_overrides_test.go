@@ -842,3 +842,65 @@ func TestAStalledServiceDoesNotHoldACheckPastItsBound(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
 }
+
+// A request the service asks to have again is kept like one that got no
+// answer: the decision is not dropped.
+func TestARetryableRefusalIsQueuedNotDropped(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.shareStatus = http.StatusTooManyRequests })
+	if _, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong"); !strings.Contains(stdout, "is not shared with the workspace yet") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	queued := review.QueuedSharedSends(repo)
+	if len(queued) != 1 || queued[0].Kind != review.SendShare || queued[0].RepoURL != sharedRepoURL {
+		t.Fatalf("queued = %+v", queued)
+	}
+	// Nor does the check that sends it again drop it on the same answer.
+	checkedReview(t, repo, server)
+	if len(review.QueuedSharedSends(repo)) != 1 {
+		t.Fatal("a share the service asked to have again was dropped")
+	}
+	server.set(func(s *sharedService) { s.undoStatus = http.StatusRequestTimeout })
+	if _, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id); !strings.Contains(stdout, "the next `slopcop check` that reviews sends the undo") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	if queued = review.QueuedSharedSends(repo); len(queued) != 1 || queued[0].Kind != review.SendUndo {
+		t.Fatalf("queued = %+v", queued)
+	}
+	checkedReview(t, repo, server)
+	if len(review.QueuedSharedSends(repo)) != 1 {
+		t.Fatal("an undo the service asked to have again was dropped")
+	}
+}
+
+// What `--share --all` shares is what the workspace it runs in lacks: an
+// override shared with another workspace is not yet shared with this one.
+func TestShareAllIsRelativeToTheWorkspaceItRunsIn(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || entry.Shared.Workspace != "" || entry.Shared.RepoURL != sharedRepoURL {
+		t.Fatalf("entry = %+v", entry)
+	}
+	server.seen()
+	// Here it is shared already.
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, "--share", "--all"); code != 0 || !strings.Contains(stdout, "nothing to share") || len(server.seen()) != 0 {
+		t.Fatalf("share here: exit %d: %s", code, stdout)
+	}
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--workspace", otherWorkspace, "--share", "--all")
+	requests := server.seen()
+	if code != 0 || !strings.Contains(stdout, "shared 1 finding override") || len(requests) != 1 || requests[0].workspace != otherWorkspace || requests[0].body["key"] != id {
+		t.Fatalf("share there: exit %d: %s%s %+v", code, stdout, stderr, requests)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || entry.Shared.Workspace != otherWorkspace {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, "--workspace", otherWorkspace, "--share", "--all"); code != 0 || !strings.Contains(stdout, "nothing to share") || len(server.seen()) != 0 {
+		t.Fatalf("share there again: exit %d: %s", code, stdout)
+	}
+}

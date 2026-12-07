@@ -151,10 +151,11 @@ clone:
   line the finding cited, and before a review SlopCop looks for those lines in
   the reviewed file and treats the override as being where they are now, so
   code added above them does not end it. At least half the fingerprinted lines
-  must still be there, in order; when they are not, the override stays at the
-  lines it was made on. An override made before this has no fingerprints and
-  stays at its lines too, until you override the finding again or share it,
-  which fingerprints the lines it cites as they are then.
+  must still be there, in order, and at least two of them: one line alone
+  never moves an override, so an override of a single line stays at the lines
+  it was made on, as does one whose lines are no longer found. The
+  fingerprints are of the lines the reviewers read, so an override whose
+  review is no longer on record has none and stays at its lines too.
 
 A finding left out this way is never hidden. It is listed apart from the
 findings and does not fail the check: in `human` under *findings left out*,

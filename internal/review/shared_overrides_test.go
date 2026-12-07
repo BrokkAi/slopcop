@@ -41,23 +41,36 @@ func TestLineFingerprintsAreOfTheTrimmedNonblankLines(t *testing.T) {
 	}
 }
 
-func TestLineFingerprintsReadTheWorkingTree(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "a.go"), []byte("one\r\ntwo\r\n\r\nthree\r\n"), 0600); err != nil {
+// Fingerprints are of the lines the reviewers read, not of whatever is at
+// the cited range once the file has changed.
+func TestLineFingerprintsAreOfTheReviewedLines(t *testing.T) {
+	root, c, s := reviewRepoWith(t, "one\r\ntwo\r\nthree\r\n\r\nfour\r\nfive\r\n")
+	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", filepath.Join(t.TempDir(), "trace"))}}}
+	finding := Run(context.Background(), s, c, o).Findings()[0]
+	want := fingerprintLines(splitLines([]byte("one\ntwo\nthree\n\nfour\nfive\n")), *finding.StartLine, *finding.EndLine)
+	if len(want) == 0 {
+		t.Fatalf("the finding cites no lines: %+v", finding)
+	}
+	// Other code now sits at the cited range.
+	if err := os.WriteFile(filepath.Join(root, finding.Path), []byte("new\nnew too\nunrelated\nalso unrelated\nmore\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	line := func(n int) *int { return &n }
-	prints := LineFingerprints(root, Finding{Path: "a.go", StartLine: line(2), EndLine: line(4)})
-	if !slices.Equal(prints, []string{lineFingerprint("two"), lineFingerprint("three")}) {
-		t.Fatalf("prints = %v", prints)
+	if prints := LineFingerprints(root, finding); !slices.Equal(prints, want) {
+		t.Fatalf("prints = %v, want %v", prints, want)
 	}
-	for _, f := range []Finding{
-		{Path: "a.go"},
-		{Path: "missing.go", StartLine: line(1), EndLine: line(2)},
-		{Path: "../a.go", StartLine: line(1), EndLine: line(2)},
-		{Path: filepath.Join(root, "a.go"), StartLine: line(1), EndLine: line(2)},
-	} {
-		if prints = LineFingerprints(root, f); prints == nil || len(prints) != 0 {
+	override, _, err := OverrideFinding(root, finding.ID, "wrong")
+	if err != nil || !slices.Equal(override.LineFingerprints, want) {
+		t.Fatalf("%+v %v", override, err)
+	}
+	line := func(n int) *int { return &n }
+	moved, unknown, uncited := finding, finding, finding
+	moved.StartLine, moved.EndLine = line(*finding.StartLine+1), line(*finding.EndLine+1)
+	unknown.ID = "rv-0123456789ab"
+	uncited.StartLine, uncited.EndLine = nil, nil
+	// A range no review on record reported, or a finding none did, has no
+	// lines known to be its own.
+	for _, f := range []Finding{moved, unknown, uncited} {
+		if prints := LineFingerprints(root, f); prints == nil || len(prints) != 0 {
 			t.Errorf("%+v: prints = %v, want empty and not nil", f, prints)
 		}
 	}
@@ -93,14 +106,16 @@ func TestRelocateFollowsTheFingerprintedLines(t *testing.T) {
 	if _, _, ok := relocate(nil, file, 11); ok {
 		t.Fatal("relocated without fingerprints")
 	}
-	// One surviving line that the file has many times says nothing of where
-	// the lines went; one the file has once does.
+	// One surviving line never moves an override, even one the file has
+	// once: the cited line may be gone and this one another.
 	braces := fingerprintLines([]string{"release := build()", "}"}, 1, 2)
-	if start, end, ok := relocate(braces, []string{"func a() {", "}", "", "func b() {", "}"}, 1); ok {
-		t.Fatalf("relocated to an unrelated identical line: %d-%d", start, end)
+	for _, file := range [][]string{{"func a() {", "}", "", "func b() {", "}"}, {"func a() {", "}"}} {
+		if start, end, ok := relocate(braces, file, 9); ok {
+			t.Fatalf("relocated on one line: %d-%d", start, end)
+		}
 	}
-	if start, end, ok := relocate(braces, []string{"func a() {", "}"}, 9); !ok || start != 2 || end != 2 {
-		t.Fatalf("one line the file has once: %d-%d %v", start, end, ok)
+	if start, end, ok := relocate(fingerprintLines([]string{"release := build()"}, 1, 1), slices.Concat(numberedLines("new", 1, 30), []string{"release := build()"}), 1); ok {
+		t.Fatalf("an override of one line relocated: %d-%d", start, end)
 	}
 	// Of two equal copies, the one nearest the stored lines.
 	twice := slices.Concat(body, numberedLines("gap", 1, 50), body)
@@ -329,18 +344,34 @@ func TestQueuedSendsAreReplacedDroppedAndBounded(t *testing.T) {
 	if err := QueueSharedSend(root, send(SendShare, "rv-000000000003", "other")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := DropSharedSends(root, "rv-000000000003", "https://example.test", ""); err != nil || n != 1 {
+	if n, err := DropSharedSends(root, SharedPlace{Service: "https://example.test"}, "rv-000000000003"); err != nil || n != 1 {
 		t.Fatalf("drop sends: %d %v", n, err)
 	}
 	if queued = QueuedSharedSends(root); len(queued) != 2 || queued[1].Workspace != "other" || queued[1].Kind != SendShare {
 		t.Fatalf("queued = %+v", queued)
 	}
-	if n, err := DropSharedSends(root, "rv-000000000003", "https://other.test", "other"); err != nil || n != 0 {
+	if n, err := DropSharedSends(root, SharedPlace{Service: "https://other.test", Workspace: "other"}, "rv-000000000003"); err != nil || n != 0 {
 		t.Fatalf("dropped a send to another service: %d %v", n, err)
+	}
+	// Nor of another repository: the same key there is another decision,
+	// and a later send about one does not replace the other's.
+	if n, err := DropSharedSends(root, SharedPlace{Service: "https://example.test", Workspace: "other", RepoURL: "https://github.com/acme/gadgets"}, "rv-000000000003"); err != nil || n != 0 {
+		t.Fatalf("dropped a send about another repository: %d %v", n, err)
+	}
+	elsewhere := send(SendUndo, "rv-000000000003", "other")
+	elsewhere.RepoURL = "https://github.com/acme/gadgets"
+	if err := QueueSharedSend(root, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if queued = QueuedSharedSends(root); len(queued) != 3 || queued[1].Kind != SendShare || queued[2].RepoURL != elsewhere.RepoURL {
+		t.Fatalf("queued = %+v", queued)
+	}
+	if n, err := DropSharedSends(root, elsewhere.Place(), elsewhere.Key); err != nil || n != 1 {
+		t.Fatalf("drop: %d %v", n, err)
 	}
 	for _, key := range []string{"rv-000000000002", "rv-000000000003"} {
 		workspace := map[string]string{"rv-000000000003": "other"}[key]
-		if n, err := DropSharedSends(root, key, "https://example.test", workspace); err != nil || n != 1 {
+		if n, err := DropSharedSends(root, SharedPlace{Service: "https://example.test", Workspace: workspace}, key); err != nil || n != 1 {
 			t.Fatalf("drop %s: %d %v", key, n, err)
 		}
 	}

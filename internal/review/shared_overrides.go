@@ -184,18 +184,38 @@ func workingLines(root, path string) []string {
 }
 
 // LineFingerprints fingerprints the lines a finding cites, read from the
-// working tree. It is empty, never nil, for a finding without a path and
-// lines, or whose file cannot be read.
+// tree of the review that reported it: the working tree may have changed
+// since, and the lines at the cited range now may be other code. It is
+// empty, never nil, for a finding without a path and lines, one no review on
+// record reported at that place, or one whose file cannot be read from that
+// review's tree. An override without fingerprints stays at its lines.
 func LineFingerprints(root string, f Finding) []string {
 	if f.StartLine == nil || f.EndLine == nil || *f.StartLine < 1 || *f.EndLine < *f.StartLine {
 		return []string{}
 	}
-	return fingerprintLines(workingLines(root, f.Path), *f.StartLine, *f.EndLine)
+	reported, tree, found, err := reportedFinding(root, f.ID)
+	if err != nil || !found || tree == "" || reported.StartLine == nil || reported.EndLine == nil ||
+		*reported.StartLine != *f.StartLine || *reported.EndLine != *f.EndLine {
+		return []string{}
+	}
+	path := strings.TrimPrefix(repositoryPath(root, f.Path), "./")
+	if path != strings.TrimPrefix(repositoryPath(root, reported.Path), "./") || !safeReportPath(path) {
+		return []string{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	blob, err := gitx.Blob(ctx, root, tree+":"+path)
+	if err != nil || len(blob) > maxFingerprintedFile {
+		return []string{}
+	}
+	return fingerprintLines(splitLines(blob), *f.StartLine, *f.EndLine)
 }
 
 // relocate finds where the fingerprinted lines are in lines now. It returns
 // the first and last line of the best run of them: fingerprints found in
-// order, at least half of them, each within a few lines of the one before.
+// order, at least half of them and at least two, each within a few lines of
+// the one before. One line alone never moves an override: the file can have
+// it elsewhere, and having it once does not make that the cited one.
 // Of equal runs the one nearest the stored start wins, so lines that did not
 // move stay put. ok is false when no run has half the fingerprints: the
 // lines were rewritten or are gone.
@@ -257,22 +277,8 @@ func relocate(prints []string, lines []string, storedStart int) (start, end int,
 			bestCount, bestStart, bestEnd = count, first, last
 		}
 	}
-	if bestCount == 0 || bestCount*2 < len(prints) {
+	if bestCount < 2 || bestCount*2 < len(prints) {
 		return 0, 0, false
-	}
-	if bestCount == 1 {
-		// One line says where the lines went only when the file has it
-		// once: a brace or a blank return is on many lines, and the nearest
-		// of them is no evidence.
-		times := 0
-		for _, f := range file {
-			if f.print == lineFingerprint(lines[bestStart-1]) {
-				times++
-			}
-		}
-		if times != 1 {
-			return 0, 0, false
-		}
 	}
 	return bestStart, bestEnd, true
 }
@@ -534,6 +540,8 @@ type SharedSend struct {
 	// one the login is bound to.
 	Service   string `json:"service"`
 	Workspace string `json:"workspace,omitempty"`
+	// RepoURL is the repository the send is about, as its body names it.
+	RepoURL string `json:"repoUrl,omitempty"`
 	// Body is the request body as it was first sent.
 	Body     json.RawMessage `json:"body"`
 	QueuedAt time.Time       `json:"queuedAt"`
@@ -578,10 +586,16 @@ func changeQueue(root string, change func([]SharedSend) []SharedSend) error {
 	})
 }
 
-// sameTarget reports whether two sends are about one override in one
-// workspace of one service.
+// Place is where the send goes.
+func (s SharedSend) Place() SharedPlace {
+	return SharedPlace{Service: s.Service, Workspace: s.Workspace, RepoURL: s.RepoURL}
+}
+
+// sameTarget reports whether two sends are about one override of one
+// repository in one workspace of one service. The same key in another
+// repository is another decision.
 func sameTarget(a, b SharedSend) bool {
-	return a.Key == b.Key && a.Service == b.Service && a.Workspace == b.Workspace
+	return a.Key == b.Key && a.Place() == b.Place()
 }
 
 // QueueSharedSend keeps a send for the next sync. It replaces any earlier
@@ -597,12 +611,12 @@ func QueueSharedSend(root string, send SharedSend) error {
 	})
 }
 
-// DropSharedSends removes every queued send about an override in one
-// workspace of one service, once a later command about it was answered
-// there: that answer is the latest word on it. A send to another workspace
-// still waits. dropped is how many there were.
-func DropSharedSends(root, key, service, workspace string) (dropped int, err error) {
-	answered := SharedSend{Key: key, Service: service, Workspace: workspace}
+// DropSharedSends removes every queued send about an override at one place,
+// once a later command about it was answered there: that answer is the
+// latest word on it. A send to another workspace, or about another
+// repository, still waits. dropped is how many there were.
+func DropSharedSends(root string, place SharedPlace, key string) (dropped int, err error) {
+	answered := SharedSend{Key: key, Service: place.Service, Workspace: place.Workspace, RepoURL: place.RepoURL}
 	return dropQueued(root, func(s SharedSend) bool { return sameTarget(s, answered) })
 }
 
