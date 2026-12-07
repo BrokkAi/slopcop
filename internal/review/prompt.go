@@ -179,7 +179,9 @@ func reviewPrompt(root string, capture Capture, in intent, history string, patch
 		fmt.Fprintf(&b, "The review could not tell the reviewed commits from other history here (%s), so the diff may include changes pulled, merged or switched to outside the reviewed commits. ", capture.Unattributed)
 		b.WriteString("Before reporting a finding, keep in mind that some changes may come from merged-in history outside the reviewed commits.\n")
 	}
-	if capture.DiffTree != "" {
+	if len(capture.LeftOut) > 0 {
+		b.WriteString(leftOutBrief(capture.LeftOut))
+	} else if capture.DiffTree != "" {
 		b.WriteString("Large data artifacts were omitted before this review. Review only the changed paths in this captured diff; their omitted contents have not been analyzed.\n")
 	}
 	if adapter == codexAdapter {
@@ -245,6 +247,47 @@ func nonCodeBrief(paths []string) string {
 		"- wording unclear enough to mislead its reader.\n" +
 		"The guideline above to ignore documentation and typos does not apply to these files. A typo that misleads no one is still not a finding, and neither is a preference of wording, tone or formatting. " +
 		"Report these findings in the same format as the others, with the same priority tags and a location in the file. " + rest
+}
+
+// leftOutReasons says, by reason, why the check kept a changed file out of
+// the reviewed tree.
+var leftOutReasons = map[string]string{
+	"excluded":     "excluded by .bifrostignore or [check] exclude",
+	"large-json":   "large JSON data file",
+	"large-binary": "large binary file",
+}
+
+// leftOutBrief tells the reviewers which changed files the check kept out of
+// the tree they read, and why. Without it a reviewer that finds a manifest,
+// test or import naming one reports the file as missing from the change
+// (BrokkAi/slopcop#361).
+func leftOutBrief(files []LeftOutFile) string {
+	lines := make([]string, len(files))
+	for i, file := range files {
+		path := file.Path
+		// A name that could break out of the list is quoted, as git quotes
+		// one in the diffstat.
+		if strings.ContainsFunc(path, unicode.IsControl) || strings.ContainsAny(path, "<>\"\t") || strings.TrimSpace(path) != path {
+			path = strconv.Quote(path)
+		}
+		reason := leftOutReasons[file.Reason]
+		if reason == "" {
+			reason = file.Reason
+		}
+		lines[i] = fmt.Sprintf("%s\t%s\t%d bytes\t%s", path, file.Change, file.Bytes, reason)
+	}
+	cut := ""
+	if list := strings.Join(lines, "\n"); len(list) > changedFilesLimit {
+		cut = fmt.Sprintf(" The list above is cut to fit and names only some of the %d files left out: a changed path it does not name may be one of them, so do not report a path as missing from the change on the strength of the diff alone.", len(files))
+	}
+	return "\n## Files left out of this review\n" +
+		"These changed files are part of the change, but the check kept their changes out of the tree you review, so they are not in the diffstat or the diffs. In the snapshot an added one is absent, and a modified or deleted one holds its base version, not the changed one: do not read it as the current file.\n" +
+		"<left_out_files source=\"slopcop check\" trust=\"deterministic\" columns=\"path, change, size, reason\">\n" +
+		boundReviewSection(strings.Join(lines, "\n"), changedFilesLimit, "left-out files") +
+		"\n</left_out_files>\n" +
+		"A path in this list exists in the change as its change column says. Do not report a reference to an added or modified one as missing, absent or unresolved, and do not ask for it to be added. " +
+		"Their contents have not been reviewed: if a finding depends on what one of them holds, say that the file was not reviewed, rather than that it is missing. " +
+		"Review only the changed paths in the captured diff." + cut + "\n"
 }
 
 func hasBinaryNumstat(numstat string) bool {
