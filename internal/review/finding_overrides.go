@@ -21,7 +21,9 @@ import (
 // when the change moves on. The overrides live in the common git directory
 // every worktree of the clone shares. Committing them would change the
 // reviewed tree, and with it the review's reuse and approval. A workspace that
-// tracks reviews is told of each one; see tracking.go.
+// tracks reviews is told of each one; see tracking.go. A workspace also
+// shares them among its members unless it turned that off; see
+// shared_overrides.go.
 
 const (
 	// overridesFile holds the clone's finding overrides.
@@ -58,6 +60,13 @@ type FindingOverride struct {
 	// left out a finding that matched it, or told the reviewers to. Undoing
 	// the override withdraws their push approval.
 	Trees []string `json:"trees,omitempty"`
+	// LineFingerprints anchor the override to the text of the lines its
+	// finding cited, so it follows them when they move: see relocate.
+	LineFingerprints []string `json:"lineFingerprints,omitempty"`
+	// Shared is set once the workspace has the override: one made here and
+	// shared, or one another member made, which arrived by sync. Nil for an
+	// override only this clone has.
+	Shared *SharedOverride `json:"shared,omitempty"`
 }
 
 // overrideList is the content of overridesFile.
@@ -166,24 +175,26 @@ func OverrideFinding(root, id, reason string) (override FindingOverride, added b
 		finding = existing[i].Finding
 	} else {
 		var found bool
-		if finding, found, err = reportedFinding(root, id); err != nil {
+		if finding, _, found, err = reportedFinding(root, id); err != nil {
 			return FindingOverride{}, false, err
 		} else if !found {
 			return FindingOverride{}, false, fmt.Errorf("no review of this checkout reported finding %s; use an id from review.findings of the latest `slopcop check`", id)
 		}
 	}
-	// Parsing leaves a path absolute when it cannot tell which changed file
-	// it is; the repository root can, and later reviews cite paths relative.
-	if filepath.IsAbs(finding.Path) {
-		if rel, err := filepath.Rel(root, finding.Path); err == nil && filepath.IsLocal(rel) {
-			finding.Path = filepath.ToSlash(rel)
-		}
-	}
+	finding.Path = repositoryPath(root, finding.Path)
 	override = FindingOverride{ID: id, Finding: finding, Reason: reason, OverriddenAt: time.Now().UTC()}
+	if prints := LineFingerprints(root, finding); len(prints) > 0 {
+		override.LineFingerprints = prints
+	}
 	err = changeOverrides(root, func(overrides []FindingOverride) ([]FindingOverride, bool) {
 		for i := range overrides {
 			if overrides[i].ID == id {
 				overrides[i].Reason = reason
+				// An override from before fingerprints gets them when the
+				// review that reported its finding is still on record.
+				if len(overrides[i].LineFingerprints) == 0 {
+					overrides[i].LineFingerprints = override.LineFingerprints
+				}
 				override = overrides[i]
 				return overrides, true
 			}
@@ -215,7 +226,7 @@ func UndoFindingOverride(root, id string) (removed FindingOverride, found bool, 
 		// as they are now.
 		replayed, _ := Replay(record.Verdict)
 		for _, v := range []Verdict{record.Verdict, replayed} {
-			v.applyOverrides(overrides, nil)
+			v.applyOverrides(v.located(root, overrides), nil)
 			if i := slices.IndexFunc(v.Overridden, func(f OverriddenFinding) bool { return f.ID == id }); i >= 0 {
 				target = v.Overridden[i].OverrideID
 				break
@@ -320,14 +331,14 @@ func (v *Verdict) settleOverrides(root string) {
 
 // reportedFinding finds the finding with the given id in the latest review
 // of the checkout, then in the rounds still on record, newest first.
-func reportedFinding(root, id string) (Finding, bool, error) {
+func reportedFinding(root, id string) (finding Finding, tree string, found bool, err error) {
 	store, err := stateStore(root)
 	if err != nil {
-		return Finding{}, false, err
+		return Finding{}, "", false, err
 	}
 	last, err := store.Last()
 	if err != nil {
-		return Finding{}, false, err
+		return Finding{}, "", false, err
 	}
 	if last != nil {
 		// `slopcop review show` prints ids from the replies rebuilt from the
@@ -337,13 +348,13 @@ func reportedFinding(root, id string) (Finding, bool, error) {
 		// any reviewer's finding in it.
 		for _, f := range slices.Concat(last.reported(), replayed.reported(), last.parsed(), replayed.parsed()) {
 			if f.ID == id {
-				return f, true, nil
+				return f, last.Capture.CheckedTree(), true, nil
 			}
 		}
 	}
 	ledger, _, err := store.ledger()
 	if err != nil {
-		return Finding{}, false, err
+		return Finding{}, "", false, err
 	}
 	var newest *Finding
 	var newestTime time.Time
@@ -351,15 +362,27 @@ func reportedFinding(root, id string) (Finding, bool, error) {
 		for _, round := range rounds {
 			for _, f := range round.Findings {
 				if f.ID == id && (newest == nil || round.Time.After(newestTime)) {
-					newest, newestTime = &f, round.Time
+					newest, newestTime, tree = &f, round.Time, round.Capture.CheckedTree()
 				}
 			}
 		}
 	}
 	if newest != nil {
-		return *newest, true, nil
+		return *newest, tree, true, nil
 	}
-	return Finding{}, false, nil
+	return Finding{}, "", false, nil
+}
+
+// repositoryPath is a finding's path relative to the repository root.
+// Parsing leaves a path absolute when it cannot tell which changed file it
+// is; the root can, and later reviews cite paths relative.
+func repositoryPath(root, path string) string {
+	if filepath.IsAbs(path) {
+		if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return path
 }
 
 // ApplyFindingOverrides is applyOverrides with the clone's finding
@@ -378,7 +401,7 @@ func ApplyFindingOverrides(root string, v Verdict) (Verdict, error) {
 	if err != nil {
 		return v, err
 	}
-	v.applyOverrides(overrides, acceptedFindings(root, rounds, v.Capture))
+	v.applyOverrides(v.located(root, overrides), acceptedFindings(root, rounds, v.Capture))
 	v.converge(root, rounds)
 	return v, nil
 }
@@ -409,7 +432,11 @@ func (v *Verdict) applyOverrides(overrides []FindingOverride, accepted []accepte
 		// is, so an override stored under either reviewer's id still holds.
 		f := mergeGroup(group)
 		if id, match := matchGroup(group, func(g Finding) (string, string) { return matchOverride(overrides, g) }); id != "" {
-			v.Overridden = append(v.Overridden, OverriddenFinding{Finding: f, OverrideID: id, Match: match})
+			left := OverriddenFinding{Finding: f, OverrideID: id, Match: match}
+			if i := slices.IndexFunc(overrides, func(o FindingOverride) bool { return o.ID == id }); i >= 0 {
+				left.attribute(overrides[i])
+			}
+			v.Overridden = append(v.Overridden, left)
 		} else if a, match := matchAcceptedGroup(accepted, group); match != "" {
 			v.Overridden = append(v.Overridden, OverriddenFinding{Finding: f, OverrideID: a.finding.ID, Match: match, Round: a.round})
 		}
@@ -424,6 +451,18 @@ func (v *Verdict) applyOverrides(overrides []FindingOverride, accepted []accepte
 			v.Error = unread + "; run the check again"
 		}
 	}
+}
+
+// attribute names who overrode the finding and why, when the override is one
+// the workspace shares: the author of the change it leaves a finding out of
+// may not be the one who made it.
+func (f *OverriddenFinding) attribute(o FindingOverride) {
+	if o.Shared == nil || o.Shared.Undone {
+		return
+	}
+	f.SharedBy = o.Shared.CreatedBy.Name()
+	f.Actor = o.Shared.Actor.String()
+	f.Reason = cutRunes(oneLine(o.Reason), MaxDispositionReason)
 }
 
 // unreadChange is what a reviewer with findings could not read, or "". A

@@ -132,11 +132,28 @@ SlopCop starts the adapters it installs with `npx` with npm's install scripts
 turned off, so installing an adapter runs no package script. The Ollama
 reviewer's opencode is the exception: its install script unpacks its binary.
 
+### What the local review sends to SlopCop
+
+SlopCop learns whether the local review ran and how many reviewers finished,
+as described under [Whether the review ran](#whether-the-review-ran). Before a
+review runs, the check also asks the service for the repository's shared
+overrides, a request that carries only the repository URL. What the review
+found stays on your machine, with two exceptions, each described below:
+
+- **A finding you override.** When someone runs `slopcop override <rv-id>`,
+  that override is shared with the workspace. Sharing is on by default.
+- **The review's findings and what it used**, only when the workspace turned on
+  review tracking, which is off by default.
+
+**Never sent, by either:** the review prompt, the diff, the intent text, and the
+reviewers' replies as written, transcripts, logs and stderr.
+
 ### Whether the review ran
 
 SlopCop learns whether the local review ran and how many reviewers finished.
-What they found stays on your machine unless your workspace turns on
-[review tracking](#review-tracking).
+What they found stays on your machine, apart from a finding you override
+([shared review overrides](#shared-review-overrides)) and what your workspace
+asks for with [review tracking](#review-tracking).
 
 Every check request says which halves the check runs. A check that runs only
 the hosted half says why: no reviewers are set up, the run is in CI, an
@@ -146,21 +163,74 @@ both halves, the CLI sends three more facts: how many reviewers finished, how
 many failed, and whether an earlier review was reused.
 
 That is all of it. Which models or providers you use, the findings, how many
-there were, and whether the review was clean are not sent. `--mode ai` makes
-no request and sends nothing. The service uses these facts to show you, in the
+there were, and whether the review was clean are not sent. `--mode ai` sends none of
+these facts. The service uses these facts to show you, in the
 web app's setup checklist and in a `Setup:` line after a check, when the AI
 review is not running, and to show a team's owners and managers which members
 have run a check with it. There is no switch for this. A release from before
 it sends none of it.
 
+### Shared review overrides
+
+`slopcop override <rv-id> --reason "..."` shares the override with the
+workspace your checks of the repository run in, so every member's later reviews
+of that repository leave the finding out too. This is on by default for every
+workspace. Workspaces that existed before the CLI release that added it start
+sharing overrides when their members upgrade to that release. An owner or
+manager can turn it off in the workspace's settings, and
+`slopcop override <rv-id> --reason "..." --local` keeps one override in the
+clone and sends nothing.
+
+Nothing is sent passively. An override is sent only when someone runs
+`slopcop override` on a finding, or publishes one the clone already has with
+`slopcop override --share`. Overrides made before that release, or with
+`--local`, are not uploaded on their own. The command then sends:
+
+- the finding's `rv-` id, its file path and line range, and its priority and
+  category tag;
+- its title, cut to 200 characters, and its message, cut to 500, each on one
+  line, with fenced code and inline code over 40 characters removed first;
+- your reason, on one line, through the same code filter, cut to 500
+  characters;
+- a fingerprint of each line the finding cited, at most 64: the first four
+  bytes of a SHA-256 of the line without its surrounding white space. The lines
+  themselves are not sent. The fingerprints let an override follow its lines
+  when they move;
+- the CLI version, the id of the check whose review reported the finding when
+  there is one, and whether an agent harness ran the command and which
+  (`claude-code`, `codex` and so on), else that a person did.
+
+The code filter reduces the chance of sending quoted code or a secret but
+cannot rule it out, since a reviewer's prose, or your reason, can quote either
+in plain words. Use `--local` where that matters.
+
+A finding that cites no file and line range is never shared: it stays in the
+clone, and the command says so. The override of a whole review
+(`slopcop override --reason` without an id) is never shared either.
+
+`slopcop override --undo <rv-id>` of a shared override sends the `rv-` id, the
+CLI version and the same agent-or-person note, and undoes it for the whole
+workspace.
+
+Before a check runs its local review, it asks the service for the repository's
+shared overrides. That request carries the repository URL and nothing else. It
+also sends any override or undo an earlier command could not deliver. It has
+two seconds; when the service does not answer, the check uses the list it read
+last and goes on. `--mode static` runs no review and makes no such request.
+Without a login, or without an `origin` remote the service checks, nothing is
+sent or read and overrides stay in the clone.
+
+The service keeps a shared override with the account that made it, so members
+see who overrode what: see
+[Override a review finding](/checks/false-positives/#override-a-review-finding).
+
 ### Review tracking
 
-What the local review found goes to the SlopCop service only when your
-workspace turns on **review tracking**, which is off by default. A CLI upgrade
-alone never starts sending it: the CLI reports a review only when the answer to
-that check says the workspace tracks reviews, and only for a check that ran
-both halves, so `--mode ai` and a check whose static half did not finish send
-no report.
+Review tracking is separate from shared overrides and is off by default. A CLI
+upgrade alone never turns it on: the CLI reports a review only when the answer
+to that check says the workspace tracks reviews, and only for a check that ran
+both halves, so `--mode ai` and a check whose static half did not finish report
+nothing.
 
 With tracking on, after printing the report the CLI sends the service, for that
 check:
@@ -210,7 +280,8 @@ check:
   prose can quote either. A finding that cites no place is sent with only its
   `rv-` id, priority and category tag, and no text.
 - **Later commands:** `slopcop override` of a finding or a whole review, with your
-  reason, and `--undo`.
+  reason, and `--undo`. An override of a finding made with `--local` is not
+  sent.
 
 **Never sent:** the review prompt, the diff, the intent text, and the reviewers'
 replies as written, transcripts, logs and stderr.

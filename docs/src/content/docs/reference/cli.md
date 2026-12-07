@@ -392,6 +392,29 @@ left-out finding's id) and withdraws the push approval of every tree that
 relied on it; `--list [--format json]` lists them with their reasons. See
 [Override a review finding](/checks/false-positives/#override-a-review-finding).
 
+An override of a finding is also shared with the workspace, unless the
+workspace turned that off: its members' later reviews of the repository leave
+the finding out too. See
+[Overrides are shared with the workspace](/checks/false-positives/#overrides-are-shared-with-the-workspace)
+and, for what is sent,
+[Shared review overrides](/account/privacy/#shared-review-overrides).
+
+| Flag | Meaning |
+|---|---|
+| `--reason "..."` | why the finding does not hold; required to override, shown to later reviewers and, for a shared override, to the workspace |
+| `--local` | with an `rv-` id: keep the override in this clone and send nothing, including a send of it that still waited; refused for an override the workspace already shares |
+| `--share <rv-id>` | share an override the clone already has, as it stands |
+| `--share --all` | share every override made in this clone that the workspace does not have, except those a member undid for the workspace; one that arrived from another workspace is shared by id |
+| `--undo <rv-id>` | undo an override; a shared one is undone for the whole workspace |
+| `--list` | list the clone's overrides, its own and the shared ones, with when each was made and the reason, and for a shared one who made it, as a person or an agent |
+| `-w`, `--workspace` | the workspace a finding override is shared with, chosen as for `check` |
+| `--format json` | with `--list` or `--pending` |
+| `--root` | repository path |
+
+Sharing never fails the command or changes its exit code, and takes at most a
+few seconds. `--share` is the exception: it exits `2` when it has no login or
+remote to share with, or the service refuses.
+
 `slopcop override --reason "..."` accepts demonstrably incorrect findings
 from the last complete review of the same working-tree snapshot, provided
 the static half passed or did not run. It does not accept a review-only

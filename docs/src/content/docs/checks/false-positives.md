@@ -116,11 +116,12 @@ by whom it was ignored. It shows 25 at a time; pass `--page 2` for the next.
 ## Override a review finding
 
 `slopcop ignore` is for static findings, which the service reports and keeps.
-The local LLM review runs on your machine, so a wrong finding is overridden
-locally instead. If your workspace turned on
-[review tracking](/account/privacy/#review-tracking), the override and its
-reason are also recorded with the check. Each finding carries an id
-starting with `rv-`: `id` in `review.findings` in `json`, and beside each
+The local LLM review runs on your machine, so a wrong finding is overridden in
+your clone, and the override is then
+[shared with your workspace](#overrides-are-shared-with-the-workspace). If your
+workspace turned on [review tracking](/account/privacy/#review-tracking), the
+override and its reason are also recorded with the check. Each finding carries
+an id starting with `rv-`: `id` in `review.findings` in `json`, and beside each
 finding under the review's count in `human`.
 
 ```console
@@ -146,6 +147,15 @@ clone:
   (`match: words`). A short finding, such as a title alone, is left out only
   when its text is the same. The same text far from the overridden lines is
   another instance and is reported.
+- An override follows its lines when they move. It keeps a fingerprint of each
+  line the finding cited, and before a review SlopCop looks for those lines in
+  the reviewed file and treats the override as being where they are now, so
+  code added above them does not end it. At least half the fingerprinted lines
+  must still be there, in order, and at least two of them: one line alone
+  never moves an override, so an override of a single line stays at the lines
+  it was made on, as does one whose lines are no longer found. The
+  fingerprints are of the lines the reviewers read, so an override whose
+  review is no longer on record has none and stays at its lines too.
 
 A finding left out this way is never hidden. It is listed apart from the
 findings and does not fail the check: in `human` under *findings left out*,
@@ -169,7 +179,64 @@ again on the next check.
 
 A finding override is kept in the clone's git directory, shared by all its
 worktrees and branches, and not committed, so it does not change the reviewed
-tree. It is yours alone: it is not in your workspace, and `-w` does not apply.
+tree.
+
+### Overrides are shared with the workspace
+
+An override of a finding is also sent to the workspace your checks of the
+repository run in (`-w`/`--workspace` names another, as for `check`). Every
+member's next check that reviews reads the repository's shared overrides
+first, so the finding is left out of their reviews too. Sharing is on by
+default; an owner or manager can turn it off in the workspace's settings. What
+is sent is listed under
+[Shared review overrides](/account/privacy/#shared-review-overrides): the
+finding's place and text, your reason, and fingerprints of the cited lines.
+Code blocks and long inline code are stripped from the text first, though it
+can still quote your code. Never the prompt, the diff, or a reviewer's reply.
+
+```console
+slopcop override rv-3f9a1c0b7d2e --reason "..." --local   # keep this one in the clone
+slopcop override --share rv-3f9a1c0b7d2e                  # share one the clone already has
+slopcop override --share --all                            # share those made here that the workspace lacks
+```
+
+- `--local` keeps one override in the clone and sends nothing. It is
+  refused for an override the workspace already shares, whose reason is the
+  workspace's.
+- A finding that cites no file and line range is never shared, and the command
+  says so.
+- Overrides the clone already had are not uploaded on their own; `--share`
+  publishes them.
+- Without a login or an `origin` remote the service checks, the override stays
+  in the clone. When the service does not answer, the override or undo is sent
+  by the next check that reviews. A clone keeps at most 100 of these for 30
+  days, and one dropped past that is not sent. Share a dropped override again
+  with `--share <rv-id>`. After a dropped undo the workspace still has the
+  override, so the next check that reviews brings it back into the clone;
+  undo it again then, or in the web app.
+
+A shared override names who made it. `slopcop override --list` says for each
+override whether it is `local` or `shared`, when it was made, and the reason.
+For a shared one it also says the account that made it, whether a person or an
+agent ran the command (`agent (claude-code)`), and the check that reported the
+finding; `--format json` carries the same
+under `shared`, with `scope`. A review that leaves a finding out because of a
+shared override says who overrode it and why: in `human` under the finding, and
+in `json` as `sharedBy`, `actor` and `reason` on the `review.overridden` entry.
+The agent-or-person note is what the CLI saw in its environment, so read it as
+a label, not as proof.
+
+Any member can undo a shared override, with `slopcop override --undo <rv-id>`,
+and that undoes it for the whole workspace: there is no undo of a shared
+override for one clone only. At their next check that reviews, an override that
+arrived from the workspace is removed from every other clone, and the trees
+that passed because of it lose their push approval there, as with a local
+undo. An override you made yourself stays in your clone when another member
+undoes it: `--list` shows it as `undone for the workspace by` that member, the
+check says so once, and it is shared again only if you run
+`slopcop override --share <rv-id>`. If the workspace turns sharing off, the
+overrides that arrived from it are removed from each clone the same way, and
+the ones made in the clone stay.
 
 `slopcop override --reason "..."` without an id is the other form: it accepts
 every finding of the latest complete review for the current tree only. Later

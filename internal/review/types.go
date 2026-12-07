@@ -305,6 +305,13 @@ type OverriddenFinding struct {
 	// the finding it repeats, at lines unchanged since; OverrideID is then
 	// that finding's id. Zero means a finding override matched.
 	Round int `json:"round,omitempty"`
+	// SharedBy, Actor and Reason are set when the override it matched is
+	// shared with the workspace: the name of the account that made it,
+	// "person", "agent" or "agent (<harness>)" as its CLI said, and its
+	// reason. SharedBy is empty when the service named no account.
+	SharedBy string `json:"sharedBy,omitempty"`
+	Actor    string `json:"actor,omitempty"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // Options are the inputs of Run.

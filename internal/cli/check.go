@@ -319,6 +319,15 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				reviewDone <- v
 				return
 			}
+			// The workspace's shared finding overrides are read first, so
+			// the review leaves out what another member overrode. It runs
+			// beside the static half and is bounded: see syncSharedOverrides.
+			workspace := opts.workspace
+			if prepared.client != nil && prepared.client.Workspace != "" {
+				// The static half already resolved it to an id.
+				workspace = prepared.client.Workspace
+			}
+			syncSharedOverrides(cmd.Context(), cmd.ErrOrStderr(), opts.verbose, cfg, serviceFlag, version, workspace, prepared.repoRoot)
 			v = review.Run(cmd.Context(), store, capture, review.Options{
 				Mode:       mode,
 				Root:       prepared.repoRoot,

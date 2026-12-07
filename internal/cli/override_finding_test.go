@@ -55,7 +55,7 @@ func TestOverrideAReviewFindingThenUndoIt(t *testing.T) {
 
 	code, stdout, _ = runCLI(t, "override", "--root", repo, "--list")
 	for _, want := range []string{
-		"slopcop: 1 review finding is overridden in this clone\n  " + id + " [P2] README.md:1 npm can publish a newer version than the latest GitHub release (1-terra) (overridden ",
+		"slopcop: 1 review finding is overridden in this clone\n  " + id + " [P2] README.md:1 npm can publish a newer version than the latest GitHub release (1-terra) (local, overridden ",
 		"    Reason: release job order: npm needs goreleaser\n",
 		"slopcop: undo one with `slopcop override --undo <id>`\n",
 	} {
