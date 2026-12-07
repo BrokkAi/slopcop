@@ -217,6 +217,12 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 		manifest, _ := os.ReadFile("package.json")
 		a.record("process-manifest=" + strings.TrimSpace(string(manifest)))
 		a.record("session-cwd=" + p.Cwd)
+		// An additional root holding the exported patches, which dsh's
+		// file tools read only inside its roots.
+		for _, dir := range p.AdditionalDirectories {
+			_, err := os.Lstat(filepath.Join(dir, "patches.txt"))
+			a.record(fmt.Sprintf("session-root=%s patches=%v", dir, err == nil))
+		}
 	}
 	// A Codex reviewer's workspace and the config that confines its shell.
 	if strings.HasPrefix(a.mode, "codex-") {
@@ -564,6 +570,12 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 		text = "- [P2] Check the installed package's channel for updates `change.txt:6-7`\n" +
 			"When the npm package is published before goreleaser finishes the GitHub release, the setup script sees a newer npm version than the latest release and reports an update that is not available yet."
 	}
+	// A reply that says what the reviewer could not do, then ends in the
+	// clean reply: prose-clean on every attempt, prose-clean-once only before
+	// a retry.
+	if a.mode == "prose-clean" || a.mode == "prose-clean-once" && !strings.Contains(promptText(p), "## Retry") {
+		text = "I could not read the patch files (they are outside my readable roots), so I reviewed the changed files directly.\n\nNo findings."
+	}
 	if a.mode == "empty" || a.mode == "fail-second-start" {
 		text = ""
 	}
@@ -583,6 +595,8 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 				text = "No additional findings."
 			case "second-prose", "second-prose-alone":
 				text = "The retry path has the same fault.\nIt drops the error in change.txt."
+			case "second-prose-clean":
+				text = "I could not read the patch files, so I looked at the changed files.\n\nNo findings."
 			case "second-empty":
 				text = ""
 			default:

@@ -242,7 +242,10 @@ func TestLocalReviewUsesFilteredTreeAndPreservesSnapshotIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(prompt), "evidence.json") || !strings.Contains(string(prompt), "config.json") || !strings.Contains(string(prompt), "were omitted") || !strings.Contains(string(prompt), capture.CheckedTree()) {
+	// The omitted file is named only as left out, never as a changed file
+	// the reviewers read.
+	changed, leftOut := promptSection(string(prompt), "changed_files"), promptSection(string(prompt), "left_out_files")
+	if strings.Contains(changed, "evidence.json") || !strings.Contains(changed, "config.json") || !strings.Contains(leftOut, "evidence.json") || !strings.Contains(string(prompt), capture.CheckedTree()) {
 		t.Fatalf("review did not honor filtered scope: %.1500s", prompt)
 	}
 	approved, err := review.Reviewed(repo, snapshot.Tree)

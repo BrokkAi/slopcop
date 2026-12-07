@@ -104,7 +104,9 @@ fallbacks stand in for it.
 
 A reviewer that cannot start does not stop the others, and one that ends
 without a verdict is retried once in a fresh session (not after a timeout, a
-missing login or exhausted credits). `review.fallbacks` is an ordered list of
+missing login or exhausted credits). A reply that ends in `No findings.` after
+other text, with no finding tagged `[P0]` to `[P3]`, is no verdict: it is
+neither a finding nor an approval. `review.fallbacks` is an ordered list of
 up to 4 families that stand in for a reviewer that still fails, preferring one
 on another provider. `review.minCompleted` (default 2, at most the number of
 reviewers) is how many reviewers, primaries or fallbacks, must finish for a
@@ -458,7 +460,9 @@ attempt's, and so are those of a [second pass](/checks/read-a-report/#the-second
 second prompt in the same session and reads mostly from the cache. A reused review ran no model, so it has no usage. The figures are
 in the check's [report](/checks/output-formats/#json) and in `last.json`. They
 stay on your machine unless your workspace turns on
-[review tracking](/account/privacy/#review-tracking): the CLI then sends each
+[review tracking](/account/privacy/#review-tracking)
+([whether the review ran](/account/privacy/#whether-the-review-ran) is sent
+either way, as three counts): the CLI then sends each
 reviewer's token counts, the cost its adapter reported and its `billing` with
 the review, so the workspace can see what its reviews cost. The cost worked
 out below, and any price you set, are never sent: the service prices the

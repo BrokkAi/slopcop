@@ -256,6 +256,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	attr := attribution.Detect(prepared.repoRoot)
 	prepared.request.Attribution = attr
+	prepared.request.LocalReview = localReviewPlan(mode, fallback, configuredReviewers(cfg), version)
 	// Whether the workspace lets the check run at all is settled before the
 	// reviewers start, so a refused check neither spends reviewer time nor
 	// reports a review beside its refusal.
@@ -313,6 +314,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				return
 			}
 			capture.NonCode = prepared.reviewNonCode
+			if err := capture.SetLeftOut(prepared.repoRoot, reviewLeftOutFiles(prepared.reviewLeftOut)); err != nil {
+				v.Error = err.Error()
+				reviewDone <- v
+				return
+			}
 			v = review.Run(cmd.Context(), store, capture, review.Options{
 				Mode:       mode,
 				Root:       prepared.repoRoot,
@@ -655,6 +661,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if format == report.FormatHuman {
 		warnLowCredits(cmd, static.response)
 	}
+	// In every format: an agent reads json, where the same notes are under
+	// "setup", and a person reads this.
+	printSetupNotes(cmd.ErrOrStderr(), static.response)
 	// Say whether the tree may be pushed only where the push gate is
 	// installed, and only when the check produced a result to judge: after a
 	// refusal or a pending check, the static half's own message already says
@@ -682,6 +691,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 		fmt.Fprintln(cmd.ErrOrStderr(), advisoryNotice(advisory, blockLevel, prepared.repositoryFailOn))
 	}
 	reportReview(cmd, checkRef, prepared.client, prepared.repoRoot, prepared.request.RepoURL, prepared.snapshot.Branch, verdict, settings, version, opts.verbose)
+	reportReviewSummary(cmd, prepared.request.LocalReview, static, prepared.client, verdict, opts.verbose)
 	return silentExit{exit}
 }
 
@@ -1288,6 +1298,19 @@ func repositoryName(repoURL string) string {
 func sendCheck(ctx context.Context, client *service.Client, request *service.Request, verbose io.Writer) (service.Response, error) {
 	response, err := client.Check(ctx, *request)
 	var rejected *service.Error
+	if request.LocalReview != nil && errors.As(err, &rejected) && refusedField(rejected) {
+		// A service from before localReview refuses the unknown field, so
+		// the check is sent again without it. It goes first, as the newest
+		// field: a service that knows include or attribution keeps them. A
+		// request refused for another reason is refused again, and the
+		// older fields' fallbacks below then see that answer.
+		if verbose != nil {
+			fmt.Fprintln(verbose, "slopcop: the service refused the request; sending the check again without the local review summary")
+		}
+		request.LocalReview = nil
+		response, err = client.Check(ctx, *request)
+		rejected = nil
+	}
 	if request.Include != nil && errors.As(err, &rejected) && refusedField(rejected) {
 		// A service from before include refuses the unknown field. The
 		// caller sends the check again without it.
@@ -1355,6 +1378,10 @@ type preparedCheck struct {
 	// reviewNonCode are the non-code files in the review tree, which the
 	// reviewers are told to read as documentation.
 	reviewNonCode []string
+	// reviewLeftOut are the changed files the filters kept out of the review
+	// tree, which the reviewers are told exist, so a reference to one is not
+	// reported as missing.
+	reviewLeftOut []gitx.OmittedFile
 	// withoutInclude is the check as it was before the request carried
 	// --include, for a service from before include; nil when the request
 	// carries none.
@@ -1466,6 +1493,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	}
 	var omitted []report.OmittedFile
 	var reviewIncluded []string
+	var reviewLeftOut []gitx.OmittedFile
 	reviewMergedClean, reviewSizeOmitted := false, false
 	// withInclude is the upload when --include asks the hosted check for
 	// excluded files: until the request carries include, the patch below
@@ -1498,6 +1526,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		// into it.
 		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 && len(nonCodeReviewed) == 0 {
 			reviewTree = patchTree
+			reviewLeftOut = filtered.OmittedFiles
 		} else {
 			// The review reads what the hosted check would with include:
 			// the files the patterns match as gitignore lines, and, as
@@ -1512,6 +1541,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 				return prepared, err
 			}
 			reviewTree = filteredReview.Tree
+			reviewLeftOut = filteredReview.OmittedFiles
 			reviewIncluded = filteredReview.Reincluded
 			for name := range brought {
 				if !slices.Contains(reviewIncluded, name) {
@@ -1615,7 +1645,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, reviewLeftOut: reviewLeftOut, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1711,6 +1741,16 @@ func (p *preparedCheck) dropInclude() bool {
 	p.omittedFiles = fallback.omitted
 	p.files, p.bytes = fallback.files, fallback.bytes
 	return true
+}
+
+// reviewLeftOutFiles is files, the changed files a filter kept out of the
+// review tree, as the review names them.
+func reviewLeftOutFiles(files []gitx.OmittedFile) []review.LeftOutFile {
+	var leftOut []review.LeftOutFile
+	for _, file := range files {
+		leftOut = append(leftOut, review.LeftOutFile{Path: file.Path, Bytes: file.Bytes, Reason: file.Reason})
+	}
+	return leftOut
 }
 
 func reportOmitted(files []gitx.OmittedFile) []report.OmittedFile {

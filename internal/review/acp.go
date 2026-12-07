@@ -311,6 +311,11 @@ type runner struct {
 	stopWith context.CancelCauseFunc
 	// meter tells the watchdog when the adapter last did review work.
 	meter *progressMeter
+	// extraRoots are directories outside the repository that the session
+	// opens as additional workspace roots, for an adapter whose own file
+	// tools read only inside its roots, such as dsh reading the exported
+	// patches.
+	extraRoots []string
 }
 
 // cleanupTimeout bounds deleting a reviewer's session, so cleanup never
@@ -775,7 +780,7 @@ func (s *runner) setSession(id acp.SessionId) {
 }
 
 func (s *runner) prepare(root string, efforts ...string) error {
-	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, McpServers: []acp.McpServer{}})
+	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, AdditionalDirectories: s.extraRoots, McpServers: []acp.McpServer{}})
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
@@ -922,6 +927,14 @@ func (s *runner) lookAgain(second string) bool {
 			err = cause
 		}
 		s.result.SecondPass = &SecondPass{Error: err.Error()}
+		return true
+	}
+	// A second reply that explains itself and ends in the clean reply is no
+	// verdict either: the pass did not finish, so the first reply stands and
+	// the report says so, without turning the prose into a finding or
+	// dropping it unseen. Its text stays in the record.
+	if proseBeforeClean(text) {
+		s.result.SecondPass = &SecondPass{Text: text, Error: errProseBeforeClean.Error()}
 		return true
 	}
 	s.result.SecondPass = &SecondPass{Text: text}

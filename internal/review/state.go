@@ -1,12 +1,14 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -148,9 +150,11 @@ func (s *Store) write(name string, value any) error {
 	return os.Rename(f.Name(), filepath.Join(s.dir, name))
 }
 
-// parseVerdict treats empty or errored reviewer replies as failed.
+// parseVerdict treats empty or errored reviewer replies as failed, and so a
+// reply that is no verdict because it ends in the clean reply after other
+// text, which a saved review may hold from before that rule.
 func parseVerdict(r Reviewer) Status {
-	if r.Error != "" || strings.TrimSpace(r.Text) == "" {
+	if r.Error != "" || strings.TrimSpace(r.Text) == "" || proseBeforeClean(r.Text) {
 		return StatusFailed
 	}
 	if strings.TrimSpace(r.Text) == CleanReply {
@@ -186,12 +190,14 @@ func reviewStatus(rs []Reviewer, min int) (status Status, incomplete bool) {
 
 // groupVerdict fails on any reviewer failure and retains any finding. An
 // override and the reuse of an earlier review need every reviewer complete.
+// Each reviewer slot is judged by slotOutcomes, so a primary that failed and
+// was replaced by a fallback that finished counts as finished.
 func groupVerdict(rs []Reviewer) Status {
 	if len(rs) == 0 {
 		return StatusFailed
 	}
 	out := StatusClean
-	for _, r := range rs {
+	for _, r := range slotOutcomes(rs) {
 		v := parseVerdict(r)
 		if v == StatusFailed {
 			return v
@@ -199,6 +205,29 @@ func groupVerdict(rs []Reviewer) Status {
 		if v == StatusFindings {
 			out = v
 		}
+	}
+	return out
+}
+
+// slotOutcomes returns, for each primary reviewer in order, the reviewer
+// whose reply decides its slot: the last fallback that stood in for it, or
+// the primary itself when none did.
+func slotOutcomes(rs []Reviewer) []Reviewer {
+	last := map[string]Reviewer{}
+	for _, r := range rs {
+		if r.StandsInFor != "" {
+			last[r.StandsInFor] = r
+		}
+	}
+	var out []Reviewer
+	for _, r := range rs {
+		if r.StandsInFor != "" {
+			continue
+		}
+		if standIn, ok := last[r.Name]; ok {
+			r = standIn
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -377,7 +406,7 @@ func (s *Store) overridable(currentTree string, forPerson bool) (*Record, error)
 	// The check recorded runFailed only beside a review it judged to pass,
 	// an empty one included, or whose findings are overridable.
 	if !r.Verdict.Overridable() && !runFailed {
-		return nil, fmt.Errorf("the latest check of this tree did not finish with findings to accept (review status %s), so there is nothing to override; run `slopcop check` again", r.Verdict.Status)
+		return nil, notOverridable(r.Verdict)
 	}
 	// The review may have left a finding out, or its reviewers may have been
 	// told to, because of a finding override since undone.
@@ -387,6 +416,23 @@ func (s *Store) overridable(currentTree string, forPerson bool) (*Record, error)
 		return nil, errors.New("a finding override this review relied on was undone since; run slopcop check again before overriding")
 	}
 	return r, nil
+}
+
+// notOverridable says why an override cannot accept a review's findings. A
+// review with findings can still fail to qualify, when a reviewer did not
+// finish or did not read the change, and the reason must say which.
+func notOverridable(v Verdict) error {
+	if v.Status == StatusFindings {
+		if unread := v.unreadChange(); unread != "" {
+			return fmt.Errorf("the latest check of this tree has review findings, but a reviewer did not read the whole change (%s), so an override cannot accept them; run `slopcop check` again, or override a wrong finding by its id with `slopcop override <rv-id>`", unread)
+		}
+		for _, r := range slotOutcomes(v.Reviewers) {
+			if parseVerdict(r) == StatusFailed {
+				return fmt.Errorf("the latest check of this tree has review findings, but reviewer %s did not finish (%s), so an override cannot accept them; run `slopcop check` again, or override a wrong finding by its id with `slopcop override <rv-id>`", r.Name, failureText(r))
+			}
+		}
+	}
+	return fmt.Errorf("the latest check of this tree did not finish with findings to accept (review status %s), so there is nothing to override; run `slopcop check` again", v.Status)
 }
 
 // checkedFile notes the tree the latest check judged, whatever its mode: a
@@ -737,4 +783,42 @@ func NewCaptureWithBaseTree(root, branch, baseCommit, baseTree, tree, diffTree s
 		capture.DiffTree = diffTree
 	}
 	return capture, err
+}
+
+// SetLeftOut records files, the changed files the check kept out of the
+// reviewed tree, on the capture, with how the change touches each: added,
+// modified or deleted between BaseTree and Tree. A file that tree does not
+// change is dropped.
+func (c *Capture) SetLeftOut(root string, files []LeftOutFile) error {
+	if len(files) == 0 {
+		c.LeftOut = nil
+		return nil
+	}
+	out, err := gitx.RunBytes(root, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-status", "-z", "--no-renames", c.BaseTree, c.Tree)
+	if err != nil {
+		return err
+	}
+	changes := map[string]string{}
+	fields := bytes.Split(out, []byte{0})
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, name := string(fields[i]), string(fields[i+1])
+		switch {
+		case strings.HasPrefix(status, "A"):
+			changes[name] = "added"
+		case strings.HasPrefix(status, "D"):
+			changes[name] = "deleted"
+		case status != "":
+			changes[name] = "modified"
+		}
+	}
+	var leftOut []LeftOutFile
+	for _, file := range files {
+		if change := changes[file.Path]; change != "" {
+			file.Change = change
+			leftOut = append(leftOut, file)
+		}
+	}
+	slices.SortFunc(leftOut, func(a, b LeftOutFile) int { return strings.Compare(a.Path, b.Path) })
+	c.LeftOut = leftOut
+	return nil
 }
