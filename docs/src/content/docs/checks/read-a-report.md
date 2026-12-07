@@ -267,8 +267,8 @@ excluded path is never checked. In `json` the list is `sizeBreakdown`.
 Checks cover a source file over 1 MiB only in part. Several of the analyzer's
 rules skip it. Reviewers that work from an export of the change (Codex, Gemini,
 Kimi, Grok, Ollama and the OpenRouter-style chat reviewers) cannot read an
-unchanged file that large as context, and read a changed one up to 8 MiB in
-pages around its edits. A file grows into the limit a little
+unchanged file that large as context, and read a changed one in pages around
+its edits: up to 8 MiB, or 64 MiB for Codex. A file grows into the limit a little
 at a time, so each check names the source files of the checked tree from 768
 KiB up (code in a language the analyzer reads, not data or minified bundles), leaving out what `.bifrostignore` and `[check] exclude` already keep out of
 checks. When the change touches some, it names those and counts the rest:

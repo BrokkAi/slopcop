@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/review/chatagent"
 )
 
 func TestCodexDeniedReads(t *testing.T) {
@@ -226,5 +227,41 @@ func TestUsesCodex(t *testing.T) {
 		if got := UsesCodex(tc.s); got != tc.want {
 			t.Errorf("UsesCodex(%+v) = %v, want %v", tc.s, got, tc.want)
 		}
+	}
+}
+
+// TestCodexReviewsAChangeToAFileOverTheReadToolLimit checks that a Codex
+// reviewer, which pages through files with shell commands, reviews a change
+// to a file larger than reviewers with a read tool can hold.
+func TestCodexReviewsAChangeToAFileOverTheReadToolLimit(t *testing.T) {
+	root, _, store := reviewRepo(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := gitx.Run(root, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	large := strings.Repeat("value = 1\n", chatagent.MaxChangedFile/5)
+	if err := os.WriteFile(filepath.Join(root, "large.py"), []byte(large), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "large file")
+	base := git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(root, "large.py"), []byte(large+"value = 2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	c, err := NewCapture(root, base, git("write-tree"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trace := filepath.Join(t.TempDir(), "trace")
+	settings := Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("clean", "gpt-6-terra", trace)}}
+	v := Run(context.Background(), store, c, Options{Root: root, Settings: settings})
+	if v.Status != StatusClean || len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusClean || v.Reviewers[0].Adapter != codexAdapter {
+		t.Fatalf("want Codex to review the change: %+v", v)
 	}
 }

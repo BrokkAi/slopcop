@@ -267,7 +267,7 @@ func TestGeminiDoesNotApproveAChangeToAFileItCannotRead(t *testing.T) {
 		t.Fatalf("want the fallback to review it: %+v", v)
 	}
 	gemini := v.Reviewers[0]
-	if gemini.Status != StatusFailed || !strings.Contains(gemini.Error, "large.py") || !strings.Contains(gemini.Error, "over 8 MiB") || gemini.FirstError != "" {
+	if gemini.Status != StatusFailed || !strings.Contains(gemini.Error, "large.py") || !strings.Contains(gemini.Error, "up to 8 MiB") || gemini.FirstError != "" {
 		t.Fatalf("%+v", gemini)
 	}
 	if _, err := os.Stat(trace); !os.IsNotExist(err) {

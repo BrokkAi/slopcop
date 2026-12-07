@@ -48,7 +48,7 @@ func startCodex(ctx context.Context, root string, trees reviewTrees, argv []stri
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory: %w", err)
 	}
-	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-codex-")
+	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-codex-", shellBounds)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the Codex workspace: %w", err)
 	}

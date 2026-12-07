@@ -533,7 +533,7 @@ func startOllama(ctx context.Context, root string, trees reviewTrees, base []str
 	if err != nil {
 		return nil, err
 	}
-	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-ollama-")
+	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-ollama-", readToolBounds)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the Ollama workspace: %w", err)
 	}

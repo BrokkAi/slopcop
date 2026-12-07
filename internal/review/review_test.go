@@ -209,7 +209,8 @@ func TestRunFakeACP(t *testing.T) {
 // file that is too large to export.
 func TestCodexRefusesAChangeItCannotExport(t *testing.T) {
 	root, capture, store := reviewRepo(t)
-	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(strings.Repeat("large line\n", 900000)), 0600); err != nil {
+	// One line over the largest changed file a Codex reviewer's export holds.
+	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte(strings.Repeat("large line\n", int(shellBounds.changedFile)/11+1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := gitx.Run(root, "add", "large.txt"); err != nil {
@@ -226,7 +227,7 @@ func TestCodexRefusesAChangeItCannotExport(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	settings := Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("codex-capture-prompt", "gpt-6-terra", trace)}}
 	v := Run(context.Background(), store, capture, Options{Root: root, Intent: "request", Settings: settings})
-	if v.Status != StatusFailed || len(v.Reviewers) != 1 || !strings.Contains(v.Reviewers[0].Error, errChangeNotExported.Error()) || v.Reviewers[0].FirstError != "" {
+	if v.Status != StatusFailed || len(v.Reviewers) != 1 || !strings.Contains(v.Reviewers[0].Error, errChangeNotExported.Error()) || !strings.Contains(v.Reviewers[0].Error, "up to 64 MiB") || v.Reviewers[0].FirstError != "" {
 		t.Fatalf("%+v", v)
 	}
 	if _, err := os.Stat(trace); !os.IsNotExist(err) {

@@ -109,7 +109,7 @@ func startGrok(ctx context.Context, root string, trees reviewTrees, base []strin
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory to keep the Grok reviewer out of: %w", err)
 	}
-	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-grok-")
+	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-grok-", readToolBounds)
 	if err != nil {
 		return nil, fmt.Errorf("prepare the Grok workspace: %w", err)
 	}
