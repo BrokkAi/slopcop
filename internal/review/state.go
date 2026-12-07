@@ -150,9 +150,11 @@ func (s *Store) write(name string, value any) error {
 	return os.Rename(f.Name(), filepath.Join(s.dir, name))
 }
 
-// parseVerdict treats empty or errored reviewer replies as failed.
+// parseVerdict treats empty or errored reviewer replies as failed, and so a
+// reply that is no verdict because it ends in the clean reply after other
+// text, which a saved review may hold from before that rule.
 func parseVerdict(r Reviewer) Status {
-	if r.Error != "" || strings.TrimSpace(r.Text) == "" {
+	if r.Error != "" || strings.TrimSpace(r.Text) == "" || proseBeforeClean(r.Text) {
 		return StatusFailed
 	}
 	if strings.TrimSpace(r.Text) == CleanReply {

@@ -358,6 +358,23 @@ func TestFallbackStandsIn(t *testing.T) {
 	}
 }
 
+// TestUnreadChangeSkipsAReplacedReviewer checks that what a failed primary
+// could not read does not block a slot its fallback finished.
+func TestUnreadChangeSkipsAReplacedReviewer(t *testing.T) {
+	v := Verdict{Status: StatusFindings, Reviewers: []Reviewer{
+		{Name: "1-terra", Error: "boom", UnreadChange: "big.rs was not read"},
+		{Name: "2-sol", Text: "- [P1] x"},
+		{Name: "fallback1-opus", StandsInFor: "1-terra", Text: CleanReply},
+	}}
+	if got := v.unreadChange(); got != "" || !v.Overridable() {
+		t.Fatalf("unreadChange %q, overridable %v", got, v.Overridable())
+	}
+	v.Reviewers = v.Reviewers[:2]
+	if got := v.unreadChange(); got == "" || v.Overridable() {
+		t.Fatalf("unreadChange %q, overridable %v", got, v.Overridable())
+	}
+}
+
 // TestOverrideAcceptsAFallbacksFindings checks that a review whose failed
 // primary was replaced by a fallback that reported findings can be
 // overridden: the slot finished, so the check's "override" advice and the
@@ -411,6 +428,9 @@ func TestGroupVerdictJudgesASlotByItsLastStandIn(t *testing.T) {
 		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-opus", StandsInFor: "1-terra", Text: "- [P1] x"}}, StatusFindings},
 		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-opus", StandsInFor: "1-terra", Text: CleanReply}, {Name: "fallback2-flash", StandsInFor: "1-terra", Error: "boom"}}, StatusFailed},
 		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-flash", StandsInFor: "1-terra", Error: "boom"}, {Name: "fallback2-opus", StandsInFor: "1-terra", Text: CleanReply}}, StatusClean},
+		// A saved stand-in whose prose ends in the clean reply, from before
+		// such a reply failed the reviewer, did not finish its slot.
+		{[]Reviewer{failed, {Name: "2-sol", Text: CleanReply}, {Name: "fallback1-flash", StandsInFor: "1-terra", Status: StatusFindings, Text: "I could not read the patches.\n\nNo findings."}}, StatusFailed},
 	} {
 		if got := groupVerdict(tc.rs); got != tc.want {
 			t.Errorf("groupVerdict(%+v) = %s, want %s", tc.rs, got, tc.want)
