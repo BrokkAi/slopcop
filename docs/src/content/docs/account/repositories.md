@@ -34,7 +34,7 @@ runs in (the one the checkout is mapped to, the login's, or the one
 `added owner/name to "Workspace"` on stderr. An agent's checks and the Stop
 hook add a repository the same way, so an agent is not stopped to ask.
 Repositories are free; a check uses one of the workspace's free checks for the
-month, then credits. A public repository works at once; a private one needs the
+month, and runs at no charge past those while paid plans are coming soon. A public repository works at once; a private one needs the
 workspace's
 [GitHub App, GitLab, or Bitbucket connection](/account/private-repositories/).
 

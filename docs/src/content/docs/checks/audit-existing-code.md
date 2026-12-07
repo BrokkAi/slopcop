@@ -55,11 +55,10 @@ than half. With a login, the plan asks the service the workspace's name and
 its free checks left; that request costs nothing.
 
 Every slice is one hosted check, counted like any other: it comes out of the
-workspace's free checks for the month first, and only after them costs
-credits. For the login's own workspace, the plan says what the audit costs:
-an audit usually fits in the free checks, and then the plan says it costs
-nothing; when it would run past them, it says how many checks would cost
-credits and what they come to. For another workspace, or when the service
+workspace's free checks for the month first. Paid plans are coming soon;
+until then, slices past the free checks run at no charge. For the login's own
+workspace, the plan says what the audit costs: an audit usually fits in the
+free checks, and then the plan says it costs nothing. For another workspace, or when the service
 does not say, the plan gives the number of checks only. See
 [Credits](/account/credits/).
 

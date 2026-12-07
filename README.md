@@ -51,7 +51,7 @@ Without a code, `curl -fsSL https://slopcop.com/install | sh` does the same and
 signs in through the browser device flow instead (see [Sign in](#sign-in)).
 Then open your agent in any repository you want checked: its first check adds
 the repository to your workspace (repositories are free; a check uses a free
-check, then credits). `slopcop enable` is optional; see [Account](#account).
+check, and runs at no charge past those while paid plans are coming soon). `slopcop enable` is optional; see [Account](#account).
 
 ### Other channels
 
@@ -456,7 +456,8 @@ slopcop repo enable acme/widgets   # turn it back on, within the workspace's act
 
 `status`, `whoami`, `workspace list` and `repo list` take `--format human|json`,
 as do `workspace use` and `repo enable|disable` for their answer. Repositories
-are free; checks use the workspace's free checks for the month, then credits. A
+are free; checks use the workspace's free checks for the month, and run at no
+charge past those while paid plans are coming soon. A
 disabled repository is not checked and keeps its reports, findings and settings.
 `repo enable` and `repo disable` take one repository or several, ask one `[y/N]`
 question that names them and the workspace, and refuse when stdin is not a terminal: an agent or CI job runs with your
@@ -1040,7 +1041,10 @@ refusal (`auth_required`, `auth_expired`, `account_required`,
 `repository_disabled`, `repository_add_unconfirmed`, `repository_not_allowed`,
 `workspace_repository_limit_reached`,
 `active_repository_limit_reached`, `owner_required`, and `browser_required`),
-so a script can stop instead of retrying, and `2` otherwise. A check the
+so a script can stop instead of retrying, and `2` otherwise. While SlopCop's
+paid plans are paused (they are coming soon), the service refuses no check for
+credits and sends no `credits` block or `topUpUrl`; checks past a workspace's
+free checks run at no charge. If the service does refuse one, a check the
 service refuses because the workspace has no checks or credits left
 (`insufficient_credits`) is not a failure: `slopcop check` reports the static
 half as skipped, with `"code": "no_checks_left"`,

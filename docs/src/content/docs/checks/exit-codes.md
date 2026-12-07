@@ -260,8 +260,11 @@ clean check. A plain check of such a repository exits `4` instead.
 
 ## A workspace with no checks left
 
-When the workspace has used its checks and has no credits to pay for another,
-the service refuses the static check. `slopcop check` reports that half as
+While paid plans are paused, the service refuses no check for credits, so this
+does not happen; see [Credits](/account/credits/#nothing-runs-out). The rest of
+this section is how the CLI handles the refusal if the service sends one: a
+static check refused because the workspace has no checks or credits left.
+`slopcop check` reports that half as
 skipped, not failed. It says so on stderr and in the text report, with where
 to add checks or upgrade, and the machine formats carry `"code":
 "no_checks_left"`, `"state": "out-of-checks"`, a `remedy`, and `topUpUrl` when
