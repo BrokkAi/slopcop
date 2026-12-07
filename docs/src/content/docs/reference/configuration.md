@@ -7,7 +7,7 @@ sidebar:
 
 The CLI stores settings in the user config. `slopcop config get|set|unset`
 manages `mode`, `review.reviewers`, `review.fallbacks`, `review.timeout`,
-`review.minCompleted`, and the [prices](#what-a-review-costs) a review's cost
+`review.minCompleted`, `review.secondPass`, and the [prices](#what-a-review-costs) a review's cost
 is worked out from. Adapter commands are
 edited in the config file.
 

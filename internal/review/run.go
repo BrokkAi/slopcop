@@ -64,6 +64,14 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		keyParts = append(keyParts, capture.NonCode)
 		contentParts = append(contentParts, capture.NonCode)
 	}
+	// A second pass changes what the reviewers are asked. Its mark is left
+	// out when the setting is off, so turning it on or off runs the review
+	// again and a review without it keeps the key it always had.
+	if opts.Settings.SecondPass {
+		mark := map[string]int{"secondPass": secondPassRevision}
+		keyParts = append(keyParts, mark)
+		contentParts = append(contentParts, mark)
+	}
 	keyData, _ := json.Marshal(keyParts)
 	hash := sha256.Sum256(keyData)
 	key = hex.EncodeToString(hash[:])
@@ -162,7 +170,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		return reviewPrompt(opts.Root, capture, in, history, patchDir, adapters[f])
 	}
 	round := nextRound(rounds)
-	p.second = func(f Family) string { return secondPass(round, capture, adapters[f]) }
+	p.second = func(f Family) string { return secondPass(opts.Settings.SecondPass, round, capture, adapters[f]) }
 	promptPatchDir := ""
 	if needsPatchDir(adapters[order[0]]) {
 		promptPatchDir, _ = p.ensurePatches()

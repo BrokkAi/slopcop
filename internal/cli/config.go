@@ -17,7 +17,7 @@ import (
 )
 
 // configKeys lists settings supported by the config command.
-const configKeys = "mode, review.reviewers, review.fallbacks, review.timeout, review.minCompleted, review.provider, review.models.ollama, review.models.openrouter, review.dsh.apiKeyFile, review.prices.<model, family or adapter>, review.billing.<adapter>"
+const configKeys = "mode, review.reviewers, review.fallbacks, review.timeout, review.minCompleted, review.secondPass, review.provider, review.models.ollama, review.models.openrouter, review.dsh.apiKeyFile, review.prices.<model, family or adapter>, review.billing.<adapter>"
 
 // dshKeyFileKey names the file dsh reads the DeepSeek API key from.
 const dshKeyFileKey = "review.dsh.apiKeyFile"
@@ -234,6 +234,11 @@ func configValue(cfg config.Config, key string) (string, error) {
 			return strconv.Itoa(cfg.Review.MinCompleted), nil
 		}
 		return strconv.Itoa(review.DefaultMinCompleted) + " (not set; at most the number of reviewers)", nil
+	case "review.secondPass":
+		if cfg.Review != nil && cfg.Review.SecondPass {
+			return "true", nil
+		}
+		return "false (not set)", nil
 	case "review.provider":
 		if cfg.Review != nil && cfg.Review.Provider != "" {
 			return cfg.Review.Provider, nil
@@ -346,6 +351,17 @@ func setConfigValue(cfg *config.Config, key, value string) error {
 			return fmt.Errorf("invalid review.minCompleted %q (want 1-%d, at most the number of reviewers)", value, limit)
 		}
 		ensureReview(cfg).MinCompleted = n
+	case "review.secondPass":
+		switch value {
+		case "true":
+			ensureReview(cfg).SecondPass = true
+		case "false":
+			if cfg.Review != nil {
+				cfg.Review.SecondPass = false
+			}
+		default:
+			return fmt.Errorf("invalid review.secondPass %q (want true or false)", value)
+		}
 	case "review.provider":
 		if value != review.ProviderCopilot {
 			return fmt.Errorf("invalid review.provider %q (want %s)", value, review.ProviderCopilot)
@@ -416,6 +432,10 @@ func unsetConfigValue(cfg *config.Config, key string) error {
 	case "review.minCompleted":
 		if cfg.Review != nil {
 			cfg.Review.MinCompleted = 0
+		}
+	case "review.secondPass":
+		if cfg.Review != nil {
+			cfg.Review.SecondPass = false
 		}
 	case "review.provider":
 		if cfg.Review != nil {

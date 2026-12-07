@@ -286,9 +286,17 @@ large source file by responsibility, or keep a generated one out of checks with
 
 ## The second pass
 
-One pass over a large change reports part of what a reviewer would. On the
+One pass over a large change reports part of what a reviewer would. You can
+have the reviewers look twice:
+
+```bash
+slopcop config set review.secondPass true
+```
+
+It is off by default, because the review it applies to takes about twice as
+long. With it on, on the
 first review of a change of 300 changed lines or more, each Codex and Claude
-Code reviewer is therefore asked to look again once it has replied, in the
+Code reviewer is asked to look again once it has replied, in the
 same session: at the mirror cases of what it reported (the other side of a
 comparison, the other branch, the other callers), at changed code it has not
 read yet, and at edge cases. Its findings are those of both replies.
@@ -307,7 +315,7 @@ A later round of the same change gets one pass. It still reads the whole
 change, and its prompt lists the earlier rounds' findings and what became of
 them. So does a smaller change, and a reviewer on any other adapter. A second
 pass is one more prompt on the reviewer's login; it reads mostly from the
-cache.
+cache. Turning the setting on or off runs a saved review again.
 
 ## The human summary line
 

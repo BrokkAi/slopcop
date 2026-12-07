@@ -24,7 +24,7 @@ var rubric string
 // guard. Reviewer and adapter commands are in the keys themselves, and so are
 // a capture's non-code files, which add a section to the prompt. It is a
 // variable so a test can bump it.
-var reviewRevision = 3
+var reviewRevision = 2
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
@@ -48,8 +48,17 @@ func retryNote(firstError string) string {
 }
 
 // secondPassLines is the size of change from which the first review of a
-// change gets a second pass. A smaller change is read whole in one.
+// change gets a second pass, where review.secondPass is on. A smaller change
+// is read whole in one.
 const secondPassLines = 300
+
+// secondPassRevision is in both reuse keys of a review run with
+// Settings.SecondPass, as reviewRevision is in every review's. Bump it when
+// secondPassPrompt changes, or how a second reply is joined to the first or
+// judged, so that the saved reviews that had a second pass run again. A
+// review without the setting keeps its keys, and with them its saved reviews.
+// TestReviewRevisionPinsThePrompt fails on a change to the prompt.
+const secondPassRevision = 1
 
 // secondPassPrompt asks a reviewer to look again, in the session of its first
 // reply. One pass over a large change reports part of what the reviewer would:
@@ -67,13 +76,16 @@ const secondPassPrompt = "## Second pass\n" +
 	"Reply with the additional findings only, in the same format. If there are none, your entire reply must be exactly `" + CleanReply + "`\n"
 
 // secondPass is the prompt a reviewer on adapter gets after its first reply
-// in review round `round` of capture, or "" when it gets none. Only the first
+// in review round `round` of capture, or "" when it gets none. It is off
+// unless review.secondPass is set: on one replayed change it found about what
+// another round finds, in about the time another round takes, so it saves a
+// fix and a recheck, not reviewer time. Only the first
 // round has one: a later round's prompt lists the earlier rounds' findings
 // and what became of them, and the reviewers have already read the change
 // once by then. Only Codex and Claude Code reviewers have one, the adapters a
 // second prompt in one session was tried on.
-func secondPass(round int, capture Capture, adapter string) string {
-	if round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != "claude" {
+func secondPass(on bool, round int, capture Capture, adapter string) string {
+	if !on || round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != "claude" {
 		return ""
 	}
 	return secondPassPrompt

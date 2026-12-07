@@ -277,17 +277,19 @@ than the reviewers (Codex for `terra`/`sol`, Claude for `haiku`/`sonnet`/`opus`,
 no reviewers configured, run `slopcop init` or set `review.reviewers`. Do not
 change reviewers or adapters to get past a failure; report it to the user.
 
-The first review of a change of 300 changed lines or more asks each Codex and
+Where the user has set `review.secondPass` to `true` (it is off by default),
+the first review of a change of 300 changed lines or more asks each Codex and
 Claude Code reviewer to look again, with a second prompt in the same session:
 at the mirror cases of what it reported, at changed code it has not read, and
 at edge cases. The findings of both replies are the reviewer's findings, so
-expect the first round of a large change to report more and the later rounds
-less. Each such reviewer's `secondPass` holds its second reply (`text`), or
+expect that first round to report more and to take about twice as long. Do
+not change the setting yourself: it is the user's choice of how long a review
+takes. Each such reviewer's `secondPass` holds its second reply (`text`), or
 why the pass did not finish (`error`); the first reply then stands and the
 review is still complete. A second reply that reports something outside the
 `- [Pn]` format is a finding of its own with `malformed: true`: read it, and
 override it if it reports nothing. A later round and a smaller change get one
-pass.
+pass, and so does every review without the setting.
 
 The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search

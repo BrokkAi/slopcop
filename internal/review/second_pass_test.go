@@ -20,19 +20,21 @@ func TestSecondPassIsForTheFirstRoundOfALargeChange(t *testing.T) {
 	large, small := Capture{ChangedLines: secondPassLines}, Capture{ChangedLines: secondPassLines - 1}
 	for _, tc := range []struct {
 		name    string
+		on      bool
 		round   int
 		capture Capture
 		adapter string
 		want    bool
 	}{
-		{"Codex, first round", 1, large, codexAdapter, true},
-		{"Claude Code, first round", 1, large, "claude", true},
-		{"a later round", 2, large, codexAdapter, false},
-		{"a small change", 1, small, codexAdapter, false},
-		{"an adapter it was not tried on", 1, large, dshAdapter, false},
-		{"a chat reviewer", 1, large, string(OpenRouter), false},
+		{"Codex, first round", true, 1, large, codexAdapter, true},
+		{"Claude Code, first round", true, 1, large, "claude", true},
+		{"the setting off", false, 1, large, codexAdapter, false},
+		{"a later round", true, 2, large, codexAdapter, false},
+		{"a small change", true, 1, small, codexAdapter, false},
+		{"an adapter it was not tried on", true, 1, large, dshAdapter, false},
+		{"a chat reviewer", true, 1, large, string(OpenRouter), false},
 	} {
-		if got := secondPass(tc.round, tc.capture, tc.adapter) != ""; got != tc.want {
+		if got := secondPass(tc.on, tc.round, tc.capture, tc.adapter) != ""; got != tc.want {
 			t.Errorf("%s: second pass %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -152,7 +154,7 @@ func secondPassReview(t *testing.T, mode, content string, timeout time.Duration)
 	root, c, store := reviewRepoWith(t, content)
 	trace := filepath.Join(t.TempDir(), "trace")
 	adapter := append(fakeAdapter(mode, "gpt-6.1-terra", trace), "--fake-usage=100,0,0,10,0,110")
-	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Timeout: timeout, Adapters: map[string][]string{"codex": adapter}}}
+	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, SecondPass: true, Timeout: timeout, Adapters: map[string][]string{"codex": adapter}}}
 	v := Run(context.Background(), store, c, o)
 	data, _ := os.ReadFile(trace)
 	return v, string(data)
@@ -257,7 +259,7 @@ func TestSmallChangesAndLaterRoundsGetOnePass(t *testing.T) {
 	// The round after one with findings gets one pass.
 	root, c, store := reviewRepoWith(t, largeChange())
 	trace = filepath.Join(t.TempDir(), "trace")
-	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("second-adds", "gpt-6.1-terra", trace)}}}
+	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, SecondPass: true, Adapters: map[string][]string{"codex": fakeAdapter("second-adds", "gpt-6.1-terra", trace)}}}
 	if v = Run(context.Background(), store, c, o); v.Convergence == nil || v.Convergence.Round != 1 || v.Reviewers[0].SecondPass == nil {
 		t.Fatalf("%+v", v)
 	}
@@ -281,6 +283,27 @@ func TestSmallChangesAndLaterRoundsGetOnePass(t *testing.T) {
 	}
 	if v = Run(context.Background(), store, next, o); v.Reused || v.Convergence == nil || v.Convergence.Round != 2 || v.Reviewers[0].SecondPass != nil || v.Reviewers[0].Usage.Prompts != 1 {
 		t.Fatalf("%+v", v)
+	}
+}
+
+// TestSecondPassIsOffUnlessSet checks that a large change gets one pass
+// without the setting, and that the setting is part of what a saved review is
+// reused for: turning it on runs the review again.
+func TestSecondPassIsOffUnlessSet(t *testing.T) {
+	root, c, store := reviewRepoWith(t, largeChange())
+	trace := filepath.Join(t.TempDir(), "trace")
+	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("second-adds", "gpt-6.1-terra", trace)}}}
+	v := Run(context.Background(), store, c, o)
+	data, _ := os.ReadFile(trace)
+	if v.Reused || len(v.Findings()) != 1 || v.Reviewers[0].SecondPass != nil || v.Reviewers[0].Usage.Prompts != 1 || strings.Contains(string(data), "second-pass") {
+		t.Fatalf("%+v\ntrace: %s", v, data)
+	}
+	if v = Run(context.Background(), store, c, o); !v.Reused {
+		t.Fatalf("an unchanged review ran again: %+v", v)
+	}
+	o.Settings.SecondPass = true
+	if v = Run(context.Background(), store, c, o); v.Reused {
+		t.Fatalf("a review saved without a second pass was reused with the setting on: %+v", v)
 	}
 }
 
@@ -356,7 +379,7 @@ func TestCancelDuringSecondPassFailsTheReviewer(t *testing.T) {
 				}
 			}
 		}()
-		o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Timeout: 30 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("second-hangs", "gpt-6.1-terra", trace)}}}
+		o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, SecondPass: true, Timeout: 30 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("second-hangs", "gpt-6.1-terra", trace)}}}
 		v := Run(ctx, store, c, o)
 		if v.Status != StatusFailed || v.Reviewers[0].Status != StatusFailed {
 			t.Fatalf("cause %v: %+v", cause, v)

@@ -101,6 +101,10 @@ type Settings struct {
 	// does not block one. Zero means DefaultMinCompleted, capped at the
 	// number of reviewers.
 	MinCompleted int
+	// SecondPass asks each Codex and Claude Code reviewer to look again on
+	// the first review of a change of secondPassLines or more. It is off
+	// unless set: it about doubles how long that review takes.
+	SecondPass bool
 	// Adapters overrides argv by adapter name. An adapter without an entry
 	// uses its pinned npx package.
 	Adapters map[string][]string

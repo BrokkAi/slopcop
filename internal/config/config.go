@@ -210,8 +210,11 @@ type Review struct {
 	Timeout   string   `json:"timeout,omitempty"`
 	// MinCompleted is how many reviewers must finish for a clean review;
 	// zero means review.DefaultMinCompleted.
-	MinCompleted int                `json:"minCompleted,omitempty"`
-	Adapters     map[string]Adapter `json:"adapters,omitempty"`
+	MinCompleted int `json:"minCompleted,omitempty"`
+	// SecondPass turns on the second pass: on the first review of a large
+	// change, each Codex and Claude Code reviewer is asked to look again.
+	SecondPass bool               `json:"secondPass,omitempty"`
+	Adapters   map[string]Adapter `json:"adapters,omitempty"`
 	// Provider, when "copilot", runs the families GitHub Copilot serves
 	// through Copilot CLI.
 	Provider string `json:"provider,omitempty"`
@@ -252,7 +255,7 @@ type DSH struct {
 
 // Empty reports whether no review setting is set.
 func (r *Review) Empty() bool {
-	return r == nil || len(r.Reviewers) == 0 && len(r.Fallbacks) == 0 && r.Timeout == "" && r.MinCompleted == 0 && len(r.Adapters) == 0 && r.Provider == "" && r.LegacyOllamaModel == "" && len(r.Models) == 0 && (r.DSH == nil || r.DSH.APIKeyFile == "") && len(r.Prices) == 0 && len(r.Billing) == 0
+	return r == nil || len(r.Reviewers) == 0 && len(r.Fallbacks) == 0 && r.Timeout == "" && r.MinCompleted == 0 && !r.SecondPass && len(r.Adapters) == 0 && r.Provider == "" && r.LegacyOllamaModel == "" && len(r.Models) == 0 && (r.DSH == nil || r.DSH.APIKeyFile == "") && len(r.Prices) == 0 && len(r.Billing) == 0
 }
 
 // DSHKeyFile is the configured DeepSeek key file, or empty.
