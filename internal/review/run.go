@@ -64,6 +64,12 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		keyParts = append(keyParts, capture.NonCode)
 		contentParts = append(contentParts, capture.NonCode)
 	}
+	// So do the files left out of the reviewed tree, and, as the non-code
+	// files are, they are left out when there are none.
+	if len(capture.LeftOut) > 0 {
+		keyParts = append(keyParts, capture.LeftOut)
+		contentParts = append(contentParts, capture.LeftOut)
+	}
 	// A second pass changes what the reviewers are asked. Its mark is left
 	// out when the setting is off, so turning it on or off runs the review
 	// again and a review without it keeps the key it always had.

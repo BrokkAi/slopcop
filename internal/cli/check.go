@@ -313,6 +313,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 				return
 			}
 			capture.NonCode = prepared.reviewNonCode
+			if err := capture.SetLeftOut(prepared.repoRoot, reviewLeftOutFiles(prepared.reviewLeftOut)); err != nil {
+				v.Error = err.Error()
+				reviewDone <- v
+				return
+			}
 			// The workspace's shared finding overrides are read first, so
 			// the review leaves out what another member overrode. It runs
 			// beside the static half and is bounded: see syncSharedOverrides.
@@ -1364,6 +1369,10 @@ type preparedCheck struct {
 	// reviewNonCode are the non-code files in the review tree, which the
 	// reviewers are told to read as documentation.
 	reviewNonCode []string
+	// reviewLeftOut are the changed files the filters kept out of the review
+	// tree, which the reviewers are told exist, so a reference to one is not
+	// reported as missing.
+	reviewLeftOut []gitx.OmittedFile
 	// withoutInclude is the check as it was before the request carried
 	// --include, for a service from before include; nil when the request
 	// carries none.
@@ -1475,6 +1484,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	}
 	var omitted []report.OmittedFile
 	var reviewIncluded []string
+	var reviewLeftOut []gitx.OmittedFile
 	reviewMergedClean, reviewSizeOmitted := false, false
 	// withInclude is the upload when --include asks the hosted check for
 	// excluded files: until the request carries include, the patch below
@@ -1507,6 +1517,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		// into it.
 		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 && len(nonCodeReviewed) == 0 {
 			reviewTree = patchTree
+			reviewLeftOut = filtered.OmittedFiles
 		} else {
 			// The review reads what the hosted check would with include:
 			// the files the patterns match as gitignore lines, and, as
@@ -1521,6 +1532,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 				return prepared, err
 			}
 			reviewTree = filteredReview.Tree
+			reviewLeftOut = filteredReview.OmittedFiles
 			reviewIncluded = filteredReview.Reincluded
 			for name := range brought {
 				if !slices.Contains(reviewIncluded, name) {
@@ -1624,7 +1636,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		pushLevel = "error"
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
-	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, checkedTree: patchTree,
+	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, reviewLeftOut: reviewLeftOut, checkedTree: patchTree,
 		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
@@ -1720,6 +1732,16 @@ func (p *preparedCheck) dropInclude() bool {
 	p.omittedFiles = fallback.omitted
 	p.files, p.bytes = fallback.files, fallback.bytes
 	return true
+}
+
+// reviewLeftOutFiles is files, the changed files a filter kept out of the
+// review tree, as the review names them.
+func reviewLeftOutFiles(files []gitx.OmittedFile) []review.LeftOutFile {
+	var leftOut []review.LeftOutFile
+	for _, file := range files {
+		leftOut = append(leftOut, review.LeftOutFile{Path: file.Path, Bytes: file.Bytes, Reason: file.Reason})
+	}
+	return leftOut
 }
 
 func reportOmitted(files []gitx.OmittedFile) []report.OmittedFile {

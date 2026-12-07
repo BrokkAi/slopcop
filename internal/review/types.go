@@ -155,6 +155,22 @@ type Capture struct {
 	// documentation and other prose the repository's [review] non_code
 	// names. The reviewers read them for accuracy and clarity, not as code.
 	NonCode []string `json:"nonCode,omitempty"`
+	// LeftOut lists, sorted by path, the changed files the check kept out
+	// of the reviewed tree: the ones .bifrostignore or [check] exclude keeps
+	// out of checks, and large data files. The reviewers are told they are
+	// part of the change, so a reference to one is not reported as missing.
+	LeftOut []LeftOutFile `json:"leftOut,omitempty"`
+}
+
+// LeftOutFile is a changed file the check kept out of the reviewed tree.
+type LeftOutFile struct {
+	Path string `json:"path"`
+	// Change is "added", "modified" or "deleted".
+	Change string `json:"change"`
+	Bytes  int64  `json:"bytes"`
+	// Reason is gitx.OmittedExcluded or a size filter reason, such as
+	// "large-json" or "large-binary".
+	Reason string `json:"reason"`
 }
 
 // CheckedTree names the contents actually sent to the reviewers.

@@ -175,3 +175,63 @@ func TestMalformedFindingKeepsItsID(t *testing.T) {
 		t.Fatalf("id = %s, want %s", f.ID, want)
 	}
 }
+
+// TestTagLineShapes checks the shapes reviewers write the closing tag line
+// in: the rubric's plain form, bold, code, a list item, commas, colons, the
+// fields swapped, and the fields on lines of their own. Each tagged reply
+// keeps the message and id of the same finding without tags.
+func TestTagLineShapes(t *testing.T) {
+	const head = "- [P1] Title `a.go:1`\nBody text.\n"
+	want := ParseFindings("r", head, nil)[0]
+	for _, tc := range []struct{ tags, category, api string }{
+		{"Tags: category=security api=net/http", "security", "net/http"},
+		{"Tags: category=correctness", "correctness", ""},
+		{"Tags: api=os.File", "", "os.File"},
+		{"**Tags:** category=security api=net/http", "security", "net/http"},
+		{"**Tags**: category=security, api=net/http", "security", "net/http"},
+		{"`Tags: category=security api=net/http`", "security", "net/http"},
+		{"- Tags: category=security; api=net/http", "security", "net/http"},
+		{"Tags: category: security, api: net/http", "security", "net/http"},
+		{"Tags: api=net/http category=Security", "security", "net/http"},
+		{"Tags: api=net/http, category=security", "security", "net/http"},
+		{"Tags: api=net/http; category=security", "security", "net/http"},
+		{"Tags: category=api-misuse api=std::map<K, V>", "api-misuse", "std::map<K, V>"},
+		{"Tags: category=resource-leak api=`os.File`", "resource-leak", "`os.File`"},
+		{"Tags: category=vibes api=net/http", "", "net/http"},
+		{"**Tags: category=security api=net/http**", "security", "net/http"},
+		{"Tags: category=api-misuse api=builtins.object.__init__", "api-misuse", "builtins.object.__init__"},
+		{"Tags: category=correctness api=std::unique_ptr::operator*", "correctness", "std::unique_ptr::operator*"},
+		{"Tags: category=correctness api=Integer#**", "correctness", "Integer#**"},
+		{"Tags: category=correctness api=MyIterator::operator,", "correctness", "MyIterator::operator,"},
+		{"Tags: api=MyIterator::operator,", "", "MyIterator::operator,"},
+		{"**Tags:** category=correctness api=Integer#**", "correctness", "Integer#**"},
+		{"`Tags: category=correctness api=Integer#**`", "correctness", "Integer#**"},
+		{"**Category: security**\n**API: net/http**", "security", "net/http"},
+		{"API: builtins.object.__init__\nCategory: api-misuse", "api-misuse", "builtins.object.__init__"},
+		{"Category: security", "security", ""},
+		{"**Category:** security\n**API:** net/http", "security", "net/http"},
+		{"API: net/http\nCategory: security", "security", "net/http"},
+	} {
+		got := ParseFindings("r", head+tc.tags+"\n", nil)[0]
+		if got.Category != tc.category || got.API != tc.api || got.Message != want.Message || got.ID != want.ID {
+			t.Errorf("%q: category %q api %q message %q, want %q %q %q", tc.tags, got.Category, got.API, got.Message, tc.category, tc.api, want.Message)
+		}
+	}
+}
+
+// TestTagLikeProseStaysInTheMessage checks that a closing line that only
+// looks like tags is still the reviewer's prose.
+func TestTagLikeProseStaysInTheMessage(t *testing.T) {
+	const head = "- [P1] Title `a.go:1`\nBody text.\n"
+	for _, tail := range []string{
+		"Tags: this is a sentence about tags",
+		"Tags: category=security and also see the handler",
+		"API: the handler never checks the token.",
+		"Category: mostly a correctness problem",
+	} {
+		got := ParseFindings("r", head+tail+"\n", nil)[0]
+		if got.Category != "" || got.API != "" || got.Message != "Body text. "+tail {
+			t.Errorf("%q: category %q api %q message %q", tail, got.Category, got.API, got.Message)
+		}
+	}
+}

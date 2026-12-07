@@ -2609,7 +2609,15 @@ func TestCombinedExitAndStatus(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			args := []string{"check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms", "--fail-on", tc.failOn}
+			// Only a pending static check should run into the timeout. Every
+			// other case gets its answer at once, but a slow runner can take
+			// longer than a short timeout to deliver it, so give those a wide
+			// margin rather than let them read as pending.
+			timeout := "30s"
+			if tc.static == "pending" {
+				timeout = "50ms"
+			}
+			args := []string{"check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", timeout, "--fail-on", tc.failOn}
 			code, out, stderr := runCLI(t, args...)
 			if code != tc.wantExit {
 				t.Fatalf("exit %d want %d: stdout %s stderr %s", code, tc.wantExit, out, stderr)

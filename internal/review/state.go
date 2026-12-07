@@ -1,12 +1,14 @@
 package review
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -737,4 +739,42 @@ func NewCaptureWithBaseTree(root, branch, baseCommit, baseTree, tree, diffTree s
 		capture.DiffTree = diffTree
 	}
 	return capture, err
+}
+
+// SetLeftOut records files, the changed files the check kept out of the
+// reviewed tree, on the capture, with how the change touches each: added,
+// modified or deleted between BaseTree and Tree. A file that tree does not
+// change is dropped.
+func (c *Capture) SetLeftOut(root string, files []LeftOutFile) error {
+	if len(files) == 0 {
+		c.LeftOut = nil
+		return nil
+	}
+	out, err := gitx.RunBytes(root, nil, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", "--name-status", "-z", "--no-renames", c.BaseTree, c.Tree)
+	if err != nil {
+		return err
+	}
+	changes := map[string]string{}
+	fields := bytes.Split(out, []byte{0})
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, name := string(fields[i]), string(fields[i+1])
+		switch {
+		case strings.HasPrefix(status, "A"):
+			changes[name] = "added"
+		case strings.HasPrefix(status, "D"):
+			changes[name] = "deleted"
+		case status != "":
+			changes[name] = "modified"
+		}
+	}
+	var leftOut []LeftOutFile
+	for _, file := range files {
+		if change := changes[file.Path]; change != "" {
+			file.Change = change
+			leftOut = append(leftOut, file)
+		}
+	}
+	slices.SortFunc(leftOut, func(a, b LeftOutFile) int { return strings.Compare(a.Path, b.Path) })
+	c.LeftOut = leftOut
+	return nil
 }
