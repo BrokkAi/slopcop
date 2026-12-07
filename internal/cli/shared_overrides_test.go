@@ -715,14 +715,67 @@ func TestAnAnswerFromOneWorkspaceLeavesAnothersQueuedSend(t *testing.T) {
 		t.Fatalf("entry = %+v", entry)
 	}
 	// Undone here, the undo goes where it was shared and where a share may
-	// have arrived: one now, the other with the next check.
+	// have arrived, and the send that waited goes with it.
 	server.seen()
 	runCLI(t, "override", "--root", repo, "--service", server.URL, "--workspace", otherWorkspace, "--undo", id)
 	requests := server.seen()
-	queued = review.QueuedSharedSends(repo)
-	if len(requests) != 1 || requests[0].path != "/v1/review-overrides/undo" || requests[0].workspace != otherWorkspace ||
-		len(queued) != 1 || queued[0].Kind != review.SendUndo || queued[0].Workspace != "" {
-		t.Fatalf("requests = %+v, queued = %+v", requests, queued)
+	if len(requests) != 2 || requests[0].path != "/v1/review-overrides/undo" || requests[0].workspace != otherWorkspace ||
+		requests[1].path != "/v1/review-overrides/undo" || requests[1].workspace != "" || len(review.QueuedSharedSends(repo)) != 0 {
+		t.Fatalf("requests = %+v, queued = %+v", requests, review.QueuedSharedSends(repo))
+	}
+}
+
+// Shared with one workspace and then another, an override records only the
+// later. Its undo from the first tells both, and says which.
+func TestUndoTellsTheCommandsWorkspaceAndTheRecordedOne(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	sharedWithBoth := func() {
+		t.Helper()
+		runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+		runCLI(t, "override", "--root", repo, "--service", server.URL, "--workspace", otherWorkspace, "--share", "--all")
+		if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || entry.Shared.Workspace != otherWorkspace {
+			t.Fatalf("entry = %+v", entry)
+		}
+		server.seen()
+	}
+	sharedWithBoth()
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id)
+	want := "slopcop: the undo was sent to workspace " + otherWorkspace + " and the login's workspace: the override was shared with workspace " + otherWorkspace + " and the login's workspace, where every member's later reviews may report the finding again.\n"
+	if code != 0 || stderr != "" || !strings.HasSuffix(stdout, want) {
+		t.Fatalf("undo: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	requests := server.seen()
+	if len(requests) != 2 || requests[0].path != "/v1/review-overrides/undo" || requests[1].path != "/v1/review-overrides/undo" ||
+		requests[0].workspace != otherWorkspace || requests[1].workspace != "" || requests[0].body["key"] != id || requests[1].body["repoUrl"] != sharedRepoURL {
+		t.Fatalf("requests = %+v", requests)
+	}
+
+	// A workspace that never had it says so, harmlessly.
+	sharedWithBoth()
+	server.set(func(s *sharedService) { s.undoAnswer = "not_shared" })
+	if _, stdout, _ = runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id); !strings.HasSuffix(stdout, "slopcop: the undo was sent to workspace "+otherWorkspace+" and the login's workspace.\n") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+
+	// Each undo that gets no answer waits for its own workspace.
+	server.set(func(s *sharedService) { s.undoAnswer = "" })
+	sharedWithBoth()
+	server.set(func(s *sharedService) { s.undoStatus = http.StatusBadGateway })
+	if _, stdout, _ = runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id); !strings.HasSuffix(stdout, "slopcop: the undo for workspace "+otherWorkspace+" and the login's workspace got no answer, so the override is not undone there yet; the next `slopcop check` that reviews sends it.\n") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	queued := review.QueuedSharedSends(repo)
+	if len(queued) != 2 || queued[0].Kind != review.SendUndo || queued[1].Kind != review.SendUndo || queued[0].Workspace != otherWorkspace || queued[1].Workspace != "" {
+		t.Fatalf("queued = %+v", queued)
+	}
+	server.seen()
+	server.set(func(s *sharedService) { s.undoStatus = 0 })
+	checkedReview(t, repo, server)
+	if requests = server.seen(); len(requests) != 3 || requests[0].workspace != otherWorkspace || requests[1].workspace != "" || len(review.QueuedSharedSends(repo)) != 0 {
+		t.Fatalf("requests = %+v", requests)
 	}
 }
 

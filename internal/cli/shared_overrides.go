@@ -472,12 +472,10 @@ func undoShared(ctx context.Context, out io.Writer, opts *overrideOptions, servi
 			places = append(places, place)
 		}
 	}
-	queueElsewhere := func(here *review.SharedPlace) (all bool) {
+	queueAll := func() (all bool) {
 		all = true
 		for _, place := range places {
-			if here == nil || place != *here {
-				all = queue(place) && all
-			}
+			all = queue(place) && all
 		}
 		return all
 	}
@@ -489,7 +487,7 @@ func undoShared(ctx context.Context, out io.Writer, opts *overrideOptions, servi
 	if !ok {
 		// The command cannot reach the workspace now, so the undo waits for
 		// a check that can, addressed to where the override was shared.
-		if len(places) > 0 && queueElsewhere(nil) {
+		if len(places) > 0 && queueAll() {
 			if shared {
 				fmt.Fprintf(out, "slopcop: the workspace was not told (%s), so the override is not undone for it yet; the next `slopcop check` that reviews sends the undo.\n", why)
 			}
@@ -501,35 +499,111 @@ func undoShared(ctx context.Context, out io.Writer, opts *overrideOptions, servi
 		return
 	}
 	here := target.place()
-	elsewhere := queueElsewhere(&here)
-	if !slices.Contains(places, here) && !(shared && removed.Shared.Service == "") {
-		// Shared only elsewhere: this workspace never had it.
-		if shared && elsewhere {
-			fmt.Fprintln(out, "slopcop: the override was shared with another workspace or repository than this command runs in; the next `slopcop check` that reviews sends the undo there.")
+	// The command's own workspace is told of an override that is shared,
+	// wherever the clone recorded it: shared with one workspace and then
+	// another, it carries only the later place.
+	if shared && !slices.Contains(places, here) {
+		places = append(places, here)
+	}
+	const (
+		undoUndone = iota
+		undoNotShared
+		undoQueued
+		undoRefused
+		undoLost
+	)
+	// tell sends the undo to one place and keeps it for later when it gets
+	// no answer. Another service takes another login, so its undo waits for
+	// a check that runs there.
+	tell := func(place review.SharedPlace) int {
+		if place.Service != here.Service {
+			if queue(place) {
+				return undoQueued
+			}
+			return undoLost
+		}
+		client := *target.client
+		client.Workspace = place.Workspace
+		status, err := client.UndoReviewOverride(ctx, undoOf(place.RepoURL))
+		switch {
+		case refused(err):
+			// The service takes nothing about the override from this
+			// login, so a share that waited would be refused too.
+			_, _ = review.DropSharedSends(repoRoot, place, removed.ID)
+			return undoRefused
+		case err != nil:
+			if queue(place) {
+				return undoQueued
+			}
+			return undoLost
+		}
+		_, _ = review.DropSharedSends(repoRoot, place, removed.ID)
+		_ = review.ForgetCachedOverride(repoRoot, place, removed.ID, true)
+		if status == service.ReviewOverrideUndone {
+			return undoUndone
+		}
+		return undoNotShared
+	}
+	if len(places) == 1 && places[0] == here {
+		switch tell(here) {
+		case undoRefused:
+			if shared {
+				fmt.Fprintln(out, "slopcop: the service refused the undo, so the override is still shared with the workspace and a later check here may bring it back.")
+			}
+		case undoQueued:
+			fmt.Fprintln(out, "slopcop: the service did not answer, so the override is not undone for the workspace yet; the next `slopcop check` that reviews sends the undo.")
+		case undoUndone:
+			fmt.Fprintln(out, "slopcop: the override was shared, so it is undone for the workspace: every member's later reviews may report the finding again.")
 		}
 		return
 	}
-	request := undoOf(target.repoURL)
-	status, err := target.client.UndoReviewOverride(ctx, request)
-	switch {
-	case refused(err):
-		// The service takes nothing about the override from this login, so
-		// a share that waited would be refused too.
-		_, _ = review.DropSharedSends(repoRoot, here, removed.ID)
-		if shared {
-			fmt.Fprintln(out, "slopcop: the service refused the undo, so the override is still shared with the workspace and a later check here may bring it back.")
-		}
-	case err != nil:
-		if queue(here) {
-			fmt.Fprintln(out, "slopcop: the service did not answer, so the override is not undone for the workspace yet; the next `slopcop check` that reviews sends the undo.")
-		}
-	default:
-		_, _ = review.DropSharedSends(repoRoot, here, removed.ID)
-		_ = review.ForgetCachedOverride(repoRoot, here, removed.ID, true)
-		if status == service.ReviewOverrideUndone {
-			fmt.Fprintln(out, "slopcop: the override was shared, so it is undone for the workspace: every member's later reviews may report the finding again.")
-		}
+	// More than one place, or another than the command's: each is told, and
+	// the lines name them.
+	named := map[int][]string{}
+	for _, place := range places {
+		outcome := tell(place)
+		named[outcome] = append(named[outcome], placeName(place, here))
 	}
+	if !shared {
+		// Only shares that may never have arrived: nothing to say.
+		return
+	}
+	if told := slices.Concat(named[undoUndone], named[undoNotShared]); len(told) > 0 {
+		line := "slopcop: the undo was sent to " + joinNames(told)
+		if undone := named[undoUndone]; len(undone) > 0 {
+			line += ": the override was shared with " + joinNames(undone) + ", where every member's later reviews may report the finding again"
+		}
+		fmt.Fprintln(out, line+".")
+	}
+	if waits := named[undoQueued]; len(waits) > 0 {
+		fmt.Fprintf(out, "slopcop: the undo for %s got no answer, so the override is not undone there yet; the next `slopcop check` that reviews sends it.\n", joinNames(waits))
+	}
+	if refusals := named[undoRefused]; len(refusals) > 0 {
+		fmt.Fprintf(out, "slopcop: the service refused the undo for %s, so the override is still shared there.\n", joinNames(refusals))
+	}
+}
+
+// placeName names a place an undo went to, as far as it differs from here,
+// the place the command runs in.
+func placeName(place, here review.SharedPlace) string {
+	name := "the login's workspace"
+	if place.Workspace != "" {
+		name = "workspace " + report.Printable(place.Workspace)
+	}
+	if place.RepoURL != here.RepoURL {
+		name += " (" + report.Printable(repositoryName(place.RepoURL)) + ")"
+	}
+	if place.Service != here.Service {
+		name += " at " + report.Printable(place.Service)
+	}
+	return name
+}
+
+func joinNames(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // flushSharedSends sends again what earlier commands could not deliver to
