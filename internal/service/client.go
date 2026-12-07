@@ -696,6 +696,9 @@ type ReviewDisposition struct {
 	Kind   string `json:"kind"`
 	Key    string `json:"key,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	// Category is an override's category, beside its reason: one of
+	// review.OverrideCategories, or "" for none.
+	Category string `json:"category,omitempty"`
 }
 
 // The dispositions the CLI sends.

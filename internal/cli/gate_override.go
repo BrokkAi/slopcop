@@ -210,7 +210,7 @@ func shellExpands(text string) bool {
 
 // wholeReviewOverride reports whether words are `slopcop override` accepting
 // the latest review with a reason, and nothing the gate cannot read: the
-// flags it allows are --reason, --workspace (-w) and --format.
+// flags it allows are --reason, --category, --workspace (-w) and --format.
 func wholeReviewOverride(words []string) bool {
 	if len(words) < 2 || filepath.Base(words[0]) != "slopcop" || words[1] != "override" {
 		return false
@@ -220,7 +220,7 @@ func wholeReviewOverride(words []string) bool {
 		word := words[i]
 		name, value, glued := strings.Cut(word, "=")
 		switch name {
-		case "--reason", "--workspace", "-w", "--format":
+		case "--reason", "--category", "--workspace", "-w", "--format":
 		default:
 			return false
 		}

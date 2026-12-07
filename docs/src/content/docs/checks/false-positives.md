@@ -120,13 +120,26 @@ The local LLM review runs on your machine, so a wrong finding is overridden in
 your clone, and the override is then
 [shared with your workspace](#overrides-are-shared-with-the-workspace). If your
 workspace turned on [review tracking](/account/privacy/#review-tracking), the
-override and its reason are also recorded with the check. Each finding carries
+override, its reason and its category are also recorded with the check. Each finding carries
 an id starting with `rv-`: `id` in `review.findings` in `json`, and beside each
 finding under the review's count in `human`.
 
 ```console
-slopcop override rv-3f9a1c0b7d2e --reason "the npm job needs goreleaser, so npm never publishes first"
+slopcop override rv-3f9a1c0b7d2e --reason "the npm job needs goreleaser, so npm never publishes first" --category false-positive
 ```
+
+`--category` says what kind of override it is, beside the reason, which it
+never replaces:
+
+| Category | When |
+|---|---|
+| `false-positive` | the finding is wrong |
+| `defer` | the finding is real and put off, such as one outside the change's scope that you track in an issue |
+| `wont-fix` | the finding is real and will not be fixed |
+
+It is optional, and an override works the same without one; any other value is
+refused. The slopcop skill tells agents to always give one. Overriding the same
+finding again replaces its reason and its category.
 
 Then check again. While the code and reviewers are unchanged, a review every
 reviewer finished is [reused](/checks/exit-codes/), even after a new message to
@@ -258,14 +271,14 @@ refuses `slopcop override --reason`. Rather than retype the agent's command,
 let it propose the override and accept it with one short command:
 
 ```console
-slopcop override --propose --reason "the retry is bounded by the caller's deadline"   # the agent
+slopcop override --propose --reason "the retry is bounded by the caller's deadline" --category false-positive   # the agent
 slopcop override --pending                                                           # what waits for you
 slopcop override --accept                                                            # you
 ```
 
 `--propose` checks that the latest review could be overridden for the current
 working tree, records the proposal with its reason and the findings it answers,
-and approves nothing. `--accept` approves the tree with the proposal's reason,
+and approves nothing. `--accept` approves the tree with the proposal's reason and category,
 as `slopcop override --reason` would, and the override records that it was
 accepted from that proposal. It is refused if the working tree changed or the
 tree was checked again since the proposal; the agent then proposes again.

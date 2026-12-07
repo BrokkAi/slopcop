@@ -45,6 +45,30 @@ const (
 	minMatchWords = 8
 )
 
+// The override categories: what kind of answer an override is. A workspace
+// that tracks reviews is told it beside the reason, which it never replaces.
+const (
+	// CategoryFalsePositive: the finding is wrong.
+	CategoryFalsePositive = "false-positive"
+	// CategoryDefer: the finding is true and put off.
+	CategoryDefer = "defer"
+	// CategoryWontFix: the finding is true and will not be fixed.
+	CategoryWontFix = "wont-fix"
+)
+
+// OverrideCategories are the categories an override may give, in the order
+// help and errors name them.
+var OverrideCategories = []string{CategoryFalsePositive, CategoryDefer, CategoryWontFix}
+
+// CheckOverrideCategory refuses a category that is not one of
+// OverrideCategories. "" is no category, which every override may give.
+func CheckOverrideCategory(category string) error {
+	if category == "" || slices.Contains(OverrideCategories, category) {
+		return nil
+	}
+	return fmt.Errorf("unknown override category %q: use %s", category, strings.Join(OverrideCategories, ", "))
+}
+
 // FindingOverride is one review finding the author overrode.
 type FindingOverride struct {
 	// ID is the overridden finding's id, the one `slopcop override --undo`
@@ -54,7 +78,9 @@ type FindingOverride struct {
 	Finding Finding `json:"finding"`
 	// Reason is the author's account of why the finding does not hold. Later
 	// reviewers are shown it.
-	Reason       string    `json:"reason"`
+	Reason string `json:"reason"`
+	// Category is one of OverrideCategories, or "" when none was given.
+	Category     string    `json:"category,omitempty"`
 	OverriddenAt time.Time `json:"overriddenAt"`
 	// Trees are the snapshot trees whose review relied on this override: it
 	// left out a finding that matched it, or told the reviewers to. Undoing
@@ -157,12 +183,15 @@ func withCloneLock(root, name string, wait time.Duration, fn func(dir string) er
 
 // OverrideFinding overrides the review finding with the given id, which a
 // review of this checkout reported: the latest one, or an earlier round
-// still on record. Overriding a finding again replaces its reason; added is
-// false then.
-func OverrideFinding(root, id, reason string) (override FindingOverride, added bool, err error) {
+// still on record. Overriding a finding again replaces its reason and its
+// category, "" included; added is false then.
+func OverrideFinding(root, id, reason, category string) (override FindingOverride, added bool, err error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return FindingOverride{}, false, errors.New("overriding a review finding requires a nonempty reason")
+	}
+	if err := CheckOverrideCategory(category); err != nil {
+		return FindingOverride{}, false, err
 	}
 	// An override keeps its finding, so its reason can be changed after the
 	// reviews that reported it are gone.
@@ -182,7 +211,7 @@ func OverrideFinding(root, id, reason string) (override FindingOverride, added b
 		}
 	}
 	finding.Path = repositoryPath(root, finding.Path)
-	override = FindingOverride{ID: id, Finding: finding, Reason: reason, OverriddenAt: time.Now().UTC()}
+	override = FindingOverride{ID: id, Finding: finding, Reason: reason, Category: category, OverriddenAt: time.Now().UTC()}
 	if prints := LineFingerprints(root, finding); len(prints) > 0 {
 		override.LineFingerprints = prints
 	}
@@ -190,6 +219,7 @@ func OverrideFinding(root, id, reason string) (override FindingOverride, added b
 		for i := range overrides {
 			if overrides[i].ID == id {
 				overrides[i].Reason = reason
+				overrides[i].Category = category
 				// An override from before fingerprints gets them when the
 				// review that reported its finding is still on record.
 				if len(overrides[i].LineFingerprints) == 0 {

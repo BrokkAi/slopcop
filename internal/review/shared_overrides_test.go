@@ -58,7 +58,7 @@ func TestLineFingerprintsAreOfTheReviewedLines(t *testing.T) {
 	if prints := LineFingerprints(root, finding); !slices.Equal(prints, want) {
 		t.Fatalf("prints = %v, want %v", prints, want)
 	}
-	override, _, err := OverrideFinding(root, finding.ID, "wrong")
+	override, _, err := OverrideFinding(root, finding.ID, "wrong", "")
 	if err != nil || !slices.Equal(override.LineFingerprints, want) {
 		t.Fatalf("%+v %v", override, err)
 	}
@@ -260,7 +260,7 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 	root, c, s := reviewRepo(t)
 	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", filepath.Join(t.TempDir(), "trace"))}}}
 	id := Run(context.Background(), s, c, o).Findings()[0].ID
-	if _, _, err := OverrideFinding(root, id, "mine"); err != nil {
+	if _, _, err := OverrideFinding(root, id, "mine", ""); err != nil {
 		t.Fatal(err)
 	}
 	// Never shared: the list does not touch it, whatever it says.
@@ -329,7 +329,7 @@ func TestSharingOffRemovesSyncedOverridesAndKeepsTheClonesOwn(t *testing.T) {
 	finding := Run(context.Background(), s, c, o).Findings()[0]
 	line := func(n int) *int { return &n }
 	other := Finding{ID: "rv-0123456789ab", Path: "other.go", StartLine: line(1), EndLine: line(2), Title: "another point"}
-	if _, _, err := OverrideFinding(root, finding.ID, "mine"); err != nil {
+	if _, _, err := OverrideFinding(root, finding.ID, "mine", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := MarkOverrideShared(root, finding.ID, SharedOverride{Actor: OverrideActor{Kind: ActorPerson}}, nil); err != nil {
@@ -499,7 +499,7 @@ func TestOverrideFindingKeepsTheFingerprintsOfItsLines(t *testing.T) {
 	root, c, s := reviewRepoWith(t, "one\ntwo\nthree\nfour\nfive\n")
 	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", filepath.Join(t.TempDir(), "trace"))}}}
 	id := Run(context.Background(), s, c, o).Findings()[0].ID
-	override, _, err := OverrideFinding(root, id, "wrong")
+	override, _, err := OverrideFinding(root, id, "wrong", "")
 	if err != nil || !slices.Equal(override.LineFingerprints, []string{lineFingerprint("three"), lineFingerprint("four")}) {
 		t.Fatalf("%+v %v", override, err)
 	}
@@ -630,5 +630,22 @@ func TestTheKeptListForgetsAnOverrideAfterALaterAnswer(t *testing.T) {
 	}
 	if _, found := LoadSharedCache(root, testPlace.Service, testPlace.Workspace, testPlace.RepoURL); found {
 		t.Fatal("the superseded list was kept")
+	}
+}
+
+// The workspace's list has no category, so a sync keeps the clone's own
+// while the reason is the one it went with, and drops it with a new reason.
+func TestSyncKeepsACategoryWithItsReason(t *testing.T) {
+	o := FindingOverride{ID: "rv-0123456789ab", Reason: "real, deferred to #12", Category: CategoryDefer}
+	if got := keptCategory(o, " real, deferred to #12"); got != CategoryDefer {
+		t.Fatalf("same reason: %q", got)
+	}
+	// The share sends the reason on one line, and the list has it so.
+	o.Reason = "real,\n  deferred to #12"
+	if got := keptCategory(o, "real, deferred to #12"); got != CategoryDefer {
+		t.Fatalf("normalized reason: %q", got)
+	}
+	if got := keptCategory(o, "another member's reason"); got != "" {
+		t.Fatalf("replaced reason: %q", got)
 	}
 }

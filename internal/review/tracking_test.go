@@ -36,7 +36,7 @@ func TestBuildReportFromVerdicts(t *testing.T) {
 		},
 	}
 	report := reportOf(t, v)
-	if report.IntentSource != "codex-rollout" || report.Mode != "both" || report.CLIVersion != "1.2.3" {
+	if report.IntentSource != "codex-rollout" || report.Mode != "both" || report.CLIVersion != "1.2.3" || report.Origin != ReportOriginCLI {
 		t.Fatalf("report = %+v", report)
 	}
 	first := report.Reviewers[0]

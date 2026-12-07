@@ -59,9 +59,10 @@ func reviewFailureNotice(reason string, count int, failOn, format string, overri
 	}
 	perFinding := "Fix the real ones this change causes or makes worse, and check again. " +
 		"A real one outside the change's scope is a follow-up: raise it with the user, and if they defer it, run " +
-		"`slopcop override <rv-id> --reason \"real, out of scope; deferred to <issue>: ...\"`. " +
-		"For one that is wrong, run `slopcop override <rv-id> --reason \"why it does not hold\"` " +
-		"with its id from the report, then check again: if the code is unchanged and every reviewer finished, the same review is reused and leaves it out. Later reviews do not report it. "
+		"`slopcop override <rv-id> --reason \"real, out of scope; deferred to <issue>: ...\" --category defer`. " +
+		"For one that is wrong, run `slopcop override <rv-id> --reason \"why it does not hold\" --category false-positive` " +
+		"with its id from the report, then check again: if the code is unchanged and every reviewer finished, the same review is reused and leaves it out. Later reviews do not report it. " +
+		"Use --category wont-fix for a real one the user decided not to fix. "
 	remedy := perFinding +
 		"`slopcop override --reason` for the whole review cannot accept them yet: it needs every reviewer to finish and no static result that blocks the push"
 	if overridable {

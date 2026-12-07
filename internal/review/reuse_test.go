@@ -44,7 +44,7 @@ func (r *reusable) run() Verdict { return Run(context.Background(), r.store, r.c
 
 func (r *reusable) override(t *testing.T, id string) {
 	t.Helper()
-	if _, _, err := OverrideFinding(r.root, id, "it does not hold"); err != nil {
+	if _, _, err := OverrideFinding(r.root, id, "it does not hold", ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -200,7 +200,7 @@ func TestOverrideOfAnotherFindingDoesNotReuseTheReview(t *testing.T) {
 	if v := Run(context.Background(), s, c, o); v.Reused || v.Status != StatusFindings {
 		t.Fatalf("%+v", v)
 	}
-	if _, _, err := OverrideFinding(root, earlier.Findings()[0].ID, "it does not hold"); err != nil {
+	if _, _, err := OverrideFinding(root, earlier.Findings()[0].ID, "it does not hold", ""); err != nil {
 		t.Fatal(err)
 	}
 	o.Intent = "another request"

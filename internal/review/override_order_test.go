@@ -99,7 +99,7 @@ func TestOverrideKeepsNoReasonWhenAFindingOverrideIsUndoneMeanwhile(t *testing.T
 			t.Fatalf("rounds = %+v, %v", rounds, err)
 		}
 		id := rounds[0].Findings[0].ID
-		if _, _, err := OverrideFinding(root, id, "by design"); err != nil {
+		if _, _, err := OverrideFinding(root, id, "by design", ""); err != nil {
 			t.Fatal(err)
 		}
 		r.Verdict.PromptOverrides = []string{id}

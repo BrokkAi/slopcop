@@ -449,6 +449,7 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 				shared := *incoming.Shared
 				shared.Origin, shared.SharedPlace = OriginSynced, place
 				incoming.Shared, incoming.Trees = &shared, o.Trees
+				incoming.Category = keptCategory(o, incoming.Reason)
 				if !waiting[o.ID] && !sameSynced(o, incoming) {
 					o, changed = incoming, true
 				}
@@ -462,6 +463,7 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 				shared.Undone, shared.UndoneBy, shared.UndoneAt = false, nil, nil
 				refreshed := o
 				refreshed.Reason, refreshed.Shared = incoming.Reason, &shared
+				refreshed.Category = keptCategory(o, incoming.Reason)
 				if waiting[o.ID] {
 					refreshed = o
 				}
@@ -540,6 +542,18 @@ func DropSyncedElsewhere(root string, place SharedPlace) (removed []string, err 
 }
 
 // sameSynced reports whether two copies of a synced override say the same.
+// keptCategory is the category a synced copy of o keeps. The workspace's
+// list carries no category, so o's own stays while the list still has the
+// reason it was given with, as sent or as the share cut it to (SharedReason);
+// a reason another member replaced drops it.
+func keptCategory(o FindingOverride, reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == strings.TrimSpace(o.Reason) || reason == SharedReason(o.Reason) {
+		return o.Category
+	}
+	return ""
+}
+
 func sameSynced(a, b FindingOverride) bool {
 	left, _ := json.Marshal(a)
 	right, _ := json.Marshal(b)
