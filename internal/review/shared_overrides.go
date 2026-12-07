@@ -101,12 +101,24 @@ type SharedOverride struct {
 	CreatedAt  time.Time       `json:"createdAt"`
 	CheckID    string          `json:"checkId,omitempty"`
 	CLIVersion string          `json:"cliVersion,omitempty"`
+	// SharedPlace is where the workspace has it. A synced override applies
+	// only to checks of that place.
+	SharedPlace
 	// Undone is set on an override made in this clone that a member undid
 	// for the workspace. It still holds in this clone, and is not shared
 	// again unless the user asks.
 	Undone   bool            `json:"undone,omitempty"`
 	UndoneBy *OverrideAuthor `json:"undoneBy,omitempty"`
 	UndoneAt *time.Time      `json:"undoneAt,omitempty"`
+}
+
+// SharedPlace is where shared overrides live: one repository in one
+// workspace of one service. An empty Workspace is the one the login is bound
+// to.
+type SharedPlace struct {
+	Service   string `json:"service,omitempty"`
+	Workspace string `json:"workspace,omitempty"`
+	RepoURL   string `json:"repoUrl,omitempty"`
 }
 
 // SharedUndone is a shared override a member undid.
@@ -248,6 +260,20 @@ func relocate(prints []string, lines []string, storedStart int) (start, end int,
 	if bestCount == 0 || bestCount*2 < len(prints) {
 		return 0, 0, false
 	}
+	if bestCount == 1 {
+		// One line says where the lines went only when the file has it
+		// once: a brace or a blank return is on many lines, and the nearest
+		// of them is no evidence.
+		times := 0
+		for _, f := range file {
+			if f.print == lineFingerprint(lines[bestStart-1]) {
+				times++
+			}
+		}
+		if times != 1 {
+			return 0, 0, false
+		}
+	}
 	return bestStart, bestEnd, true
 }
 
@@ -359,7 +385,10 @@ type SharedMerge struct {
 // sync follows the list: it is replaced by the list's, and removed when the
 // list no longer has it or sharing is off, and then every tree whose review
 // relied on it loses its push approval, as with `slopcop override --undo`.
-func MergeSharedOverrides(root string, list SharedList) (merge SharedMerge, err error) {
+// place is where the list was read. A synced override of another place goes
+// the same way, since this check is not of the repository and workspace that
+// shared it, and one the clone shared elsewhere is left as it is.
+func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merge SharedMerge, err error) {
 	active := map[string]FindingOverride{}
 	if list.Sharing {
 		for _, o := range list.Overrides {
@@ -386,7 +415,7 @@ func MergeSharedOverrides(root string, list SharedList) (merge SharedMerge, err 
 			switch {
 			case o.Shared == nil:
 				// The clone's own, never shared: the list does not touch it.
-			case o.Shared.Origin == OriginSynced && !isActive:
+			case o.Shared.Origin == OriginSynced && (!isActive || o.Shared.SharedPlace != place):
 				// Approvals are withdrawn before the override goes, so a
 				// failure leaves it in place for the next sync.
 				for _, tree := range o.Trees {
@@ -396,10 +425,15 @@ func MergeSharedOverrides(root string, list SharedList) (merge SharedMerge, err 
 				}
 				merge.Removed = append(merge.Removed, o.ID)
 				changed = true
+				// One of another place that this list has too arrives below
+				// as new.
+				have[o.ID] = false
 				continue
+			case o.Shared.SharedPlace != place && o.Shared.Service != "":
+				// The clone's own, shared elsewhere: this list is not about it.
 			case o.Shared.Origin == OriginSynced:
 				shared := *incoming.Shared
-				shared.Origin = OriginSynced
+				shared.Origin, shared.SharedPlace = OriginSynced, place
 				incoming.Shared, incoming.Trees = &shared, o.Trees
 				if !sameSynced(o, incoming) {
 					o, changed = incoming, true
@@ -431,7 +465,7 @@ func MergeSharedOverrides(root string, list SharedList) (merge SharedMerge, err 
 			have[o.ID] = true
 			o.Trees = nil
 			shared := *o.Shared
-			shared.Origin = OriginSynced
+			shared.Origin, shared.SharedPlace = OriginSynced, place
 			o.Shared = &shared
 			kept = append(kept, o)
 			merge.Added = append(merge.Added, o.ID)
@@ -443,6 +477,38 @@ func MergeSharedOverrides(root string, list SharedList) (merge SharedMerge, err 
 		err = unmarkErr
 	}
 	return merge, err
+}
+
+// DropSyncedElsewhere removes the synced overrides of any place but this
+// one, as MergeSharedOverrides does, for a check that has no list to merge.
+func DropSyncedElsewhere(root string, place SharedPlace) (removed []string, err error) {
+	elsewhere := func(o FindingOverride) bool {
+		return o.Shared != nil && o.Shared.Origin == OriginSynced && o.Shared.SharedPlace != place
+	}
+	// Most clones hold none, and then there is nothing to lock.
+	if overrides, loadErr := LoadFindingOverrides(root); loadErr == nil && !slices.ContainsFunc(overrides, elsewhere) {
+		return nil, nil
+	}
+	var unmarkErr error
+	err = changeOverrides(root, func(overrides []FindingOverride) ([]FindingOverride, bool) {
+		removed = nil
+		for _, o := range overrides {
+			if !elsewhere(o) {
+				continue
+			}
+			for _, tree := range o.Trees {
+				if unmarkErr = Unmark(root, tree); unmarkErr != nil {
+					return overrides, false
+				}
+			}
+			removed = append(removed, o.ID)
+		}
+		return slices.DeleteFunc(overrides, elsewhere), len(removed) > 0
+	})
+	if err == nil {
+		err = unmarkErr
+	}
+	return removed, err
 }
 
 // sameSynced reports whether two copies of a synced override say the same.
@@ -531,17 +597,13 @@ func QueueSharedSend(root string, send SharedSend) error {
 	})
 }
 
-// DropSharedSends removes every queued send about an override, once a later
-// command about it was answered: that answer is the latest word on it.
-// dropped is how many there were.
-func DropSharedSends(root, key string) (dropped int, err error) {
-	return dropQueued(root, func(s SharedSend) bool { return s.Key == key })
-}
-
-// DropQueuedShares removes the queued shares of an override that was undone
-// before they left: the workspace never had it, so there is nothing to undo.
-func DropQueuedShares(root, key string) (dropped int, err error) {
-	return dropQueued(root, func(s SharedSend) bool { return s.Key == key && s.Kind == SendShare })
+// DropSharedSends removes every queued send about an override in one
+// workspace of one service, once a later command about it was answered
+// there: that answer is the latest word on it. A send to another workspace
+// still waits. dropped is how many there were.
+func DropSharedSends(root, key, service, workspace string) (dropped int, err error) {
+	answered := SharedSend{Key: key, Service: service, Workspace: workspace}
+	return dropQueued(root, func(s SharedSend) bool { return sameTarget(s, answered) })
 }
 
 func dropQueued(root string, drop func(SharedSend) bool) (dropped int, err error) {
@@ -612,6 +674,29 @@ func LoadSharedCache(root, service, workspace, repoURL string) (cache SharedCach
 		return SharedCache{}, false
 	}
 	return cache, true
+}
+
+// ForgetCachedOverride takes an override out of the list kept for place once
+// the service answered a later command about it, so a check that falls back
+// to the list does not go back on that answer. After an undo it leaves the
+// active overrides; after a share it leaves the undone ones.
+func ForgetCachedOverride(root string, place SharedPlace, key string, undone bool) error {
+	if _, found := LoadSharedCache(root, place.Service, place.Workspace, place.RepoURL); !found {
+		return nil
+	}
+	return withCloneLock(root, sharedCacheFile+".lock", sharedLockWait, func(dir string) error {
+		var cache SharedCache
+		found, err := readCloneFile(dir, sharedCacheFile, &cache)
+		if err != nil || !found || cache.Service != place.Service || cache.Workspace != place.Workspace || cache.RepoURL != place.RepoURL {
+			return err
+		}
+		if undone {
+			cache.List.Overrides = slices.DeleteFunc(cache.List.Overrides, func(o FindingOverride) bool { return o.ID == key })
+		} else {
+			cache.List.Undone = slices.DeleteFunc(cache.List.Undone, func(u SharedUndone) bool { return u.Key == key })
+		}
+		return (&Store{dir: dir}).write(sharedCacheFile, cache)
+	})
 }
 
 // FirstSharedOverride reports whether this is the first time the clone

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"sync"
@@ -37,6 +38,8 @@ type sharedService struct {
 	shareStatus int
 	shareAnswer string
 	undoStatus  int
+	// undoAnswer is the status an undo answers with, "undone" when empty.
+	undoAnswer string
 }
 
 const emptySharedList = `{"sharing":"on","repository":{"fullName":"BrokkAi/slopcop"},"overrides":[],"undone":[]}`
@@ -59,7 +62,10 @@ func newSharedService(t *testing.T) *sharedService {
 		_ = json.Unmarshal(raw, &request.body)
 		s.mu.Lock()
 		s.requests = append(s.requests, request)
-		list, listStatus, shareStatus, shareAnswer, undoStatus := s.list, s.listStatus, s.shareStatus, s.shareAnswer, s.undoStatus
+		list, listStatus, shareStatus, shareAnswer, undoStatus, undoAnswer := s.list, s.listStatus, s.shareStatus, s.shareAnswer, s.undoStatus, s.undoAnswer
+		if undoAnswer == "" {
+			undoAnswer = "undone"
+		}
 		s.mu.Unlock()
 		fail := func(status int) bool {
 			if status == 0 {
@@ -76,7 +82,7 @@ func newSharedService(t *testing.T) *sharedService {
 			}
 		case strings.HasSuffix(r.URL.Path, "/undo"):
 			if !fail(undoStatus) {
-				_, _ = w.Write([]byte(`{"status":"undone"}`))
+				_, _ = w.Write([]byte(`{"status":"` + undoAnswer + `"}`))
 			}
 		default:
 			if fail(shareStatus) {
@@ -383,8 +389,8 @@ func TestAShareThatGetsNoAnswerIsQueuedAndSentByTheNextCheck(t *testing.T) {
 	if len(queued) != 1 || queued[0].Kind != review.SendShare || queued[0].Key != id || queued[0].Service != server.URL {
 		t.Fatalf("queued = %+v", queued)
 	}
-	if entry := overrideEntry(t, repo, id); entry.Shared != nil {
-		t.Fatalf("an unsent override is marked shared: %+v", entry.Shared)
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared != nil {
+		t.Fatalf("an unsent override is marked shared, or gone: %+v", entry)
 	}
 	// Still failing: the check is what it would have been, and the send waits.
 	server.seen()
@@ -538,13 +544,185 @@ func TestUndoOfASharedOverrideUndoesItForTheWorkspace(t *testing.T) {
 		t.Fatalf("requests = %+v", requests)
 	}
 
-	// A share that never left is cancelled by the undo, not followed by one.
+}
+
+// A share that got no answer may still have reached the workspace, so its
+// undo is sent too, and waits in its place when that gets no answer either.
+func TestUndoAfterAnUnansweredShareIsSentOrQueuedInItsPlace(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	unanswered := func() {
+		t.Helper()
+		server.set(func(s *sharedService) { s.shareStatus = http.StatusBadGateway })
+		runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+		if queued := review.QueuedSharedSends(repo); len(queued) != 1 || queued[0].Kind != review.SendShare {
+			t.Fatalf("queued = %+v", queued)
+		}
+		server.seen()
+	}
+
+	// The workspace never had it: the undo says so, quietly, and nothing waits.
+	unanswered()
+	server.set(func(s *sharedService) { s.undoAnswer = "not_shared" })
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id)
+	if code != 0 || stderr != "" || strings.Contains(stdout, "workspace") {
+		t.Fatalf("undo: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	requests := server.seen()
+	if len(requests) != 1 || requests[0].path != "/v1/review-overrides/undo" || requests[0].body["key"] != id || len(review.QueuedSharedSends(repo)) != 0 {
+		t.Fatalf("requests = %+v, queued = %+v", requests, review.QueuedSharedSends(repo))
+	}
+
+	// No answer to the undo either: it replaces the share in the queue, and
+	// the next check sends it instead.
+	unanswered()
+	server.set(func(s *sharedService) { s.undoStatus = http.StatusBadGateway })
+	runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id)
+	if queued := review.QueuedSharedSends(repo); len(queued) != 1 || queued[0].Kind != review.SendUndo || queued[0].Key != id {
+		t.Fatalf("queued = %+v", queued)
+	}
+	server.seen()
+	server.set(func(s *sharedService) { s.shareStatus, s.undoStatus = 0, 0 })
+	checkedReview(t, repo, server)
+	requests = server.seen()
+	if len(requests) != 2 || requests[0].path != "/v1/review-overrides/undo" || requests[1].method != http.MethodGet || len(review.QueuedSharedSends(repo)) != 0 {
+		t.Fatalf("requests = %+v", requests)
+	}
+}
+
+// An undo that cannot reach the workspace waits, addressed to where the
+// override was shared, and the workspace's copy does not come back meanwhile.
+func TestUndoWithoutALoginWaitsForACheckThatHasOne(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.list = memberOverride(id) })
+	checkedReview(t, repo, server)
+	server.seen()
+
+	token := os.Getenv("SLOPCOP_TOKEN")
+	t.Setenv("SLOPCOP_TOKEN", "")
+	code, stdout, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id)
+	if code != 0 || stderr != "" || !strings.HasSuffix(stdout, "slopcop: the workspace was not told (not signed in), so the override is not undone for it yet; the next `slopcop check` that reviews sends the undo.\n") {
+		t.Fatalf("undo: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	queued := review.QueuedSharedSends(repo)
+	if len(server.seen()) != 0 || len(queued) != 1 || queued[0].Kind != review.SendUndo || queued[0].Service != server.URL || !strings.Contains(string(queued[0].Body), sharedRepoURL) {
+		t.Fatalf("queued = %+v", queued)
+	}
+	// Run again, it is honest: the clone no longer has the override.
+	if code, stdout, _ = runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id); code != 0 || !strings.Contains(stdout, "is not overridden; nothing changed") {
+		t.Fatalf("second undo: exit %d: %s", code, stdout)
+	}
+
+	// Signed in, but the undo still gets no answer: the list has the
+	// override, and it stays out of the clone.
+	t.Setenv("SLOPCOP_TOKEN", token)
+	server.set(func(s *sharedService) { s.undoStatus = http.StatusBadGateway })
+	checkedReview(t, repo, server)
+	if entry := overrideEntry(t, repo, id); entry != nil || len(review.QueuedSharedSends(repo)) != 1 {
+		t.Fatalf("an override whose undo waits came back: %+v", entry)
+	}
+	server.seen()
+	server.set(func(s *sharedService) { s.undoStatus, s.list = 0, emptySharedList })
+	checkedReview(t, repo, server)
+	requests := server.seen()
+	if len(requests) != 2 || requests[0].path != "/v1/review-overrides/undo" || requests[0].body["key"] != id || requests[0].body["repoUrl"] != sharedRepoURL || len(review.QueuedSharedSends(repo)) != 0 {
+		t.Fatalf("requests = %+v", requests)
+	}
+}
+
+// The list kept for a check that cannot reach the service must not go back
+// on an undo or a share the service has answered since.
+func TestTheKeptListDoesNotGoBackOnAnAnsweredUndoOrShare(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.list = memberOverride(id) })
+	checkedReview(t, repo, server)
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id); code != 0 || !strings.Contains(stdout, "undone for the workspace") {
+		t.Fatalf("undo: exit %d: %s", code, stdout)
+	}
+	server.set(func(s *sharedService) { s.listStatus = http.StatusBadGateway })
+	if _, _, stderr := checkedReview(t, repo, server, "--verbose"); !strings.Contains(stderr, "so the list of ") || overrideEntry(t, repo, id) != nil {
+		t.Fatalf("the kept list brought an undone override back: %s", stderr)
+	}
+
+	// One made here that a member undid, then shared again by its id.
+	server.set(func(s *sharedService) { s.listStatus, s.list = 0, emptySharedList })
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	server.set(func(s *sharedService) { s.list = undoneBy(id) })
+	checkedReview(t, repo, server)
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || !entry.Shared.Undone {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if code, stdout, _ := runCLI(t, "override", "--root", repo, "--service", server.URL, "--share", id); code != 0 || !strings.Contains(stdout, "shared 1 finding override") {
+		t.Fatalf("share: exit %d: %s", code, stdout)
+	}
+	server.set(func(s *sharedService) { s.listStatus = http.StatusBadGateway })
+	checkedReview(t, repo, server)
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || entry.Shared.Undone {
+		t.Fatalf("the kept list marked a shared override undone again: %+v", entry)
+	}
+}
+
+const otherWorkspace = "9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f"
+
+// A synced override is of the workspace it was read in: a check in another
+// does not apply it, even one that cannot read that workspace's list.
+func TestASyncedOverrideDoesNotApplyInAnotherWorkspace(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.list = memberOverride(id) })
+	if code, _, _ := checkedReview(t, repo, server); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	entry := overrideEntry(t, repo, id)
+	if entry == nil || entry.Shared == nil || entry.Shared.Service != server.URL || entry.Shared.Workspace != "" || entry.Shared.RepoURL != sharedRepoURL {
+		t.Fatalf("entry = %+v", entry)
+	}
+	server.set(func(s *sharedService) { s.listStatus = http.StatusBadGateway })
+	code, doc, stderr := checkedReview(t, repo, server, "--workspace", otherWorkspace)
+	if code != 1 || doc["status"] != "findings" || overrideEntry(t, repo, id) != nil {
+		t.Fatalf("exit %d, review %v: %s", code, doc, stderr)
+	}
+}
+
+// An answer from one workspace is not the latest word in another: a send
+// that waits for the other still goes.
+func TestAnAnswerFromOneWorkspaceLeavesAnothersQueuedSend(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
 	server.set(func(s *sharedService) { s.shareStatus = http.StatusBadGateway })
 	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	server.set(func(s *sharedService) { s.shareStatus = 0 })
+	if code, stdout, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, "--workspace", otherWorkspace, "--share", id); code != 0 || !strings.Contains(stdout, "shared 1 finding override") {
+		t.Fatalf("share: exit %d: %s%s", code, stdout, stderr)
+	}
+	queued := review.QueuedSharedSends(repo)
+	if len(queued) != 1 || queued[0].Kind != review.SendShare || queued[0].Workspace != "" {
+		t.Fatalf("queued = %+v", queued)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || entry.Shared.Workspace != otherWorkspace {
+		t.Fatalf("entry = %+v", entry)
+	}
+	// Undone here, the undo goes where it was shared and where a share may
+	// have arrived: one now, the other with the next check.
 	server.seen()
-	runCLI(t, "override", "--root", repo, "--service", server.URL, "--undo", id)
-	if len(server.seen()) != 0 || len(review.QueuedSharedSends(repo)) != 0 {
-		t.Fatalf("queued = %+v", review.QueuedSharedSends(repo))
+	runCLI(t, "override", "--root", repo, "--service", server.URL, "--workspace", otherWorkspace, "--undo", id)
+	requests := server.seen()
+	queued = review.QueuedSharedSends(repo)
+	if len(requests) != 1 || requests[0].path != "/v1/review-overrides/undo" || requests[0].workspace != otherWorkspace ||
+		len(queued) != 1 || queued[0].Kind != review.SendUndo || queued[0].Workspace != "" {
+		t.Fatalf("requests = %+v, queued = %+v", requests, queued)
 	}
 }
 
@@ -588,7 +766,7 @@ func TestAnOverrideMadeHereThatAMemberUndidStaysAndIsNotSentAgain(t *testing.T) 
 		t.Fatalf("requests = %+v", requests)
 	}
 	if entry := overrideEntry(t, repo, id); entry == nil || entry.Shared == nil || entry.Shared.Undone {
-		t.Fatalf("entry = %+v", entry.Shared)
+		t.Fatalf("entry = %+v", entry)
 	}
 	// Undoing one a member already undid tells the workspace nothing new.
 	server.set(func(s *sharedService) { s.list = undoneBy(id) })

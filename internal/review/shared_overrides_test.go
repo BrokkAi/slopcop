@@ -93,6 +93,15 @@ func TestRelocateFollowsTheFingerprintedLines(t *testing.T) {
 	if _, _, ok := relocate(nil, file, 11); ok {
 		t.Fatal("relocated without fingerprints")
 	}
+	// One surviving line that the file has many times says nothing of where
+	// the lines went; one the file has once does.
+	braces := fingerprintLines([]string{"release := build()", "}"}, 1, 2)
+	if start, end, ok := relocate(braces, []string{"func a() {", "}", "", "func b() {", "}"}, 1); ok {
+		t.Fatalf("relocated to an unrelated identical line: %d-%d", start, end)
+	}
+	if start, end, ok := relocate(braces, []string{"func a() {", "}"}, 9); !ok || start != 2 || end != 2 {
+		t.Fatalf("one line the file has once: %d-%d %v", start, end, ok)
+	}
 	// Of two equal copies, the one nearest the stored lines.
 	twice := slices.Concat(body, numberedLines("gap", 1, 50), body)
 	if start, _, ok := relocate(fingerprintLines(body, 1, 6), twice, 55); !ok || start != 57 {
@@ -138,6 +147,9 @@ func TestALocatedOverrideMatchesWhereItsLinesMovedTo(t *testing.T) {
 	}
 }
 
+// testPlace is where the lists these tests merge were read.
+var testPlace = SharedPlace{Service: "https://example.test", Workspace: "w1", RepoURL: "https://github.com/acme/widgets"}
+
 func syncedFrom(f Finding, reason string) FindingOverride {
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	return FindingOverride{ID: f.ID, Finding: f, Reason: reason, OverriddenAt: at, Shared: &SharedOverride{
@@ -157,12 +169,12 @@ func TestASyncedOverrideActsAsALocalOneUntilItIsUndone(t *testing.T) {
 	}
 	finding := v.Findings()[0]
 	list := SharedList{Sharing: true, Overrides: []FindingOverride{syncedFrom(finding, "the npm job needs goreleaser")}}
-	merge, err := MergeSharedOverrides(root, list)
+	merge, err := MergeSharedOverrides(root, testPlace, list)
 	if err != nil || !slices.Equal(merge.Added, []string{finding.ID}) || merge.Removed != nil {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
 	// The same list again changes nothing.
-	if merge, err = MergeSharedOverrides(root, list); err != nil || merge.Added != nil || merge.Removed != nil {
+	if merge, err = MergeSharedOverrides(root, testPlace, list); err != nil || merge.Added != nil || merge.Removed != nil {
 		t.Fatalf("second merge = %+v, %v", merge, err)
 	}
 
@@ -186,7 +198,7 @@ func TestASyncedOverrideActsAsALocalOneUntilItIsUndone(t *testing.T) {
 
 	// A new reason from the workspace replaces the old, and keeps the trees.
 	list.Overrides[0] = syncedFrom(finding, "a better reason")
-	if _, err = MergeSharedOverrides(root, list); err != nil {
+	if _, err = MergeSharedOverrides(root, testPlace, list); err != nil {
 		t.Fatal(err)
 	}
 	if overrides, _ = LoadFindingOverrides(root); overrides[0].Reason != "a better reason" || len(overrides[0].Trees) != 1 {
@@ -194,7 +206,7 @@ func TestASyncedOverrideActsAsALocalOneUntilItIsUndone(t *testing.T) {
 	}
 
 	undone := SharedList{Sharing: true, Undone: []SharedUndone{{Key: finding.ID, By: &OverrideAuthor{Username: "grace"}, At: time.Now()}}}
-	merge, err = MergeSharedOverrides(root, undone)
+	merge, err = MergeSharedOverrides(root, testPlace, undone)
 	if err != nil || !slices.Equal(merge.Removed, []string{finding.ID}) {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
@@ -222,7 +234,7 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 	}
 	// Never shared: the list does not touch it, whatever it says.
 	for _, list := range []SharedList{{Sharing: true}, {Sharing: true, Undone: []SharedUndone{{Key: id}}}, {}} {
-		if merge, err := MergeSharedOverrides(root, list); err != nil || merge.Removed != nil || merge.Undone != nil {
+		if merge, err := MergeSharedOverrides(root, testPlace, list); err != nil || merge.Removed != nil || merge.Undone != nil {
 			t.Fatalf("merge = %+v, %v", merge, err)
 		}
 	}
@@ -230,12 +242,12 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 		t.Fatalf("mark: %v %v", found, err)
 	}
 	// Missing from the active list alone is not an undo: the list is capped.
-	if merge, err := MergeSharedOverrides(root, SharedList{Sharing: true}); err != nil || merge.Undone != nil {
+	if merge, err := MergeSharedOverrides(root, testPlace, SharedList{Sharing: true}); err != nil || merge.Undone != nil {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
 	when := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	undone := SharedList{Sharing: true, Undone: []SharedUndone{{Key: id, By: &OverrideAuthor{Username: "grace", DisplayName: "Grace H"}, At: when}}}
-	merge, err := MergeSharedOverrides(root, undone)
+	merge, err := MergeSharedOverrides(root, testPlace, undone)
 	if err != nil || !slices.Equal(merge.Undone, []string{id}) || merge.Removed != nil {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
@@ -245,7 +257,7 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 		t.Fatalf("overrides = %+v, %v", overrides, err)
 	}
 	// Told once.
-	if merge, err = MergeSharedOverrides(root, undone); err != nil || merge.Undone != nil {
+	if merge, err = MergeSharedOverrides(root, testPlace, undone); err != nil || merge.Undone != nil {
 		t.Fatalf("second merge = %+v, %v", merge, err)
 	}
 	// It still holds in this clone, and is not put down to the workspace.
@@ -255,7 +267,7 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 	}
 	// Shared again, by anyone, clears the mark.
 	again := syncedFrom(overrides[0].Finding, "theirs")
-	if _, err = MergeSharedOverrides(root, SharedList{Sharing: true, Overrides: []FindingOverride{again}, Undone: undone.Undone}); err != nil {
+	if _, err = MergeSharedOverrides(root, testPlace, SharedList{Sharing: true, Overrides: []FindingOverride{again}, Undone: undone.Undone}); err != nil {
 		t.Fatal(err)
 	}
 	if overrides, _ = LoadFindingOverrides(root); overrides[0].Shared.Undone || overrides[0].Shared.UndoneBy != nil || overrides[0].Reason != "mine" || overrides[0].Shared.Origin != OriginLocal {
@@ -277,12 +289,12 @@ func TestSharingOffRemovesSyncedOverridesAndKeepsTheClonesOwn(t *testing.T) {
 	}
 	// The clone's own override of the same finding wins over the list's.
 	list := SharedList{Sharing: true, Overrides: []FindingOverride{syncedFrom(other, "theirs"), syncedFrom(finding, "theirs too")}}
-	if merge, err := MergeSharedOverrides(root, list); err != nil || !slices.Equal(merge.Added, []string{other.ID}) {
+	if merge, err := MergeSharedOverrides(root, testPlace, list); err != nil || !slices.Equal(merge.Added, []string{other.ID}) {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
 	// With sharing off the list is empty whatever the answer carried.
 	off := SharedList{Sharing: false, Overrides: list.Overrides}
-	merge, err := MergeSharedOverrides(root, off)
+	merge, err := MergeSharedOverrides(root, testPlace, off)
 	if err != nil || !slices.Equal(merge.Removed, []string{other.ID}) || merge.Added != nil || merge.Undone != nil {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
@@ -310,18 +322,27 @@ func TestQueuedSendsAreReplacedDroppedAndBounded(t *testing.T) {
 	if len(queued) != 3 || queued[2].Key != "rv-000000000001" || queued[2].Kind != SendUndo || queued[2].QueuedAt.IsZero() {
 		t.Fatalf("queued = %+v", queued)
 	}
-	// An undo of an override whose share never left drops the share only.
-	if n, err := DropQueuedShares(root, "rv-000000000003"); err != nil || n != 0 {
-		t.Fatalf("dropped an undo as a share: %d %v", n, err)
-	}
-	if n, err := DropQueuedShares(root, "rv-000000000002"); err != nil || n != 1 {
-		t.Fatalf("drop shares: %d %v", n, err)
-	}
 	if err := DropSharedSend(root, queued[2]); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := DropSharedSends(root, "rv-000000000003"); err != nil || n != 1 {
+	// An answer from one workspace says nothing of a send to another.
+	if err := QueueSharedSend(root, send(SendShare, "rv-000000000003", "other")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := DropSharedSends(root, "rv-000000000003", "https://example.test", ""); err != nil || n != 1 {
 		t.Fatalf("drop sends: %d %v", n, err)
+	}
+	if queued = QueuedSharedSends(root); len(queued) != 2 || queued[1].Workspace != "other" || queued[1].Kind != SendShare {
+		t.Fatalf("queued = %+v", queued)
+	}
+	if n, err := DropSharedSends(root, "rv-000000000003", "https://other.test", "other"); err != nil || n != 0 {
+		t.Fatalf("dropped a send to another service: %d %v", n, err)
+	}
+	for _, key := range []string{"rv-000000000002", "rv-000000000003"} {
+		workspace := map[string]string{"rv-000000000003": "other"}[key]
+		if n, err := DropSharedSends(root, key, "https://example.test", workspace); err != nil || n != 1 {
+			t.Fatalf("drop %s: %d %v", key, n, err)
+		}
 	}
 	if queued = QueuedSharedSends(root); len(queued) != 0 {
 		t.Fatalf("queued = %+v", queued)
@@ -419,5 +440,122 @@ func TestOverrideFindingKeepsTheFingerprintsOfItsLines(t *testing.T) {
 	}
 	if id := ReportingCheckID(root, id); id != "" {
 		t.Fatalf("check id %q for a review beside no check", id)
+	}
+}
+
+// A synced override is of the repository and workspace it was read from: a
+// check of another does not apply it, with a list or without one.
+func TestASyncedOverrideOfAnotherPlaceDoesNotApply(t *testing.T) {
+	root, c, s := reviewRepo(t)
+	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra}, MinCompleted: 1, Adapters: map[string][]string{"codex": fakeAdapter("release-race", "gpt-6.10-terra", filepath.Join(t.TempDir(), "trace"))}}}
+	finding := Run(context.Background(), s, c, o).Findings()[0]
+	line := func(n int) *int { return &n }
+	mine := Finding{ID: "rv-0123456789ab", Path: "other.go", StartLine: line(1), EndLine: line(2), Title: "another point"}
+	list := SharedList{Sharing: true, Overrides: []FindingOverride{syncedFrom(finding, "theirs")}}
+	approve := func() {
+		t.Helper()
+		if _, err := MergeSharedOverrides(root, testPlace, list); err != nil {
+			t.Fatal(err)
+		}
+		if v := Run(context.Background(), s, c, o); v.Status != StatusClean {
+			t.Fatalf("%+v", v)
+		}
+		if err := MarkReviewed(root, c.Tree); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve()
+	overrides, err := LoadFindingOverrides(root)
+	if err != nil || len(overrides) != 1 || overrides[0].Shared.SharedPlace != testPlace {
+		t.Fatalf("overrides = %+v, %v", overrides, err)
+	}
+	// One the clone made and shared there stays the clone's everywhere.
+	if err = changeOverrides(root, func(overrides []FindingOverride) ([]FindingOverride, bool) {
+		return append(overrides, FindingOverride{ID: mine.ID, Finding: mine, Reason: "mine", Shared: &SharedOverride{Origin: OriginLocal, SharedPlace: testPlace}}), true
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	other := testPlace
+	other.Workspace = "w2"
+	// Without a list: it goes, and the approval that relied on it.
+	removed, err := DropSyncedElsewhere(root, other)
+	if err != nil || !slices.Equal(removed, []string{finding.ID}) {
+		t.Fatalf("removed = %v, %v", removed, err)
+	}
+	if approved, err := Reviewed(root, c.Tree); err != nil || approved {
+		t.Fatalf("the tree kept an approval that relied on another workspace's override: %v", err)
+	}
+	if overrides, _ = LoadFindingOverrides(root); len(overrides) != 1 || overrides[0].ID != mine.ID {
+		t.Fatalf("overrides = %+v", overrides)
+	}
+	if removed, err = DropSyncedElsewhere(root, other); err != nil || removed != nil {
+		t.Fatalf("second: %v, %v", removed, err)
+	}
+
+	// With a list that does not have it: the same.
+	approve()
+	undone := SharedList{Sharing: true, Undone: []SharedUndone{{Key: mine.ID}}}
+	merge, err := MergeSharedOverrides(root, other, undone)
+	if err != nil || !slices.Equal(merge.Removed, []string{finding.ID}) || merge.Undone != nil {
+		t.Fatalf("merge = %+v, %v", merge, err)
+	}
+	if approved, _ := Reviewed(root, c.Tree); approved {
+		t.Fatal("the tree kept its approval")
+	}
+	// The other workspace's undo of the same key is not of the clone's own.
+	if overrides, _ = LoadFindingOverrides(root); len(overrides) != 1 || overrides[0].Shared.Undone {
+		t.Fatalf("overrides = %+v", overrides)
+	}
+
+	// With a list that has it too: it is that workspace's now, and no tree
+	// is approved on the strength of the old one.
+	approve()
+	merge, err = MergeSharedOverrides(root, other, list)
+	if err != nil || !slices.Equal(merge.Removed, []string{finding.ID}) || !slices.Equal(merge.Added, []string{finding.ID}) {
+		t.Fatalf("merge = %+v, %v", merge, err)
+	}
+	overrides, _ = LoadFindingOverrides(root)
+	i := slices.IndexFunc(overrides, func(o FindingOverride) bool { return o.ID == finding.ID })
+	if len(overrides) != 2 || i < 0 || overrides[i].Shared.SharedPlace != other || overrides[i].Trees != nil {
+		t.Fatalf("overrides = %+v", overrides)
+	}
+	if approved, _ := Reviewed(root, c.Tree); approved {
+		t.Fatal("the tree kept its approval")
+	}
+}
+
+// An answered undo or share is the latest word: the list kept for a check
+// that cannot reach the service must not go back on it.
+func TestTheKeptListForgetsAnOverrideAfterALaterAnswer(t *testing.T) {
+	root, _, _ := reviewRepo(t)
+	line := func(n int) *int { return &n }
+	one := Finding{ID: "rv-000000000001", Path: "a.go", StartLine: line(1), EndLine: line(2), Title: "one"}
+	two := Finding{ID: "rv-000000000002", Path: "a.go", StartLine: line(5), EndLine: line(6), Title: "two"}
+	// Nothing kept: nothing to do, and no file made.
+	if err := ForgetCachedOverride(root, testPlace, one.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := LoadSharedCache(root, testPlace.Service, testPlace.Workspace, testPlace.RepoURL); found {
+		t.Fatal("a cache appeared")
+	}
+	list := SharedList{Sharing: true, Overrides: []FindingOverride{syncedFrom(one, "r"), syncedFrom(two, "r")}, Undone: []SharedUndone{{Key: "rv-000000000003"}, {Key: "rv-000000000004"}}}
+	if err := SaveSharedCache(root, SharedCache{Service: testPlace.Service, Workspace: testPlace.Workspace, RepoURL: testPlace.RepoURL, List: list}); err != nil {
+		t.Fatal(err)
+	}
+	other := testPlace
+	other.RepoURL = "https://github.com/acme/gadgets"
+	for _, forget := range []struct {
+		place  SharedPlace
+		key    string
+		undone bool
+	}{{other, one.ID, true}, {testPlace, one.ID, true}, {testPlace, "rv-000000000004", false}} {
+		if err := ForgetCachedOverride(root, forget.place, forget.key, forget.undone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache, found := LoadSharedCache(root, testPlace.Service, testPlace.Workspace, testPlace.RepoURL)
+	if !found || len(cache.List.Overrides) != 1 || cache.List.Overrides[0].ID != two.ID || len(cache.List.Undone) != 1 || cache.List.Undone[0].Key != "rv-000000000003" {
+		t.Fatalf("cache = %+v %v", cache, found)
 	}
 }
