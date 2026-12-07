@@ -302,9 +302,9 @@ comparison, the other branch, the other callers), at changed code it has not
 read yet, and at edge cases. Its findings are those of both replies.
 
 The reviewer's lines in the report say what the second pass added, and in
-JSON its `secondPass` holds the second reply. In the reviewer's text the
-second reply follows the first, under the line `Second pass of this
-reviewer:`. A second reply that reports
+JSON its `secondPass` holds the second reply. A second reply that reports
+something follows the first in the reviewer's text, under the line `Second
+pass of this reviewer:`; one that has nothing to add is only in `secondPass`. A second reply that reports
 something without the `- [Pn]` format is kept as a finding of its own, with
 no priority or location, like a whole reply without one. A second pass that
 fails, sends nothing for ten minutes or runs into `review.timeout` does not

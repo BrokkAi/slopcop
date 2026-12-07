@@ -286,7 +286,9 @@ expect that first round to report more and to take about twice as long. Do
 not change the setting yourself: it is the user's choice of how long a review
 takes. Each such reviewer's `secondPass` holds its second reply (`text`), or
 why the pass did not finish (`error`); the first reply then stands and the
-review is still complete. A second reply that reports something outside the
+review is still complete, unless the check itself was canceled or
+interrupted: that reviewer then has `status: failed` like any other, and the
+check has to run again. A second reply that reports something outside the
 `- [Pn]` format is a finding of its own with `malformed: true`: read it, and
 override it if it reports nothing. A later round and a smaller change get one
 pass, and so does every review without the setting.
