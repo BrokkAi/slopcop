@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/BrokkAi/slopcop/internal/config"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -177,7 +178,7 @@ func TestDoctorHumanOutput(t *testing.T) {
 	if code != 0 {
 		t.Fatal(stderr)
 	}
-	for _, want := range []string{"Setup:       not installed", "Claude Code: skill missing, Stop hook missing, push gate missing", "Next:        run `slopcop init`"} {
+	for _, want := range []string{"Setup:       not installed", "Claude Code: skill missing, Stop hook missing, push gate missing", "Next:        run `slopcop init`", "Login:       not signed in; run `slopcop login`", "Reviewers:   none set up"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
 		}
@@ -273,5 +274,24 @@ func TestDoctorPromisesNoInstallNextToATrackedCopy(t *testing.T) {
 	gitAt(t, repo, "add", "-f", ".agents/skills/slopcop-build-or-adopt/notes.md")
 	if got := notes(); !strings.Contains(got, initOnly) {
 		t.Fatalf("tracked folder: %s", got)
+	}
+}
+
+func TestDoctorReportsLoginAndReviewers(t *testing.T) {
+	isolateAgentHome(t)
+	isolateUserConfig(t)
+	t.Setenv("SLOPCOP_TOKEN", "test-token")
+	cfg := config.Config{Review: &config.Review{Reviewers: []string{"terra", "luna"}}}
+	if _, err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := runCLI(t, "doctor", "--root", t.TempDir())
+	if code != 0 {
+		t.Fatal(stderr)
+	}
+	for _, want := range []string{"Login:       signed in", "Reviewers:   2 set up"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q in:\n%s", want, out)
+		}
 	}
 }

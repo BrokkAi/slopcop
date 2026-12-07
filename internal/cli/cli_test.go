@@ -469,8 +469,9 @@ func TestCheckResendsWithoutAttributionAServiceRejects(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit = %d, stderr = %s", code, stderr)
 	}
-	if !reflect.DeepEqual(attributed, []bool{true, false}) {
-		t.Fatalf("requests carried attribution = %v, want [true false]", attributed)
+	// The newer localReview is dropped first, then the attribution.
+	if !reflect.DeepEqual(attributed, []bool{true, true, false}) {
+		t.Fatalf("requests carried attribution = %v, want [true true false]", attributed)
 	}
 }
 

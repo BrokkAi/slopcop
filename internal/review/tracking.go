@@ -23,6 +23,9 @@ import (
 // prompt, the diff, the intent text or a reviewer's transcript, and what a
 // reviewer's reply yields is only ever read from the parsed findings.
 //
+// Apart from this, every check tells the service whether its review ran and
+// how many reviewers finished; see service.LocalReview.
+//
 // The report also says what each reviewer used, as its adapter reported it:
 // the token counts and the adapter's own cost, never the cost this machine
 // worked out, since the service prices the tokens itself from one table and

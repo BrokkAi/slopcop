@@ -132,13 +132,35 @@ SlopCop starts the adapters it installs with `npx` with npm's install scripts
 turned off, so installing an adapter runs no package script. The Ollama
 reviewer's opencode is the exception: its install script unpacks its binary.
 
+### Whether the review ran
+
+SlopCop learns whether the local review ran and how many reviewers finished.
+What they found stays on your machine unless your workspace turns on
+[review tracking](#review-tracking).
+
+Every check request says which halves the check runs. A check that runs only
+the hosted half says why: no reviewers are set up, the run is in CI, an
+agent's Stop hook made it, or you chose `static`. With that go the number of
+reviewers set up on the machine and the CLI version. After a check that ran
+both halves, the CLI sends three more facts: how many reviewers finished, how
+many failed, and whether an earlier review was reused.
+
+That is all of it. Which models or providers you use, the findings, how many
+there were, and whether the review was clean are not sent. `--mode ai` makes
+no request and sends nothing. The service uses these facts to show you, in the
+web app's setup checklist and in a `Setup:` line after a check, when the AI
+review is not running, and to show a team's owners and managers which members
+have run a check with it. There is no switch for this. A release from before
+it sends none of it.
+
 ### Review tracking
 
-Nothing from the local review goes to the SlopCop service unless your workspace
-turns on **review tracking**, which is off by default. A CLI upgrade alone never
-starts sending: the CLI reports a review only when the answer to that check says
-the workspace tracks reviews, and only for a check that ran both halves, so
-`--mode ai` and a check whose static half did not finish send nothing.
+What the local review found goes to the SlopCop service only when your
+workspace turns on **review tracking**, which is off by default. A CLI upgrade
+alone never starts sending it: the CLI reports a review only when the answer to
+that check says the workspace tracks reviews, and only for a check that ran
+both halves, so `--mode ai` and a check whose static half did not finish send
+no report.
 
 With tracking on, after printing the report the CLI sends the service, for that
 check:

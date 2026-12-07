@@ -31,13 +31,21 @@ type trackingService struct {
 	mu       sync.Mutex
 	reports  []map[string]any
 	disposed []map[string]any
-	paths    []string
+	// summaries are the local review summaries, which every check that ran
+	// both halves sends whatever the workspace tracks.
+	summaries []map[string]any
+	// checks are the check requests.
+	checks []map[string]any
+	paths  []string
 	// headers are the workspace each review request named.
 	headers []string
 	// answerWorkspace is the check answer's workspaceId; "" leaves it out.
 	answerWorkspace string
 	// whoamiWorkspace is the login's workspace; "" names none.
 	whoamiWorkspace string
+	// answerExtra is put into the check answer as it is, such as
+	// `"setup":[...],`.
+	answerExtra string
 }
 
 // newTrackingService answers a check with the given reviewTracking ("" leaves
@@ -55,6 +63,13 @@ func newTrackingService(t *testing.T, tracking string, answer http.HandlerFunc) 
 			body, _ := io.ReadAll(r.Body)
 			var decoded map[string]any
 			_ = json.Unmarshal(body, &decoded)
+			if strings.HasSuffix(r.URL.Path, "/review/summary") {
+				s.mu.Lock()
+				s.summaries = append(s.summaries, decoded)
+				s.mu.Unlock()
+				_, _ = w.Write([]byte(`{"checkId":"` + trackedCheckID + `","status":"recorded"}`))
+				return
+			}
 			s.mu.Lock()
 			s.paths = append(s.paths, r.URL.Path)
 			s.headers = append(s.headers, r.Header.Get("SlopCop-Workspace"))
@@ -71,7 +86,15 @@ func newTrackingService(t *testing.T, tracking string, answer http.HandlerFunc) 
 			_, _ = w.Write([]byte(`{"checkId":"` + trackedCheckID + `","status":"recorded"}`))
 			return
 		}
-		field := ""
+		if r.URL.Path == "/v1/check" {
+			body, _ := io.ReadAll(r.Body)
+			var decoded map[string]any
+			_ = json.Unmarshal(body, &decoded)
+			s.mu.Lock()
+			s.checks = append(s.checks, decoded)
+			s.mu.Unlock()
+		}
+		field := s.answerExtra
 		if tracking != "" {
 			field = `"reviewTracking":"` + tracking + `",`
 		}

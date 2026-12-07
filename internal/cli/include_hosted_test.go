@@ -166,11 +166,13 @@ func TestIncludeFallsBackForAServiceWithoutIt(t *testing.T) {
 				t.Fatalf("exit %d: %s\n%s", code, out, stderr)
 			}
 			sent := requests()
-			if len(sent) != 2 || !sent[0].hasInclude || sent[1].hasInclude {
-				t.Fatalf("requests = %+v; want one with include, then one without", sent)
+			// The newer localReview is dropped first, so include is sent
+			// twice before it is given up.
+			if len(sent) != 3 || !sent[0].hasInclude || !sent[1].hasInclude || sent[2].hasInclude {
+				t.Fatalf("requests = %+v; want two with include, then one without", sent)
 			}
-			if !strings.Contains(sent[0].patch, "research/run.py") || strings.Contains(sent[1].patch, "research/") || !strings.Contains(sent[1].patch, "b/main.go") {
-				t.Errorf("uploads:\n%s\n---\n%s", sent[0].patch, sent[1].patch)
+			if !strings.Contains(sent[1].patch, "research/run.py") || strings.Contains(sent[2].patch, "research/") || !strings.Contains(sent[2].patch, "b/main.go") {
+				t.Errorf("uploads:\n%s\n---\n%s", sent[1].patch, sent[2].patch)
 			}
 			if !strings.Contains(stderr, includeRefusedNotice) {
 				t.Errorf("stderr lacks the fallback notice:\n%s", stderr)
