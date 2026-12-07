@@ -257,6 +257,11 @@ func isolateUserConfig(t *testing.T) {
 	t.Setenv("CI", "")
 	t.Setenv("TF_BUILD", "")
 	t.Setenv("JENKINS_URL", "")
+	// A test run in a pull request's workflow must not name that pull
+	// request in its checks.
+	t.Setenv("GITHUB_ACTIONS", "")
+	t.Setenv("GITHUB_EVENT_NAME", "")
+	t.Setenv("GITHUB_RUN_ID", "")
 	// Fail rather than let a test touch the real credential or skill install
 	// if either location ever depends on something not isolated above.
 	configPath, err := config.Path()

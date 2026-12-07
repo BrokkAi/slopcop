@@ -223,7 +223,7 @@ func (c *Client) Check(ctx context.Context, request Request) (Response, error) {
 			}
 		}
 		if checkID != "" {
-			response, retryAfter, err = c.pollOnce(ctx, checkID, request.FailOn, request.Certainty)
+			response, retryAfter, err = c.pollOnce(ctx, checkID, request.FailOn, request.Certainty, request.Workflow)
 		} else {
 			response, retryAfter, err = c.checkOnce(ctx, request)
 		}
@@ -400,8 +400,9 @@ func uploadTooLarge(bytes int) ErrorBody {
 
 // pollOnce asks for a running check by its id once, without the change. The
 // service rebuilds the answer for failOn and certainty, as it would for the
-// change.
-func (c *Client) pollOnce(ctx context.Context, checkID, failOn, certainty string) (Response, time.Duration, error) {
+// change. A workflow's pull request and head go along too, since the service
+// says whether the App also checked that head only to a read that names it.
+func (c *Client) pollOnce(ctx context.Context, checkID, failOn, certainty string, workflow *Workflow) (Response, time.Duration, error) {
 	path := checkPath + "/" + url.PathEscape(checkID)
 	query := url.Values{}
 	if failOn != "" {
@@ -409,6 +410,10 @@ func (c *Client) pollOnce(ctx context.Context, checkID, failOn, certainty string
 	}
 	if certainty != "" {
 		query.Set("certainty", certainty)
+	}
+	if workflow != nil {
+		query.Set("workflowPullRequest", strconv.Itoa(workflow.PullRequest))
+		query.Set("workflowHeadCommit", workflow.HeadCommit)
 	}
 	if len(query) > 0 {
 		path += "?" + query.Encode()
