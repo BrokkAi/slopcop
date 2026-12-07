@@ -276,7 +276,8 @@ still applies first; `[check]` only removes more.
   [The three scopes](#the-three-scopes). The reviewers are still told each
   skipped file's path, whether it was added, modified or deleted, its size
   and why it was left out, so a manifest, test or import that names one is
-  not reported as missing it.
+  not reported as missing it. A list too long for the prompt is cut, and the
+  reviewers are then told that a path it does not name may be left out too.
 - An `exclude_rules` entry drops only its rules' findings on its paths. Every
   other rule keeps checking those files.
 - An exclusion is never silent. Every report lists each scope with its reason,
