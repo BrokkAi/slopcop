@@ -31,6 +31,7 @@ func TestLeftOutFilesAreNamedInThePrompt(t *testing.T) {
 			"</left_out_files>",
 		"Do not report a reference to an added or modified one as missing",
 		"say that the file was not reviewed",
+		"a modified or deleted one holds its base version",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, prompt)

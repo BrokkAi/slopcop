@@ -281,7 +281,7 @@ func leftOutBrief(files []LeftOutFile) string {
 		cut = fmt.Sprintf(" The list above is cut to fit and names only some of the %d files left out: a changed path it does not name may be one of them, so do not report a path as missing from the change on the strength of the diff alone.", len(files))
 	}
 	return "\n## Files left out of this review\n" +
-		"These changed files are part of the change, but the check kept them out of the tree you review, so they are not in the diffstat, the diffs or the snapshot:\n" +
+		"These changed files are part of the change, but the check kept their changes out of the tree you review, so they are not in the diffstat or the diffs. In the snapshot an added one is absent, and a modified or deleted one holds its base version, not the changed one: do not read it as the current file.\n" +
 		"<left_out_files source=\"slopcop check\" trust=\"deterministic\" columns=\"path, change, size, reason\">\n" +
 		boundReviewSection(strings.Join(lines, "\n"), changedFilesLimit, "left-out files") +
 		"\n</left_out_files>\n" +
