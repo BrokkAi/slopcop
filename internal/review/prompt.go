@@ -24,7 +24,7 @@ var rubric string
 // guard. Reviewer and adapter commands are in the keys themselves, and so are
 // a capture's non-code files, which add a section to the prompt. It is a
 // variable so a test can bump it.
-var reviewRevision = 2
+var reviewRevision = 3
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }

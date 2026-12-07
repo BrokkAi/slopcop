@@ -45,8 +45,9 @@ type Finding struct {
 	// so Title and Message are the reply's first line and the rest as
 	// written, with no priority or location. Read the reviewer's Text.
 	Malformed bool `json:"malformed,omitempty"`
-	// Category and API are the reviewer's optional tags, from a `Tags:` line
-	// closing the finding. Category is one of FindingCategories. They are only
+	// Category and API are the reviewer's tags, from the `Tags:` line the
+	// rubric asks for at the end of every finding; either is empty when the
+	// reviewer left it out. Category is one of FindingCategories. They are only
 	// sent to a workspace that tracks reviews: they are not stored, printed in
 	// a report, or part of the finding's id.
 	Category string `json:"-"`
@@ -73,9 +74,21 @@ var (
 	// `[AGENTS.md:15](...)` still yields `AGENTS.md`. The rubric asks for
 	// backticks, which quotedLocation reads exactly; this is the fallback.
 	bareLocation = regexp.MustCompile(`(?:^|[\s(\[])([\p{L}\p{N}_@+.\-]+(?:/[\p{L}\p{N}_@+.\-\[\]()]+)*):(\d+)(?:\s*[-–]\s*(\d+))?`)
-	// tagLine matches the optional line closing a finding:
-	// "Tags: category=resource-leak api=tokio::fs::File".
-	tagLine = regexp.MustCompile("(?i)^\\s*`?tags:\\s*(?:category=([a-z0-9-]+))?\\s*(?:api=(.*?))?`?\\s*$")
+	// tagLead matches the line closing a finding, "Tags: category=resource-leak
+	// api=tokio::fs::File", up to its fields: the rubric asks for it plain,
+	// and this also takes it in bold or code, or as a list item.
+	tagLead = regexp.MustCompile("(?i)^\\s*(?:[-+*]\\s+)?([`*_]*)tags([`*_]*)\\s*:([`*_]*)\\s*(.*?)\\s*$")
+	// categoryField and apiField find the two fields in a tag line, in either
+	// order and with = or :. The API runs to the end of what is left, so it
+	// may hold spaces, as in `std::map<K, V>`.
+	categoryField = regexp.MustCompile("(?i)\\bcategory\\s*[=:]\\s*[`*_]*([a-z0-9-]+)[`*_]*")
+	apiField      = regexp.MustCompile(`(?i)\bapi\s*[=:]\s*(.*)$`)
+	// tagSeparators is what may be left of a tag line once its fields are
+	// taken: anything else makes it prose.
+	tagSeparators = regexp.MustCompile("^[\\s,;`*_]*$")
+	// ownTagLine matches a field on a line of its own, "Category: correctness"
+	// or "**API:** os.File", which some reviewers write instead of a tag line.
+	ownTagLine = regexp.MustCompile("(?i)^\\s*(?:[-+*]\\s+)?([`*_]*)(category|api)([`*_]*)\\s*[=:]([`*_]*)\\s*(.*?)\\s*$")
 )
 
 // ParseFindings splits one reviewer's reply into findings. A reply that has
@@ -153,9 +166,10 @@ func ParseFindings(reviewer, text string, changed map[string]bool) []Finding {
 	return findings
 }
 
-// splitTags takes the optional tag line off the end of a finding's body. A
-// body whose last line is anything else comes back as it was. An unknown
-// category is dropped, and the line still does not join the message.
+// splitTags takes the tag line off the end of a finding's body: a `Tags:`
+// line, or a `Category:` line with or without an `API:` line beside it. A
+// body that ends in anything else comes back as it was. An unknown category
+// is dropped, and the line still does not join the message.
 func splitTags(body []string) (rest []string, category, api string) {
 	last := len(body) - 1
 	for last >= 0 && strings.TrimSpace(body[last]) == "" {
@@ -164,14 +178,89 @@ func splitTags(body []string) (rest []string, category, api string) {
 	if last < 0 {
 		return body, "", ""
 	}
-	match := tagLine.FindStringSubmatch(body[last])
-	if match == nil || (match[1] == "" && strings.TrimSpace(match[2]) == "") {
+	if category, api, ok := tagFields(body[last]); ok {
+		return body[:last], category, api
+	}
+	return ownTagLines(body[:last+1])
+}
+
+// tagFields reads one `Tags:` line. ok is false for any other line, and for
+// one that names neither field or holds more than the fields.
+func tagFields(line string) (category, api string, ok bool) {
+	lead := tagLead.FindStringSubmatch(line)
+	if lead == nil {
+		return "", "", false
+	}
+	// The category splits the line in two. An API before it ends at the
+	// separator in front of the category; one after it runs to the end of the
+	// line, separators and all, as in C++'s `operator,`.
+	// Without a category, the API runs to the end of the line.
+	before, after, found := unwrapTagLine(lead[1], lead[2]+lead[3], lead[4]), "", false
+	if m := categoryField.FindStringSubmatchIndex(before); m != nil {
+		category, found = knownCategory(before[m[2]:m[3]]), true
+		before, after = before[:m[0]], before[m[1]:]
+	}
+	if m := apiField.FindStringSubmatchIndex(before); m != nil {
+		api = strings.TrimSpace(before[m[2]:m[3]])
+		if found {
+			api = strings.TrimRight(api, ",; ")
+		}
+		found, before = true, before[:m[0]]
+	} else if m := apiField.FindStringSubmatchIndex(after); m != nil {
+		api, found = strings.TrimSpace(after[m[2]:m[3]]), true
+		after = after[:m[0]]
+	}
+	if !found || !tagSeparators.MatchString(before+after) {
+		return "", "", false
+	}
+	return category, api, true
+}
+
+// ownTagLines takes a `Category:` line, and an `API:` line before or after
+// it, off the end of body. A known category is required, so a closing
+// sentence that happens to start with "API:" stays in the message.
+func ownTagLines(body []string) (rest []string, category, api string) {
+	end, fields := len(body), map[string]string{}
+	for end > 0 && len(fields) < 2 {
+		m := ownTagLine.FindStringSubmatch(body[end-1])
+		if m == nil {
+			break
+		}
+		key := strings.ToLower(m[2])
+		if _, twice := fields[key]; twice {
+			break
+		}
+		fields[key] = unwrapTagLine(m[1], m[3]+m[4], m[5])
+		end--
+	}
+	category = knownCategory(strings.Trim(fields["category"], "`*_ "))
+	if category == "" {
 		return body, "", ""
 	}
-	if value := strings.ToLower(match[1]); slices.Contains(FindingCategories, value) {
-		category = value
+	return body[:end], category, strings.TrimSpace(fields["api"])
+}
+
+// knownCategory is value, lowercased, when it is one of FindingCategories,
+// and empty otherwise.
+func knownCategory(value string) string {
+	value = strings.ToLower(value)
+	if slices.Contains(FindingCategories, value) {
+		return value
 	}
-	return body[:last], category, strings.TrimSpace(match[2])
+	return ""
+}
+
+// unwrapTagLine takes off the end of rest the bold or code mark that closes
+// a line written whole in it, as in "**Tags: category=security**": one the
+// line opened with before its key and did not close after it. Any other
+// mark is part of the value, as in `Integer#**` or `__init__`.
+func unwrapTagLine(open, closed, rest string) string {
+	for _, mark := range []string{"**", "__", "`"} {
+		if strings.Contains(open, mark) && !strings.Contains(closed, mark) && strings.HasSuffix(rest, mark) {
+			return strings.TrimSpace(strings.TrimSuffix(rest, mark))
+		}
+	}
+	return rest
 }
 
 // relativeToChange turns an absolute path that ends with exactly one

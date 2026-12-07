@@ -10,8 +10,8 @@ import (
 // pinnedRevision and pinnedPrompt are the review revision and the hash of the
 // prompt it was set for. Change them together.
 const (
-	pinnedRevision = 2
-	pinnedPrompt   = "77ba31cda1ec1daae2ff1fe9edc3c030f864dba289cddd83f37f9bf63d3dc84b"
+	pinnedRevision = 3
+	pinnedPrompt   = "e8e9d78ab1a22b80042c5c4f524f4c58e38c7bf268abf3302143c7124369a172"
 )
 
 // pinnedSecondRevision and pinnedSecondPrompt are the same pair for the
