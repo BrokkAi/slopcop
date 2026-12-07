@@ -657,7 +657,7 @@ Other bounds in the report:
   larger (`near`), approaching the 1 MiB at which checks cover a file only in
   part (`limit`): over it, several analyzer rules skip a file, and reviewers
   that work from an export of the change read it only when the change touches
-  it (up to 8 MiB). `files` names at most ten, those the change touches first
+  it (up to 8 MiB, or 64 MiB for Codex). `files` names at most ten, those the change touches first
   (`changed: true`), each with `path`, `bytes` and `over`; `total`, `changed`
   and `over` count them all. It is advice, not a
   failure. Tell the user which files are near or over the limit. Don't split

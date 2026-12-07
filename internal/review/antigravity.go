@@ -97,7 +97,7 @@ var errDiffTooLarge = errors.New("the change's diff is over the 256 KiB this rev
 // errChangeNotExported marks a change to a file the reviewer's workspace does
 // not hold: one over the size limit, or one whose path cannot be written
 // safely. The reviewer could not read the code around that change.
-var errChangeNotExported = errors.New("a changed file is over 8 MiB or has a path this reviewer cannot read, so it did not review the change; configure a fallback on another provider")
+var errChangeNotExported = errors.New("a changed file is over the size this reviewer can read or has a path it cannot read, so it did not review the change; configure a fallback on another provider")
 
 // reviewTrees names the trees of a review. A probe, which reads nothing, has
 // neither.
@@ -235,7 +235,7 @@ func startAntigravity(ctx context.Context, root string, trees reviewTrees, base 
 // a git repository: Antigravity loads customizations from each parent up to
 // the repository root.
 func antigravityWorkspace(ctx context.Context, root string, trees reviewTrees) (string, string, error) {
-	return isolatedWorkspace(ctx, root, trees, "slopcop-antigravity-")
+	return isolatedWorkspace(ctx, root, trees, "slopcop-antigravity-", readToolBounds)
 }
 
 // isolatedAdapter reports whether an adapter reviews an export of the tree,
@@ -270,10 +270,27 @@ func launchInWorkspace(base, args []string, workspace, bin, setting, name string
 	return nil, "", fmt.Errorf("%s must be `npx --yes <package>@<version>` or the path of a %s binary, so that npm cannot read files from the reviewer's temporary directory", setting, name)
 }
 
+// exportBounds caps what a reviewer's workspace holds of one changed file and
+// of one per-file patch.
+type exportBounds struct {
+	changedFile, patch int64
+}
+
+// readToolBounds fit a reviewer that reads files through its agent's read
+// tool, which loads a file whole or reads it only up to a cap.
+var readToolBounds = exportBounds{changedFile: chatagent.MaxChangedFile, patch: antigravityMaxPatch}
+
+// shellBounds fit a reviewer that reads files with shell commands. Codex cuts
+// each command's output to its head and tail, near 10k tokens, and says how
+// much it left out, so the reviewer pages through a large file with sed and
+// rg. The bounds are far above any hand-written source file; they stop
+// short of the export's total because a per-file patch is built in memory.
+var shellBounds = exportBounds{changedFile: 64 << 20, patch: 128 << 20}
+
 // isolatedWorkspace creates a temporary directory holding a workspace with an
 // export of the checked tree one level down, and returns both. The directory
 // must not sit inside a git repository, whose config the agent would load.
-func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, prefix string) (string, string, error) {
+func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, prefix string, bounds exportBounds) (string, string, error) {
 	tmp, err := os.MkdirTemp("", prefix)
 	if err != nil {
 		return "", "", err
@@ -299,23 +316,24 @@ func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, pref
 	var paths []string
 	if trees.checked != "" {
 		// Unchanged files over chatagent.MaxFile are left out; a changed one
-		// is kept up to chatagent.MaxChangedFile so the reviewer can read the
-		// code around its hunks. A change to a larger one fails the reviewer.
+		// is kept up to bounds.changedFile so the reviewer can read the code
+		// around its hunks. A change to a larger one fails the reviewer.
 		limits, err := reviewLimits(ctx, root, trees.base, trees.checked)
 		if err != nil {
 			return fail(err)
 		}
+		limits.MaxChangedFile = bounds.changedFile
 		limits.MaxTotal = antigravityMaxTotal
 		paths, err = gitx.ExportTree(ctx, root, trees.checked, repo, limits)
 		if err != nil {
 			return fail(err)
 		}
-		if err = requireChangedFiles(ctx, root, trees, paths); err != nil {
+		if err = requireChangedFiles(ctx, root, trees, paths, bounds.changedFile); err != nil {
 			return fail(err)
 		}
 	}
 	if trees.base != "" && trees.checked != "" {
-		if _, err = gitx.ExportPerFilePatches(ctx, root, trees.base, trees.checked, workspace, antigravityMaxPatch, antigravityMaxTotal); err != nil {
+		if _, err = gitx.ExportPerFilePatches(ctx, root, trees.base, trees.checked, workspace, bounds.patch, antigravityMaxTotal); err != nil {
 			return fail(err)
 		}
 	}
@@ -330,8 +348,9 @@ func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, pref
 }
 
 // requireChangedFiles fails when a regular file the change touches is not
-// among the exported paths.
-func requireChangedFiles(ctx context.Context, root string, trees reviewTrees, exported []string) error {
+// among the exported paths, naming maxChanged, the size limit that may have
+// left it out.
+func requireChangedFiles(ctx context.Context, root string, trees reviewTrees, exported []string, maxChanged int64) error {
 	changed, err := gitx.ChangedFiles(ctx, root, trees.base, trees.checked)
 	if err != nil {
 		return err
@@ -342,7 +361,7 @@ func requireChangedFiles(ctx context.Context, root string, trees reviewTrees, ex
 	}
 	for _, p := range changed {
 		if !have[p] {
-			return fmt.Errorf("%w: %q", errChangeNotExported, p)
+			return fmt.Errorf("%w: %q (it reads changed files up to %d MiB)", errChangeNotExported, p, maxChanged>>20)
 		}
 	}
 	return nil
