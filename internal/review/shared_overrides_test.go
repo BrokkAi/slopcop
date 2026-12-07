@@ -280,12 +280,14 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 	if v.Status != StatusClean || len(v.Overridden) != 1 || v.Overridden[0].Reason != "" || v.Overridden[0].SharedBy != "" {
 		t.Fatalf("%+v", v)
 	}
-	// Shared again, by anyone, clears the mark.
+	// Shared again, by anyone, clears the mark, and the workspace's reason
+	// and author replace the ones this clone had.
 	again := syncedFrom(overrides[0].Finding, "theirs")
 	if _, err = MergeSharedOverrides(root, testPlace, SharedList{Sharing: true, Overrides: []FindingOverride{again}, Undone: undone.Undone}); err != nil {
 		t.Fatal(err)
 	}
-	if overrides, _ = LoadFindingOverrides(root); overrides[0].Shared.Undone || overrides[0].Shared.UndoneBy != nil || overrides[0].Reason != "mine" || overrides[0].Shared.Origin != OriginLocal {
+	if overrides, _ = LoadFindingOverrides(root); overrides[0].Shared.Undone || overrides[0].Shared.UndoneBy != nil || overrides[0].Reason != "theirs" ||
+		overrides[0].Shared.CreatedBy.Name() != "Ada L" || overrides[0].Shared.Origin != OriginLocal {
 		t.Fatalf("overrides = %+v", overrides[0])
 	}
 }
@@ -302,7 +304,8 @@ func TestSharingOffRemovesSyncedOverridesAndKeepsTheClonesOwn(t *testing.T) {
 	if _, err := MarkOverrideShared(root, finding.ID, SharedOverride{Actor: OverrideActor{Kind: ActorPerson}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	// The clone's own override of the same finding wins over the list's.
+	// The clone's own override of the same finding stays the clone's own,
+	// with the reason the workspace now has for it.
 	list := SharedList{Sharing: true, Overrides: []FindingOverride{syncedFrom(other, "theirs"), syncedFrom(finding, "theirs too")}}
 	if merge, err := MergeSharedOverrides(root, testPlace, list); err != nil || !slices.Equal(merge.Added, []string{other.ID}) {
 		t.Fatalf("merge = %+v, %v", merge, err)
@@ -314,7 +317,7 @@ func TestSharingOffRemovesSyncedOverridesAndKeepsTheClonesOwn(t *testing.T) {
 		t.Fatalf("merge = %+v, %v", merge, err)
 	}
 	overrides, err := LoadFindingOverrides(root)
-	if err != nil || len(overrides) != 1 || overrides[0].ID != finding.ID || overrides[0].Reason != "mine" {
+	if err != nil || len(overrides) != 1 || overrides[0].ID != finding.ID || overrides[0].Reason != "theirs too" || overrides[0].Shared.Origin != OriginLocal {
 		t.Fatalf("overrides = %+v, %v", overrides, err)
 	}
 }

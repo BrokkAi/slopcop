@@ -445,11 +445,17 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 					o, changed = incoming, true
 				}
 			case isActive:
+				// Made here and still the workspace's: the list is its word on
+				// the reason and on who last made it, which another member may
+				// have replaced. The origin, the place and the approvals stay.
+				shared := *incoming.Shared
+				shared.Origin, shared.SharedPlace = o.Shared.Origin, o.Shared.SharedPlace
 				// Shared again since a member undid it.
-				if o.Shared.Undone {
-					shared := *o.Shared
-					shared.Undone, shared.UndoneBy, shared.UndoneAt = false, nil, nil
-					o.Shared, changed = &shared, true
+				shared.Undone, shared.UndoneBy, shared.UndoneAt = false, nil, nil
+				refreshed := o
+				refreshed.Reason, refreshed.Shared = incoming.Reason, &shared
+				if !sameSynced(o, refreshed) {
+					o, changed = refreshed, true
 				}
 			default:
 				if u, gone := undone[o.ID]; gone && !o.Shared.Undone {
