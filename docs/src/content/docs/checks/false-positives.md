@@ -210,7 +210,10 @@ slopcop override --share --all                            # share those made her
 - Without a login or an `origin` remote the service checks, the override stays
   in the clone. When the service does not answer, the override or undo is sent
   by the next check that reviews. A clone keeps at most 100 of these for 30
-  days; one dropped past that is not sent, so run the command again.
+  days, and one dropped past that is not sent. Share a dropped override again
+  with `--share <rv-id>`. After a dropped undo the workspace still has the
+  override, so the next check that reviews brings it back into the clone;
+  undo it again then, or in the web app.
 
 A shared override names who made it. `slopcop override --list` says for each
 override whether it is `local` or `shared`, when it was made, and the reason.
