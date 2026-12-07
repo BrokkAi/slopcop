@@ -87,6 +87,31 @@ first, 25 per page. `page` is optional, zero-based, at most 10000. It answers
 longer recorded. A repository the workspace does not have answers
 `workspace_repository_not_found`.
 
+## Shared review overrides
+
+The overrides of local review findings a workspace shares for a repository;
+see [Shared review overrides](/account/privacy/#shared-review-overrides). All
+three routes take the workspace header the other account routes take.
+
+`GET /v1/review-overrides?repoUrl=<url>` answers `sharing` (`on` or `off`),
+`repository` (`fullName`), `overrides`, the active ones, newest first, at most
+500, and `undone`, each with `key`, `undoneAt` and `undoneBy`. An override has
+`key` (the `rv-` id), `finding` (`path`, `startLine`, `endLine`, `title`, and
+optionally `priority`, `message` and `category`), `reason`,
+`lineFingerprints`, `createdAt`, `createdBy` (`username`, `displayName`, or
+null), `actor` (`kind`: `person` or `agent`, and optionally `harness`), and
+optionally `checkId` and `cliVersion`. Both lists are empty when sharing is
+off.
+
+`POST /v1/review-overrides` with `repoUrl`, `key`, `finding`, `reason`,
+`lineFingerprints`, `cliVersion`, `actor` and optionally `checkId` answers
+`{"status": "shared"}` with the `override`, `updated` when the key was already
+shared and its reason is replaced, or `off` when the workspace turned sharing
+off and nothing was stored.
+
+`POST /v1/review-overrides/undo` with `repoUrl`, `key` and optionally
+`cliVersion` and `actor` answers `{"status": "undone"}`, `not_shared` or `off`.
+
 ## MCP
 
 `POST /v1/mcp` serves the same check, ignore, unignore, ignored, account, and

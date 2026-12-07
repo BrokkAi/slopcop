@@ -100,6 +100,15 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	// Like the finding overrides, the earlier rounds' overrides are not part
 	// of the reuse key.
 	accepted := acceptedFindings(opts.Root, rounds, capture)
+	// An override follows its lines to where they are in the reviewed tree.
+	// Only the ranges used here move; the stored overrides are not rewritten.
+	if previous != nil {
+		reviewed := previous.Verdict
+		reviewed.Capture = capture
+		overrides = reviewed.located(opts.Root, overrides)
+	} else {
+		overrides = locateOverrides(opts.Root, capture.CheckedTree(), overrides, ChangedPaths(capture.Numstat))
+	}
 	// Only a review every reviewer finished is reused; a reviewer that
 	// failed gets another chance on the next check. Its status is worked out
 	// again from the replies, since the finding overrides may have changed
@@ -190,7 +199,8 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	settle(v.Reviewers, opts.Settings)
 	v.DurationsMs = p.durations
 	v.Status, v.Incomplete = reviewStatus(v.Reviewers, minCompleted)
-	v.applyOverrides(overrides, accepted)
+	// Again, now that the findings name the files they cite.
+	v.applyOverrides(v.located(opts.Root, overrides), accepted)
 	v.Convergence = &Convergence{Round: round}
 	v.converge(opts.Root, rounds)
 	v.settleOverrides(opts.Root)

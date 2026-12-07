@@ -842,16 +842,17 @@ the change, so a new rule is picked up by the next check with no extra setup.
 
 ## Override, gate, and configuration
 
-Nothing from the local review goes to the service unless the workspace turned
-on review tracking. Then the CLI reports each finding's location, title, message
+The local review sends the service nothing on its own. An override of one
+finding is shared with the workspace (below). And if the workspace turned on
+review tracking, the CLI reports each finding's location, title, message
 and tags, which reviewers ran, how they ended and what each used (token counts,
 the cost its adapter reported and how its login pays), a hash that names the
 branch, and each override with its reason, to the check's workspace. The
 prompt, the diff, the intent text, the branch name and reviewer transcripts
 are never sent, and a failed report never changes a check.
 
-`slopcop override` takes effect locally, and it accepts the `-w` you passed to
-`check` and ignores it. It has two forms.
+`slopcop override` takes effect locally. Pass it the `-w` you passed to
+`check`. It has two forms.
 
 **One wrong finding: `slopcop override <rv-id> --reason "why it does not
 hold"`.** Use this for a review finding that is demonstrably wrong, by the
@@ -880,6 +881,27 @@ same place; read it to be sure. If a real, different problem landed there, undo 
 own id) and fix it. Undoing withdraws the push approval of every tree that
 passed because of the override. `slopcop override --list` lists the clone's
 finding overrides with their reasons; add `--format json` to read them.
+
+An override of one finding is shared with the workspace unless the workspace
+turned that off: the command says so in one line, and every member's later
+reviews of the repository then leave the finding out too. So the reason is read
+by the user's team, under the user's account and marked as made by an agent:
+write it as a claim they can check, and tell the user what you overrode. What
+is sent is the finding's id, file, lines, priority, title and message, the
+reason, fingerprints of the cited lines, the CLI version, the check id and the
+harness name; fenced code and long inline code are removed from the text. Do
+not paste code or a secret into a reason. Pass `--local` to keep an override
+in this clone when the user asks for that, or when the reason is only about
+this machine. A finding that cites no file and lines is never shared.
+
+`--list` says for each override whether it is `local` or `shared`, who made it
+and whether a person or an agent did. An entry of `review.overridden` with
+`sharedBy`, `actor` and `reason` was left out by a shared override, which may
+be another member's: read its reason against the code as you would your own.
+`--undo` of a shared override undoes it for the whole workspace, not only
+here, so undo another member's override only when the finding is real for this
+change, and say so to the user. `slopcop override --share <rv-id>` shares an
+override the clone already has; run it only when the user asks.
 
 **The whole review, this tree only: `slopcop override --reason "concrete
 explanation"`.** This accepts every finding of the last **complete** review of

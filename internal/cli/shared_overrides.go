@@ -1,0 +1,585 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/BrokkAi/slopcop/internal/attribution"
+	"github.com/BrokkAi/slopcop/internal/config"
+	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/report"
+	"github.com/BrokkAi/slopcop/internal/review"
+	"github.com/BrokkAi/slopcop/internal/service"
+)
+
+// A workspace shares its members' review finding overrides unless an owner
+// or manager turned that off. This file is the CLI's side of the three
+// requests: `slopcop override <rv-id>` shares the override it made, `--undo`
+// undoes a shared one for the workspace, and a check that reviews reads the
+// repository's shared overrides first. All three are best-effort: none can
+// fail a command, change its exit code, or hold it up past its bound.
+//
+// What is sent is the override the user made and nothing else: the finding's
+// id, place and prose without code, the reason, and fingerprints of the
+// cited lines. The prompt, the diff, the intent and the reviewers' replies
+// are never sent. A check sends only the repository URL, and the overrides
+// an earlier command could not deliver.
+
+// sharedSyncTimeout bounds everything a check does about shared overrides
+// before its review: the queued sends and the read. A variable so a test of
+// a stalled service need not wait it out.
+var sharedSyncTimeout = 2 * time.Second
+
+// sharePublishTimeout bounds `slopcop override --share`, which exists only
+// to send and may send many.
+const sharePublishTimeout = 30 * time.Second
+
+// maxSyncedOverrides is the most shared overrides the service lists.
+const maxSyncedOverrides = 500
+
+// harnessPattern is the shape of a harness name the service takes.
+var harnessPattern = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+
+// lineFingerprintPattern is the shape of a line fingerprint.
+var lineFingerprintPattern = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+// sharedTarget is where a checkout's shared overrides live: a best-effort
+// client for the service, in the workspace a check of the checkout runs in,
+// and the repository's canonical URL.
+type sharedTarget struct {
+	client  *service.Client
+	repoURL string
+}
+
+// sharedOverridesTarget resolves the service, workspace and repository the
+// way a check does. why says what is missing when ok is false: no usable
+// remote, no login, or a workspace that could not be resolved. Then nothing
+// is sent and the overrides stay the clone's.
+func sharedOverridesTarget(ctx context.Context, cfg config.Config, serviceFlag, version, workspace, repoRoot string, timeout time.Duration) (target sharedTarget, why string, ok bool) {
+	origin, err := gitx.OriginURL(repoRoot)
+	if err != nil {
+		return target, "the checkout has no origin remote", false
+	}
+	repoURL, err := gitx.CanonicalRepoURL(origin)
+	if err != nil || localRepository(repoURL).State == statusUnsupported {
+		return target, "the origin remote is not a repository the service checks", false
+	}
+	serviceURL := resolveServiceURL(cfg, serviceFlag)
+	token := resolveToken(cfg, serviceURL)
+	if token == "" {
+		return target, "not signed in", false
+	}
+	client, err := service.New(serviceURL, token, "slopcop/"+version, timeout)
+	if err != nil {
+		return target, err.Error(), false
+	}
+	client = client.BestEffort(timeout)
+	if err = useWorkspace(ctx, client, chooseWorkspace(workspace, cfg, serviceURL, repoURL)); err != nil {
+		return target, "the workspace could not be resolved: " + err.Error(), false
+	}
+	// The refusal text of a stale mapping is for a command that prints it.
+	client.WorkspaceRefusal = nil
+	return sharedTarget{client: client, repoURL: repoURL}, "", true
+}
+
+// overrideActor says who is running the command: an agent, with its harness,
+// when one is detected in the environment, else a person.
+func overrideActor(repoRoot string) service.ReviewOverrideActor {
+	detected := attribution.Detect(repoRoot)
+	if detected == nil {
+		return service.ReviewOverrideActor{Kind: service.ReviewOverrideActorPerson}
+	}
+	actor := service.ReviewOverrideActor{Kind: service.ReviewOverrideActorAgent}
+	if harnessPattern.MatchString(detected.Harness) {
+		actor.Harness = detected.Harness
+	}
+	return actor
+}
+
+// cliVersionSent is the version as the review override routes take it.
+func cliVersionSent(version string) string {
+	return cutTo(version, 64)
+}
+
+// shareRequest is the body that shares override o. ok is false for a finding
+// that cites no safe relative path and line range: its text never leaves the
+// machine.
+func shareRequest(repoRoot, repoURL, version string, o review.FindingOverride) (request service.ShareReviewOverrideRequest, ok bool) {
+	path, start, end, title, message, ok := review.SharedFinding(o.Finding)
+	reason := review.SharedReason(o.Reason)
+	if !ok || reason == "" {
+		return request, false
+	}
+	prints := o.LineFingerprints
+	if len(prints) == 0 {
+		prints = review.LineFingerprints(repoRoot, o.Finding)
+	}
+	request = service.ShareReviewOverrideRequest{
+		RepoURL: repoURL,
+		Key:     o.ID,
+		Finding: service.ReviewOverrideFinding{
+			Priority: o.Finding.Priority, Path: path, StartLine: start, EndLine: end,
+			Title: title, Message: message, Category: o.Finding.Category,
+		},
+		Reason:           reason,
+		LineFingerprints: prints[:min(len(prints), review.MaxLineFingerprints)],
+		CLIVersion:       cliVersionSent(version),
+		Actor:            overrideActor(repoRoot),
+	}
+	if checkID := review.ReportingCheckID(repoRoot, o.ID); uuidPattern.MatchString(checkID) {
+		request.CheckID = checkID
+	}
+	return request, true
+}
+
+// refused reports whether the service answered that it will not take the
+// request. Such a send is dropped; any other failure may be the network's,
+// and the send is kept for later.
+func refused(err error) bool {
+	var answered *service.Error
+	return errors.As(err, &answered) && answered.StatusCode >= 400 && answered.StatusCode < 500
+}
+
+// sharedBlock is what the clone records about an override the service says
+// the workspace has: the service's own account of it, else what was sent.
+func sharedBlock(answer *service.ReviewOverride, sent service.ReviewOverrideActor, checkID, version string) review.SharedOverride {
+	block := review.SharedOverride{
+		Origin:     review.OriginLocal,
+		Actor:      review.OverrideActor{Kind: sent.Kind, Harness: sent.Harness},
+		CreatedAt:  time.Now().UTC(),
+		CheckID:    checkID,
+		CLIVersion: version,
+	}
+	if answer == nil {
+		return block
+	}
+	if at, err := time.Parse(time.RFC3339, answer.CreatedAt); err == nil {
+		block.CreatedAt = at.UTC()
+	}
+	block.CreatedBy = overrideAuthor(answer.CreatedBy)
+	if answer.Actor.Kind != "" {
+		block.Actor = review.OverrideActor{Kind: answer.Actor.Kind, Harness: answer.Actor.Harness}
+	}
+	return block
+}
+
+func overrideAuthor(account *service.ReviewOverrideAccount) *review.OverrideAuthor {
+	if account == nil || account.Username == "" && account.DisplayName == "" {
+		return nil
+	}
+	return &review.OverrideAuthor{Username: cutTo(account.Username, maxAuthorChars), DisplayName: cutTo(account.DisplayName, maxAuthorChars)}
+}
+
+// maxAuthorChars bounds an account name kept from the service's answer.
+const maxAuthorChars = 100
+
+func cutTo(text string, limit int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if utf8.RuneCountInString(text) > limit {
+		return string([]rune(text)[:limit])
+	}
+	return text
+}
+
+// The outcomes of sharing one override.
+const (
+	shareSent    = "shared"
+	shareOff     = "off"
+	shareQueued  = "queued"
+	shareDropped = "dropped"
+	shareUncited = "uncited"
+)
+
+// shareOverride sends one of the clone's overrides to the workspace and
+// records the answer on it. A send that got no answer is queued for the next
+// check. err is the service's refusal, for the caller that reports it.
+func shareOverride(ctx context.Context, target sharedTarget, repoRoot, version string, o review.FindingOverride) (outcome string, err error) {
+	request, ok := shareRequest(repoRoot, target.repoURL, version, o)
+	if !ok {
+		return shareUncited, nil
+	}
+	answer, err := target.client.ShareReviewOverride(ctx, request)
+	switch {
+	case refused(err):
+		return shareDropped, err
+	case err != nil:
+		body, encodeErr := json.Marshal(request)
+		if encodeErr != nil {
+			return shareDropped, nil
+		}
+		if queueErr := review.QueueSharedSend(repoRoot, review.SharedSend{
+			Kind: review.SendShare, Key: o.ID, Service: target.client.BaseURL, Workspace: target.client.Workspace, Body: body,
+		}); queueErr != nil {
+			return shareDropped, nil
+		}
+		return shareQueued, nil
+	}
+	// This answer is the latest word on the override, so an older send that
+	// still waits must not follow it.
+	_, _ = review.DropSharedSends(repoRoot, o.ID)
+	switch answer.Status {
+	case service.ReviewOverrideShared, service.ReviewOverrideUpdated:
+		_, _ = review.MarkOverrideShared(repoRoot, o.ID, sharedBlock(answer.Override, request.Actor, request.CheckID, request.CLIVersion), request.LineFingerprints)
+		return shareSent, nil
+	case service.ReviewOverrideOff:
+		return shareOff, nil
+	}
+	return shareDropped, nil
+}
+
+// sharedLine says, after an override, what became of sharing it. "" says
+// nothing: no login or remote, or a refusal, which must add no noise.
+func sharedLine(ctx context.Context, target sharedTarget, repoRoot, outcome string) string {
+	switch outcome {
+	case shareSent:
+		name := repositoryName(target.repoURL)
+		if !review.FirstSharedOverride(repoRoot) {
+			return fmt.Sprintf("slopcop: the override is shared with the workspace: its later reviews of %s leave the finding out too. Pass --local to keep an override in this clone.", name)
+		}
+		return fmt.Sprintf("slopcop: the override is shared with %s: every member's later reviews of %s leave the finding out too, and `slopcop override --list` names who overrode what. Pass --local to keep an override in this clone; an owner or manager can turn sharing off in the workspace's settings.",
+			sharedWorkspaceName(ctx, target.client), name)
+	case shareOff:
+		return "slopcop: the override stays in this clone: the workspace does not share review overrides. An owner or manager can turn on shared review overrides in the workspace's settings."
+	case shareQueued:
+		return "slopcop: the service did not answer, so the override is not shared with the workspace yet; the next `slopcop check` that reviews sends it."
+	case shareUncited:
+		return "slopcop: the override stays in this clone: the finding cites no file and line range, so it is not shared with the workspace."
+	}
+	return ""
+}
+
+// sharedWorkspaceName names the workspace the client's requests run in, for
+// the first notice about sharing: "your workspace" when it cannot be asked.
+func sharedWorkspaceName(ctx context.Context, client *service.Client) string {
+	whoami, err := client.Whoami(ctx)
+	if err != nil {
+		return workspaceName("", false)
+	}
+	name := whoami.Workspace.Name
+	if client.Workspace != "" {
+		name = ""
+		for _, workspace := range whoami.Workspaces {
+			if strings.EqualFold(workspace.ID, client.Workspace) {
+				name = workspace.Name
+			}
+		}
+	}
+	return "workspace " + workspaceName(report.Printable(name), name != "")
+}
+
+// shareAfterOverride shares the override just made, within ctx, and says
+// what happened in one line. Nothing here changes the command's result.
+func shareAfterOverride(ctx context.Context, out io.Writer, opts *overrideOptions, serviceFlag, version, repoRoot, id string) {
+	overrides, err := review.LoadFindingOverrides(repoRoot)
+	if err != nil {
+		return
+	}
+	var made *review.FindingOverride
+	for i := range overrides {
+		if overrides[i].ID == id {
+			made = &overrides[i]
+		}
+	}
+	if made == nil {
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return
+	}
+	// Without a login or a remote there is no workspace to share with, and
+	// nothing to say about sharing.
+	target, _, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, opts.workspace, repoRoot, reviewReportTimeout)
+	if !ok {
+		return
+	}
+	outcome, _ := shareOverride(ctx, target, repoRoot, version, *made)
+	if line := sharedLine(ctx, target, repoRoot, outcome); line != "" {
+		fmt.Fprintln(out, line)
+	}
+}
+
+// publishOverrides is `slopcop override --share`: it shares one override of
+// the clone, or with all every one the workspace does not have yet. An
+// override a member undid for the workspace is shared again only by its id.
+func publishOverrides(ctx context.Context, out io.Writer, opts *overrideOptions, serviceFlag, version, repoRoot, id string) error {
+	overrides, err := review.LoadFindingOverrides(repoRoot)
+	if err != nil {
+		return err
+	}
+	var chosen []review.FindingOverride
+	for _, o := range overrides {
+		switch {
+		case id != "" && o.ID == id:
+			chosen = append(chosen, o)
+		case id == "" && o.Shared == nil:
+			chosen = append(chosen, o)
+		}
+	}
+	if id != "" && len(chosen) == 0 {
+		return fmt.Errorf("review finding %s is not overridden in this clone; `slopcop override --list` lists the overrides", id)
+	}
+	if len(chosen) == 0 {
+		fmt.Fprintln(out, "slopcop: nothing to share: the workspace has every finding override of this clone, or a member undid it there (share that one again with `slopcop override --share <rv-id>`)")
+		return nil
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, sharePublishTimeout)
+	defer cancel()
+	target, why, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, opts.workspace, repoRoot, reviewReportTimeout)
+	if !ok {
+		return fmt.Errorf("nothing was shared: %s", why)
+	}
+	var refusal error
+	counts := map[string]int{}
+	for _, o := range chosen {
+		outcome, err := shareOverride(ctx, target, repoRoot, version, o)
+		counts[outcome]++
+		if err != nil && refusal == nil {
+			refusal = err
+		}
+		if outcome == shareOff {
+			// The workspace's answer is the same for the rest.
+			break
+		}
+	}
+	if counts[shareSent] > 0 {
+		review.FirstSharedOverride(repoRoot)
+		fmt.Fprintf(out, "slopcop: shared %s with the workspace: its later reviews of %s leave them out too\n", countNoun(counts[shareSent], "finding override"), repositoryName(target.repoURL))
+	}
+	if counts[shareOff] > 0 {
+		fmt.Fprintln(out, "slopcop: nothing more was shared: the workspace does not share review overrides. An owner or manager can turn on shared review overrides in the workspace's settings.")
+	}
+	if n := counts[shareUncited]; n > 0 {
+		fmt.Fprintf(out, "slopcop: %s in this clone: a finding that cites no file and line range is not shared\n", staysNoun(n))
+	}
+	if n := counts[shareQueued]; n > 0 {
+		fmt.Fprintf(out, "slopcop: the service did not answer for %s; the next `slopcop check` that reviews sends what is left\n", countNoun(n, "finding override"))
+	}
+	if refusal != nil {
+		return fmt.Errorf("the service refused %s: %w", countNoun(counts[shareDropped], "finding override"), refusal)
+	}
+	return nil
+}
+
+func countNoun(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+func staysNoun(n int) string {
+	if n == 1 {
+		return "1 finding override stays"
+	}
+	return fmt.Sprintf("%d finding overrides stay", n)
+}
+
+// undoShared undoes for the workspace an override the clone just removed,
+// when the workspace had it, and says so. An override that was never shared
+// only loses a share that still waited to be sent.
+func undoShared(ctx context.Context, out io.Writer, opts *overrideOptions, serviceFlag, version, repoRoot string, removed review.FindingOverride) {
+	if removed.Shared == nil {
+		_, _ = review.DropQueuedShares(repoRoot, removed.ID)
+		return
+	}
+	if removed.Shared.Undone {
+		// A member already undid it for the workspace.
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return
+	}
+	target, why, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, opts.workspace, repoRoot, reviewReportTimeout)
+	if !ok {
+		fmt.Fprintf(out, "slopcop: the workspace was not told (%s), so the override is still shared: other members' reviews keep leaving the finding out, and a later check here may bring it back. Run the undo again once that is fixed.\n", why)
+		return
+	}
+	actor := overrideActor(repoRoot)
+	request := service.UndoReviewOverrideRequest{RepoURL: target.repoURL, Key: removed.ID, CLIVersion: cliVersionSent(version), Actor: &actor}
+	status, err := target.client.UndoReviewOverride(ctx, request)
+	switch {
+	case refused(err):
+		fmt.Fprintln(out, "slopcop: the service refused the undo, so the override is still shared with the workspace and a later check here may bring it back.")
+	case err != nil:
+		queued := false
+		if body, encodeErr := json.Marshal(request); encodeErr == nil {
+			queued = review.QueueSharedSend(repoRoot, review.SharedSend{
+				Kind: review.SendUndo, Key: removed.ID, Service: target.client.BaseURL, Workspace: target.client.Workspace, Body: body,
+			}) == nil
+		}
+		if queued {
+			fmt.Fprintln(out, "slopcop: the service did not answer, so the override is not undone for the workspace yet; the next `slopcop check` that reviews sends the undo.")
+		}
+	default:
+		_, _ = review.DropSharedSends(repoRoot, removed.ID)
+		if status == service.ReviewOverrideUndone {
+			fmt.Fprintln(out, "slopcop: the override was shared, so it is undone for the workspace: every member's later reviews may report the finding again.")
+		}
+	}
+}
+
+// flushSharedSends sends again what earlier commands could not deliver to
+// the target's service, oldest first, and stops at the first send that still
+// gets no answer.
+func flushSharedSends(ctx context.Context, target sharedTarget, repoRoot string) {
+	for _, send := range review.QueuedSharedSends(repoRoot) {
+		if send.Service != target.client.BaseURL {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		client := *target.client
+		client.Workspace = send.Workspace
+		answer, err := client.PostReviewOverride(ctx, send.Kind == review.SendUndo, send.Body)
+		if err != nil && !refused(err) {
+			return
+		}
+		_ = review.DropSharedSend(repoRoot, send)
+		if err != nil || send.Kind != review.SendShare {
+			continue
+		}
+		if answer.Status == service.ReviewOverrideShared || answer.Status == service.ReviewOverrideUpdated {
+			var sent service.ShareReviewOverrideRequest
+			_ = json.Unmarshal(send.Body, &sent)
+			_, _ = review.MarkOverrideShared(repoRoot, send.Key, sharedBlock(answer.Override, sent.Actor, sent.CheckID, sent.CLIVersion), sent.LineFingerprints)
+		}
+	}
+}
+
+// syncedOverride is a shared override as the clone keeps it, or ok false for
+// one whose answer the clone cannot use. Its text is a member's and passed
+// through the service, so it is filtered and bounded again as when sent.
+func syncedOverride(shared service.ReviewOverride) (o review.FindingOverride, ok bool) {
+	if !review.IsFindingID(shared.Key) {
+		return o, false
+	}
+	start, end := shared.Finding.StartLine, shared.Finding.EndLine
+	finding := review.Finding{
+		ID: shared.Key, Priority: shared.Finding.Priority, Path: shared.Finding.Path,
+		StartLine: &start, EndLine: &end, Title: shared.Finding.Title, Message: shared.Finding.Message,
+	}
+	path, _, _, title, message, cited := review.SharedFinding(finding)
+	reason := review.SharedReason(shared.Reason)
+	if !cited || reason == "" {
+		return o, false
+	}
+	finding.Path, finding.Title, finding.Message = path, title, message
+	if !priorityPattern.MatchString(finding.Priority) {
+		finding.Priority = ""
+	}
+	block := sharedBlock(&shared, shared.Actor, "", cliVersionSent(shared.CLIVersion))
+	block.Origin = review.OriginSynced
+	// A time the clone cannot read stays unset, so the same answer merges
+	// to the same entry at every sync.
+	if _, err := time.Parse(time.RFC3339, shared.CreatedAt); err != nil {
+		block.CreatedAt = time.Time{}
+	}
+	if block.Actor.Kind != service.ReviewOverrideActorAgent {
+		block.Actor = review.OverrideActor{Kind: service.ReviewOverrideActorPerson}
+	} else if !harnessPattern.MatchString(block.Actor.Harness) {
+		block.Actor.Harness = ""
+	}
+	if uuidPattern.MatchString(shared.CheckID) {
+		block.CheckID = shared.CheckID
+	}
+	o = review.FindingOverride{ID: shared.Key, Finding: finding, Reason: reason, OverriddenAt: block.CreatedAt, Shared: &block}
+	for _, print := range shared.LineFingerprints {
+		if lineFingerprintPattern.MatchString(print) && len(o.LineFingerprints) < review.MaxLineFingerprints {
+			o.LineFingerprints = append(o.LineFingerprints, print)
+		}
+	}
+	return o, true
+}
+
+// priorityPattern is a reviewer's priority tag.
+var priorityPattern = regexp.MustCompile(`^P[0-3]$`)
+
+// sharedList is the service's answer as the clone merges it.
+func sharedList(answer service.ReviewOverrideList) review.SharedList {
+	list := review.SharedList{Sharing: answer.Sharing == service.ReviewOverrideSharingOn}
+	if !list.Sharing {
+		return list
+	}
+	for _, shared := range answer.Overrides[:min(len(answer.Overrides), maxSyncedOverrides)] {
+		if o, ok := syncedOverride(shared); ok {
+			list.Overrides = append(list.Overrides, o)
+		}
+	}
+	for _, undone := range answer.Undone {
+		if !review.IsFindingID(undone.Key) {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339, undone.UndoneAt)
+		list.Undone = append(list.Undone, review.SharedUndone{Key: undone.Key, By: overrideAuthor(undone.UndoneBy), At: at.UTC()})
+	}
+	return list
+}
+
+// syncSharedOverrides brings the workspace's shared overrides of the
+// repository into the clone before a review: it first sends what earlier
+// commands could not, then reads the list and merges it. When the service
+// cannot be reached the list last read stands. All of it ends within
+// sharedSyncTimeout, and no outcome is the check's: errOut hears of a
+// failure only under verbose.
+func syncSharedOverrides(ctx context.Context, errOut io.Writer, verbose bool, cfg config.Config, serviceFlag, version, workspace, repoRoot string) {
+	note := func(format string, args ...any) {
+		if verbose {
+			fmt.Fprintf(errOut, "slopcop: shared review overrides: "+format+"\n", args...)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, sharedSyncTimeout)
+	defer cancel()
+	target, why, ok := sharedOverridesTarget(ctx, cfg, serviceFlag, version, workspace, repoRoot, sharedSyncTimeout)
+	if !ok {
+		note("not read: %s", why)
+		return
+	}
+	flushSharedSends(ctx, target, repoRoot)
+	client := target.client
+	var list review.SharedList
+	answer, err := client.ListReviewOverrides(ctx, target.repoURL)
+	if err != nil {
+		cache, found := review.LoadSharedCache(repoRoot, client.BaseURL, client.Workspace, target.repoURL)
+		if !found {
+			note("not read, and none were read before: %v", err)
+			return
+		}
+		note("not read, so the list of %s stands: %v", cache.FetchedAt.UTC().Format("2006-01-02 15:04 UTC"), err)
+		list = cache.List
+	} else {
+		list = sharedList(answer)
+		if err := review.SaveSharedCache(repoRoot, review.SharedCache{
+			Service: client.BaseURL, Workspace: client.Workspace, RepoURL: target.repoURL, FetchedAt: time.Now().UTC(), List: list,
+		}); err != nil {
+			note("the list could not be kept for a later check: %v", err)
+		}
+	}
+	merge, err := review.MergeSharedOverrides(repoRoot, list)
+	if err != nil {
+		note("not merged: %v", err)
+		return
+	}
+	if len(merge.Undone) > 0 {
+		// The user's own override, which still holds here: worth one line.
+		fmt.Fprintf(errOut, "slopcop: a member undid %s of this clone for the workspace (%s); it still holds here. `slopcop override --list` says who, and `slopcop override --undo <id>` drops it here too.\n",
+			countNoun(len(merge.Undone), "finding override"), strings.Join(merge.Undone, ", "))
+	}
+	if !list.Sharing {
+		note("the workspace does not share them")
+	}
+	note("%d shared, %d new here, %d no longer shared and removed here", len(list.Overrides), len(merge.Added), len(merge.Removed))
+}

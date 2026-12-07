@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -18,6 +20,9 @@ import (
 type overrideOptions struct {
 	root, reason, workspace, undo, format string
 	list, propose, accept, pending        bool
+	// local keeps the override in the clone; share and all publish overrides
+	// the clone already has.
+	local, share, all bool
 }
 
 // newOverrideCommand accepts local review findings: the whole latest review
@@ -28,10 +33,12 @@ func newOverrideCommand(serviceURL *string, version string) *cobra.Command {
 		Use:   "override [rv-id] --reason \"why\"",
 		Short: "Accept local review findings that are wrong, with a recorded reason",
 		Long: `Accept local review findings that are wrong, with a reason. An override
-takes effect locally. If the workspace turned on review tracking for the check
-that reported the finding, the override and its reason are also sent to it.
+takes effect locally. An override of one finding is also shared with your
+workspace, unless the workspace turned that off or you pass --local. If the
+workspace turned on review tracking for the check that reported the finding,
+the override and its reason are also recorded on that check.
 
-  slopcop override <rv-id> --reason "why it does not hold"
+  slopcop override <rv-id> --reason "why it does not hold" [--local]
       Override one review finding, by the rv- id in review.findings. Later
       reviews in this clone, on any branch or worktree, do not report it
       again: reviewers are shown it with your reason and told not to raise
@@ -41,6 +48,24 @@ that reported the finding, the override and its reason are also sent to it.
       unchanged, a review every reviewer finished is reused, even after a
       new user message, and leaves the finding out. Use this for a false
       positive that keeps coming back.
+
+      The override is then shared with the workspace this checkout's checks
+      run in: every member's later reviews of the repository leave the
+      finding out too, and say who overrode it and why. What is sent is the
+      finding's id, file and lines, priority, title and message without
+      code, your reason without code, fingerprints of the cited lines, the
+      CLI version, the check's id, and whether an agent harness ran the
+      command. A finding that cites no file and lines is never shared.
+      --local keeps this override in the clone and sends nothing, to a
+      workspace that tracks reviews included. An owner
+      or manager can turn sharing off for the workspace. Without a login or
+      an origin remote the override stays in the clone.
+
+  slopcop override --share <rv-id> | --share --all
+      Share an override the clone already has: one made with --local, made
+      before sharing existed, or one a member undid for the workspace. --all
+      shares every override of the clone the workspace does not have,
+      except those a member undid, which are shared again only by id.
 
   slopcop override --reason "why the findings do not hold"
       Accept every finding of the latest complete review, for the current
@@ -82,10 +107,14 @@ that reported the finding, the override and its reason are also sent to it.
   slopcop override --undo <rv-id>
       Undo a finding override. Takes the overridden id, or the id of a
       finding listed under review.overridden. Every tree whose review relied
-      on the override loses its push approval until it is checked again.
+      on the override loses its push approval until it is checked again. An
+      override the workspace shares, whoever made it, is undone for the
+      whole workspace: there is no undo of a shared override for one clone.
 
   slopcop override --list [--format json]
-      List the clone's finding overrides, newest first.`,
+      List the clone's finding overrides, newest first: its own and the
+      ones the workspace shares, each with who made it, when, whether a
+      person or an agent did, and the reason.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runOverride(cmd, opts, args, *serviceURL, version)
@@ -100,10 +129,13 @@ that reported the finding, the override and its reason are also sent to it.
 	flags.BoolVar(&opts.accept, "accept", false, "accept the latest proposed override (for a person, not an agent)")
 	flags.BoolVar(&opts.pending, "pending", false, "list the proposed overrides that wait for a person")
 	addFormatFlag(command, &opts.format)
-	// An override goes to the workspace of the check it is about, whatever
-	// is named here, but an agent reuses check's flags across the check ->
-	// override loop, so -w is accepted and ignored rather than refused.
-	flags.StringVarP(&opts.workspace, "workspace", "w", "", "accepted for parity with check and ignored: a tracked override goes to the workspace of its check")
+	flags.BoolVar(&opts.local, "local", false, "keep the override of a finding in this clone and send nothing: it is not shared with the workspace or recorded on a tracked check")
+	flags.BoolVar(&opts.share, "share", false, "share a finding override the clone already has with the workspace, by rv- id or with --all")
+	flags.BoolVar(&opts.all, "all", false, "with --share: every finding override of the clone the workspace does not have")
+	// A shared override goes to the workspace a check of this checkout runs
+	// in, chosen as check chooses it. A tracked override's record still goes
+	// to the workspace of its check, whatever is named here.
+	flags.StringVarP(&opts.workspace, "workspace", "w", "", "workspace a finding override is shared with, by name or id, instead of the one this checkout is mapped to or this login is bound to (also $SLOPCOP_WORKSPACE)")
 	return command
 }
 
@@ -114,8 +146,17 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 			modes++
 		}
 	}
+	if opts.share {
+		return runShareOverrides(cmd, opts, args, serviceURL, version)
+	}
 	if modes > 1 {
 		return errors.New("give one of an rv- id, --undo <rv-id>, --list, --propose, --accept or --pending")
+	}
+	if opts.all {
+		return errors.New("--all goes with --share")
+	}
+	if opts.local && (len(args) == 0 || modes > 1 || opts.propose) {
+		return errors.New("--local goes with the override of one finding: slopcop override <rv-id> --reason \"...\" --local")
 	}
 	if opts.accept && opts.reason != "" {
 		return errors.New("--accept takes the proposal's reason; give no --reason, or run `slopcop override --reason \"...\"` to override with your own")
@@ -142,9 +183,13 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		return err
 	case opts.undo != "":
 		removed, err := undoFindingOverride(cmd.OutOrStdout(), repo, strings.TrimSpace(opts.undo))
-		if err == nil && removed != "" {
-			sendDispositions(cmd.Context(), serviceURL, version, review.TrackedChecksRelyingOn(repo, removed),
-				service.ReviewDisposition{Kind: service.DispositionOverrideUndone, Key: removed})
+		if err == nil && removed != nil {
+			// One bound for both sends: neither may hold the command up.
+			ctx, cancel := context.WithTimeout(cmd.Context(), reviewReportTimeout)
+			defer cancel()
+			sendDispositions(ctx, serviceURL, version, review.TrackedChecksRelyingOn(repo, removed.ID),
+				service.ReviewDisposition{Kind: service.DispositionOverrideUndone, Key: removed.ID})
+			undoShared(ctx, cmd.OutOrStdout(), opts, serviceURL, version, repo, *removed)
 		}
 		return err
 	}
@@ -159,11 +204,20 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		if err := overrideFinding(cmd.OutOrStdout(), repo, id, opts.reason); err != nil {
 			return err
 		}
+		// --local sends nothing at all: not to the workspace's shared
+		// overrides, and not to a check the workspace tracks.
+		if opts.local {
+			return nil
+		}
+		// One bound for both sends: neither may hold the command up.
+		ctx, cancel := context.WithTimeout(cmd.Context(), reviewReportTimeout)
+		defer cancel()
 		if ref, ok := review.TrackedCheckOf(repo, id); ok {
-			sendDispositions(cmd.Context(), serviceURL, version, []review.CheckRef{ref}, service.ReviewDisposition{
+			sendDispositions(ctx, serviceURL, version, []review.CheckRef{ref}, service.ReviewDisposition{
 				Kind: service.DispositionFindingOverridden, Key: id, Reason: review.DispositionReason(opts.reason),
 			})
 		}
+		shareAfterOverride(ctx, cmd.OutOrStdout(), opts, serviceURL, version, repo, id)
 		return nil
 	}
 	ref, err := overrideReview(cmd.OutOrStdout(), repo, opts.reason)
@@ -207,22 +261,103 @@ func overrideFinding(out io.Writer, repo, id, reason string) error {
 	return nil
 }
 
-// undoFindingOverride removes one finding override and returns the id it was
-// recorded under, or "" when nothing was overridden.
-func undoFindingOverride(out io.Writer, repo, id string) (string, error) {
+// undoFindingOverride removes one finding override and returns it as it was
+// recorded, or nil when nothing was overridden.
+func undoFindingOverride(out io.Writer, repo, id string) (*review.FindingOverride, error) {
 	if err := checkReviewFindingID(id); err != nil {
-		return "", err
+		return nil, err
 	}
 	removed, found, err := review.UndoFindingOverride(repo, id)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if !found {
 		fmt.Fprintf(out, "slopcop: review finding %s is not overridden; nothing changed\n", id)
-		return "", nil
+		return nil, nil
 	}
 	fmt.Fprintf(out, "slopcop: review finding %s is no longer overridden; later reviews may report it again, and the trees that passed because of it must be checked again before a push\n", removed.ID)
-	return removed.ID, nil
+	return &removed, nil
+}
+
+// runShareOverrides is `slopcop override --share`.
+func runShareOverrides(cmd *cobra.Command, opts *overrideOptions, args []string, serviceURL, version string) error {
+	if opts.undo != "" || opts.list || opts.propose || opts.accept || opts.pending || opts.local || opts.reason != "" {
+		return errors.New("--share takes an rv- id or --all, and nothing else: it shares an override as it stands")
+	}
+	if opts.all == (len(args) > 0) {
+		return errors.New("give --share one rv- id, or --all for every finding override the workspace does not have")
+	}
+	id := ""
+	if len(args) > 0 {
+		id = strings.TrimSpace(args[0])
+		if err := checkReviewFindingID(id); err != nil {
+			return err
+		}
+	}
+	repo, err := gitx.Toplevel(opts.root)
+	if err != nil {
+		return err
+	}
+	return publishOverrides(cmd.Context(), cmd.OutOrStdout(), opts, serviceURL, version, repo, id)
+}
+
+// listedOverride is one finding override as `--list --format json` prints
+// it: the stored override, and whether only this clone has it.
+type listedOverride struct {
+	review.FindingOverride
+	// Scope is "shared" for an override the workspace shares and "local"
+	// for one only this clone has, one a member undid for the workspace
+	// included.
+	Scope string `json:"scope"`
+}
+
+const (
+	scopeLocal  = "local"
+	scopeShared = "shared"
+)
+
+// overrideScope says whether the workspace shares the override now.
+func overrideScope(o review.FindingOverride) string {
+	if o.Shared == nil || o.Shared.Undone {
+		return scopeLocal
+	}
+	return scopeShared
+}
+
+// overrideProvenance says where an override came from, for the list: local
+// or shared, who made it, as a person or an agent, when, and for which
+// check; and who undid it for the workspace.
+func overrideProvenance(o review.FindingOverride) string {
+	when := o.OverriddenAt.UTC().Format("2006-01-02 15:04 UTC")
+	shared := o.Shared
+	if shared == nil {
+		return "local, overridden " + when
+	}
+	by := "an unrecorded account"
+	if name := shared.CreatedBy.Name(); name != "" {
+		by = report.Printable(name)
+	}
+	if !shared.CreatedAt.IsZero() {
+		when = shared.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
+	}
+	parts := "shared, overridden " + when + " by " + by
+	if actor := shared.Actor.String(); actor != "" {
+		parts += ", " + report.Printable(actor)
+	}
+	if shared.Origin == review.OriginLocal {
+		parts += ", in this clone"
+	}
+	if shared.CheckID != "" {
+		parts += ", check " + report.Printable(shared.CheckID)
+	}
+	if shared.Undone {
+		undoer := "a member"
+		if name := shared.UndoneBy.Name(); name != "" {
+			undoer = report.Printable(name)
+		}
+		parts = "local, undone for the workspace by " + undoer + "; was " + parts
+	}
+	return parts
 }
 
 // listFindingOverrides prints the clone's finding overrides, newest first.
@@ -236,9 +371,13 @@ func listFindingOverrides(out io.Writer, repo, format string) error {
 		newest = append(newest, overrides[i])
 	}
 	if format == report.FormatJSON {
+		listed := make([]listedOverride, 0, len(newest))
+		for _, o := range newest {
+			listed = append(listed, listedOverride{FindingOverride: o, Scope: overrideScope(o)})
+		}
 		return writeJSON(out, struct {
-			Overrides []review.FindingOverride `json:"overrides"`
-		}{newest})
+			Overrides []listedOverride `json:"overrides"`
+		}{listed})
 	}
 	if len(newest) == 0 {
 		fmt.Fprintln(out, "slopcop: no review findings are overridden in this clone")
@@ -250,9 +389,13 @@ func listFindingOverrides(out io.Writer, repo, format string) error {
 	}
 	fmt.Fprintf(out, "slopcop: %d review %s overridden in this clone\n", len(newest), noun)
 	for _, o := range newest {
-		fmt.Fprintf(out, "  %s (overridden %s)\n    Reason: %s\n", report.ReviewFindingLine(o.Finding), o.OverriddenAt.UTC().Format("2006-01-02 15:04 UTC"), report.Printable(o.Reason))
+		fmt.Fprintf(out, "  %s (%s)\n    Reason: %s\n", report.ReviewFindingLine(o.Finding), overrideProvenance(o), report.Printable(o.Reason))
 	}
-	fmt.Fprintln(out, "slopcop: undo one with `slopcop override --undo <id>`")
+	undo := "slopcop: undo one with `slopcop override --undo <id>`"
+	if slices.ContainsFunc(newest, func(o review.FindingOverride) bool { return overrideScope(o) == scopeShared }) {
+		undo += "; undoing a shared one undoes it for the workspace"
+	}
+	fmt.Fprintln(out, undo)
 	return nil
 }
 

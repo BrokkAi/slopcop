@@ -1239,6 +1239,19 @@ func inconclusiveFiles(files []string) string {
 	return text
 }
 
+// sharedOverrideNote names who made the shared override a finding was left
+// out by, and why, or "" for an override only this clone has.
+func sharedOverrideNote(f review.OverriddenFinding) string {
+	if f.Reason == "" {
+		return ""
+	}
+	by := "an unrecorded account"
+	if f.SharedBy != "" {
+		by = printable(f.SharedBy)
+	}
+	return fmt.Sprintf("\n      Overridden for the workspace by %s, %s: %s", by, printable(f.Actor), printable(f.Reason))
+}
+
 // Printable keeps control and bidirectional-override characters from hostile
 // repository content off the terminal, as a report does.
 func Printable(value string) string { return printable(value) }
@@ -2719,12 +2732,17 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 		}
 		fmt.Fprintf(w, "    %s\n", line)
 	}
+	// A shared override may be another member's, so then it is not "you".
+	whose := "you"
+	if slices.ContainsFunc(v.Overridden, func(f review.OverriddenFinding) bool { return f.Reason != "" }) {
+		whose = "you or your workspace"
+	}
 	switch count := len(v.Overridden); count {
 	case 0:
 	case 1:
-		fmt.Fprintln(w, "  1 finding left out: it matches a finding you overrode (it does not fail the check)")
+		fmt.Fprintf(w, "  1 finding left out: it matches a finding %s overrode (it does not fail the check)\n", whose)
 	default:
-		fmt.Fprintf(w, "  %d findings left out: they match findings you overrode (they do not fail the check)\n", count)
+		fmt.Fprintf(w, "  %d findings left out: they match findings %s overrode (they do not fail the check)\n", count, whose)
 	}
 	for _, f := range v.Overridden {
 		if f.Round > 0 {
@@ -2739,7 +2757,7 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 		if f.Match == review.MatchWords {
 			how = " by similar words; read it, and if it is a different problem run `slopcop override --undo " + printable(f.ID) + "` and fix it"
 		}
-		fmt.Fprintf(w, "    %s (matches overridden %s%s)\n", ReviewFindingLine(f.Finding), printable(f.OverrideID), how)
+		fmt.Fprintf(w, "    %s (matches overridden %s%s)%s\n", ReviewFindingLine(f.Finding), printable(f.OverrideID), how, sharedOverrideNote(f))
 	}
 	switch count := len(v.PromptOverrides); count {
 	case 0:

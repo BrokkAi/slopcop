@@ -47,6 +47,9 @@ func newTrackingService(t *testing.T, tracking string, answer http.HandlerFunc) 
 	s := &trackingService{answerWorkspace: answerWorkspace}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if answerSharingOff(w, r) {
+			return
+		}
 		if r.URL.Path == "/v1/whoami" && s.whoamiWorkspace != "" {
 			_, _ = w.Write([]byte(`{"workspace":{"id":"` + s.whoamiWorkspace + `"},"workspaces":[]}`))
 			return
@@ -82,6 +85,22 @@ func newTrackingService(t *testing.T, tracking string, answer http.HandlerFunc) 
 	}))
 	t.Cleanup(s.Close)
 	return s
+}
+
+// answerSharingOff answers the shared review override routes as a workspace
+// that turned sharing off, for a test service that is about something else:
+// a check that reviews reads the list first. It reports whether it answered.
+func answerSharingOff(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasPrefix(r.URL.Path, "/v1/review-overrides") {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodGet {
+		_, _ = w.Write([]byte(`{"sharing":"off","repository":{"fullName":""},"overrides":[],"undone":[]}`))
+	} else {
+		_, _ = w.Write([]byte(`{"status":"off"}`))
+	}
+	return true
 }
 
 func (s *trackingService) counts() (reports, dispositions int) {

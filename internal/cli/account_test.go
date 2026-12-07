@@ -99,6 +99,9 @@ func accountService(t *testing.T, answer func(w http.ResponseWriter, r *http.Req
 	t.Helper()
 	calls := &[]accountCall{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answerSharingOff(w, r) {
+			return
+		}
 		call := accountCall{
 			method:        r.Method,
 			path:          r.URL.Path,
