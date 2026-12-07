@@ -406,7 +406,7 @@ and, for what is sent,
 | `--share <rv-id>` | share an override the clone already has, as it stands |
 | `--share --all` | share every override of the clone the workspace does not have, except those a member undid for the workspace |
 | `--undo <rv-id>` | undo an override; a shared one is undone for the whole workspace |
-| `--list` | list the clone's overrides, its own and the shared ones, with who made each, when, as a person or an agent, and the reason |
+| `--list` | list the clone's overrides, its own and the shared ones, with when each was made and the reason, and for a shared one who made it, as a person or an agent |
 | `-w`, `--workspace` | the workspace a finding override is shared with, chosen as for `check` |
 | `--format json` | with `--list` or `--pending` |
 | `--root` | repository path |

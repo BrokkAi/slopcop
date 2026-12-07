@@ -283,6 +283,21 @@ func TestAnOverrideMadeHereStaysWhenTheWorkspaceUndoesIt(t *testing.T) {
 	// Shared again, by anyone, clears the mark, and the workspace's reason
 	// and author replace the ones this clone had.
 	again := syncedFrom(overrides[0].Finding, "theirs")
+	// While this clone's own new reason still waits to be sent, the list's
+	// older one does not replace it.
+	waiting := SharedSend{Kind: SendShare, Key: id, Service: testPlace.Service, Workspace: testPlace.Workspace, RepoURL: testPlace.RepoURL, Body: []byte(`{}`)}
+	if err = QueueSharedSend(root, waiting); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = MergeSharedOverrides(root, testPlace, SharedList{Sharing: true, Overrides: []FindingOverride{again}}); err != nil {
+		t.Fatal(err)
+	}
+	if overrides, _ = LoadFindingOverrides(root); overrides[0].Reason != "mine" {
+		t.Fatalf("a waiting reason was replaced: %+v", overrides[0])
+	}
+	if _, err = DropSharedSends(root, testPlace, id); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = MergeSharedOverrides(root, testPlace, SharedList{Sharing: true, Overrides: []FindingOverride{again}, Undone: undone.Undone}); err != nil {
 		t.Fatal(err)
 	}

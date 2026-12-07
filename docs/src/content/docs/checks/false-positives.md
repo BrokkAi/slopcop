@@ -209,9 +209,10 @@ slopcop override --share --all                            # share every one the 
   by the next check that reviews.
 
 A shared override names who made it. `slopcop override --list` says for each
-override whether it is `local` or `shared`, the account that made it, when,
-whether a person or an agent ran the command (`agent (claude-code)`), the check
-that reported the finding, and the reason; `--format json` carries the same
+override whether it is `local` or `shared`, when it was made, and the reason.
+For a shared one it also says the account that made it, whether a person or an
+agent ran the command (`agent (claude-code)`), and the check that reported the
+finding; `--format json` carries the same
 under `shared`, with `scope`. A review that leaves a finding out because of a
 shared override says who overrode it and why: in `human` under the finding, and
 in `json` as `sharedBy`, `actor` and `reason` on the `review.overridden` entry.

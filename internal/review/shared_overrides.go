@@ -409,6 +409,14 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 			undone[u.Key] = u
 		}
 	}
+	// A share of this place that still waits is newer than the list: its
+	// reason must not be replaced by the one the workspace has for now.
+	waiting := map[string]bool{}
+	for _, send := range QueuedSharedSends(root) {
+		if send.Kind == SendShare && send.Service == place.Service && send.Workspace == place.Workspace && send.RepoURL == place.RepoURL {
+			waiting[send.Key] = true
+		}
+	}
 	var unmarkErr error
 	err = changeOverrides(root, func(overrides []FindingOverride) ([]FindingOverride, bool) {
 		merge = SharedMerge{}
@@ -454,6 +462,9 @@ func MergeSharedOverrides(root string, place SharedPlace, list SharedList) (merg
 				shared.Undone, shared.UndoneBy, shared.UndoneAt = false, nil, nil
 				refreshed := o
 				refreshed.Reason, refreshed.Shared = incoming.Reason, &shared
+				if waiting[o.ID] {
+					refreshed = o
+				}
 				if !sameSynced(o, refreshed) {
 					o, changed = refreshed, true
 				}
