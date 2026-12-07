@@ -235,6 +235,7 @@ func stopHook(ctx context.Context, input hookInput, serviceURL, version string) 
 	}
 	if fresh {
 		prepared.request.Attribution = attributed
+		prepared.request.LocalReview = hookReviewPlan(configuredReviewers(cfg), version)
 		if message, ok := sendHookCheck(ctx, prepared, &state); !ok {
 			if notice := hookOmittedFilesNotice(prepared.omittedFiles); notice != "" {
 				message = boundedHookText(notice + "\n" + message)

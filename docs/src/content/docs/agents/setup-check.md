@@ -39,6 +39,14 @@ only adds SlopCop's own entries and leaves everything else in each file alone.
 the reviewer probe, which sends each reviewer a short prompt. Doctor mentions
 the probe when no reviewers are configured yet.
 
+Two more lines, `Login:` and `Reviewers:` (`login` and `reviewers` in JSON),
+say whether a login is stored on this machine and how many AI reviewers are
+set up. With no reviewers a check runs the rules without the AI review, which
+is most of what SlopCop finds in a language the rules cover little of: sign in
+to Claude Code, Codex or GitHub Copilot, then run `slopcop init`. Neither line
+changes the state, and doctor does not ask the service whether the login is
+still good.
+
 With no harness installed, doctor checks only the shared `~/.agents/skills`
 skill that opencode, Cursor and other agents read.
 

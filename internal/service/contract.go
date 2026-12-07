@@ -71,6 +71,56 @@ type Request struct {
 	// MaxIncludePatternBytes each. A service from before it refuses a
 	// request that carries it, so it is left out when empty.
 	Include []string `json:"include,omitempty"`
+	// LocalReview says what this command is about to do with the local
+	// review, so the workspace can show whether a member's setup works. It
+	// is advisory, like Attribution. A service from before it refuses a
+	// request that carries it, and the check is then sent again without it.
+	LocalReview *LocalReview `json:"localReview,omitempty"`
+}
+
+// The modes and skip reasons a LocalReview names.
+const (
+	LocalReviewBoth   = "both"
+	LocalReviewStatic = "static"
+	// SkippedNoReviewers: no reviewer is set up on this machine.
+	SkippedNoReviewers = "noReviewers"
+	// SkippedCI: a CI job, which runs no review by default.
+	SkippedCI = "ci"
+	// SkippedHook: an agent's Stop hook, which only ever runs the rules.
+	SkippedHook = "hook"
+	// SkippedChosen: the person chose --mode static or set it in the config.
+	SkippedChosen = "chosen"
+)
+
+// LocalReview is all the service learns about a check's local review unless
+// the workspace tracks reviews: whether one runs, why not, and how many
+// reviewers are set up. Counts and fixed codes only: never a model, a
+// provider, a finding or a count of findings.
+type LocalReview struct {
+	// Mode is LocalReviewBoth or LocalReviewStatic. A check in ai mode sends
+	// no request, so it has none.
+	Mode string `json:"mode"`
+	// Skipped says why a static check runs no review; empty for both.
+	Skipped string `json:"skipped,omitempty"`
+	// Reviewers is how many reviewers are set up, at most 8.
+	Reviewers  int    `json:"reviewers"`
+	CLIVersion string `json:"cliVersion,omitempty"`
+}
+
+// LocalReviewSummary is a LocalReview with how the review went, sent after
+// it: how many reviewers finished and how many failed.
+type LocalReviewSummary struct {
+	LocalReview
+	Finished int  `json:"finished"`
+	Failed   int  `json:"failed"`
+	Reused   bool `json:"reused,omitempty"`
+}
+
+// SetupNote is one thing the service says the caller's setup is missing,
+// printed as "Setup: <message>". The wording is the service's.
+type SetupNote struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // Bounds of Request.Include, which the service enforces too.
@@ -126,6 +176,9 @@ type Response struct {
 	// tracking, so the CLI reports its local review. Anything else, absent
 	// included, means it sends nothing.
 	ReviewTracking string `json:"reviewTracking,omitempty"`
+	// Setup is what the service says the caller's setup is missing: at most
+	// one note, on a member's early checks. A service from before it omits it.
+	Setup []SetupNote `json:"setup,omitempty"`
 	// WorkspaceID is the workspace the check ran in. An operator token's
 	// answer and a service from before it omit it.
 	WorkspaceID string             `json:"workspaceId,omitempty"`

@@ -159,6 +159,11 @@ no mode set runs only the static half and, outside CI, says so on stderr.
 The JSON report then has no `review` and sets `reviewSkipped` (`noReviewers`,
 `ci`, `staticMode`, `repositoryInactive`, or `onlyExcluded`): a `clean` status
 there covers only the static half.
+On a member's first few checks the report may carry a `setup` list, printed
+on stderr as `Setup:` lines: what the service says is missing from the setup,
+such as no AI reviewers in a repository the rules cover little of. Tell the
+user what it says once. Do not act on it yourself, and do not treat it as a
+finding: it never changes the status or the exit code.
 `--mode static` or `--static` runs only the hosted half; `--mode ai` or `--ai`
 runs only review, and approves a tree for push only where the static half
 cannot run (no origin, no login, or origin has no branches yet). `--if-enabled` skips only the static half of a disabled
@@ -842,8 +847,9 @@ the change, so a new rule is picked up by the next check with no extra setup.
 
 ## Override, gate, and configuration
 
-Nothing from the local review goes to the service unless the workspace turned
-on review tracking. Then the CLI reports each finding's location, title, message
+The service learns whether the local review ran and how many reviewers
+finished or failed, and nothing else about it, unless the workspace turned on
+review tracking. Then the CLI reports each finding's location, title, message
 and tags, which reviewers ran, how they ended and what each used (token counts,
 the cost its adapter reported and how its login pays), a hash that names the
 branch, and each override with its reason, to the check's workspace. The

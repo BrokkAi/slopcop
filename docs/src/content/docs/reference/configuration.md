@@ -458,7 +458,9 @@ attempt's, and so are those of a [second pass](/checks/read-a-report/#the-second
 second prompt in the same session and reads mostly from the cache. A reused review ran no model, so it has no usage. The figures are
 in the check's [report](/checks/output-formats/#json) and in `last.json`. They
 stay on your machine unless your workspace turns on
-[review tracking](/account/privacy/#review-tracking): the CLI then sends each
+[review tracking](/account/privacy/#review-tracking)
+([whether the review ran](/account/privacy/#whether-the-review-ran) is sent
+either way, as three counts): the CLI then sends each
 reviewer's token counts, the cost its adapter reported and its `billing` with
 the review, so the workspace can see what its reviews cost. The cost worked
 out below, and any price you set, are never sent: the service prices the
