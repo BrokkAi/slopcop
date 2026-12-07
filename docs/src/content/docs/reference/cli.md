@@ -402,9 +402,9 @@ and, for what is sent,
 | Flag | Meaning |
 |---|---|
 | `--reason "..."` | why the finding does not hold; required to override, shown to later reviewers and, for a shared override, to the workspace |
-| `--local` | with an `rv-` id: keep the override in this clone and send nothing |
+| `--local` | with an `rv-` id: keep the override in this clone and send nothing, including a send of it that still waited; refused for an override the workspace already shares |
 | `--share <rv-id>` | share an override the clone already has, as it stands |
-| `--share --all` | share every override of the clone the workspace does not have, except those a member undid for the workspace |
+| `--share --all` | share every override made in this clone that the workspace does not have, except those a member undid for the workspace; one that arrived from another workspace is shared by id |
 | `--undo <rv-id>` | undo an override; a shared one is undone for the whole workspace |
 | `--list` | list the clone's overrides, its own and the shared ones, with when each was made and the reason, and for a shared one who made it, as a person or an agent |
 | `-w`, `--workspace` | the workspace a finding override is shared with, chosen as for `check` |

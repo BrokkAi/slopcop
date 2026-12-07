@@ -190,8 +190,9 @@ first, so the finding is left out of their reviews too. Sharing is on by
 default; an owner or manager can turn it off in the workspace's settings. What
 is sent is listed under
 [Shared review overrides](/account/privacy/#shared-review-overrides): the
-finding's place and text without code, your reason, and fingerprints of the
-cited lines. Never the prompt, the diff, or a reviewer's reply.
+finding's place and text, your reason, and fingerprints of the cited lines.
+Code blocks and long inline code are stripped from the text first, though it
+can still quote your code. Never the prompt, the diff, or a reviewer's reply.
 
 ```console
 slopcop override rv-3f9a1c0b7d2e --reason "..." --local   # keep this one in the clone

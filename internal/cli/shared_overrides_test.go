@@ -947,6 +947,29 @@ func TestLocalRefusesToChangeASharedOverridesReason(t *testing.T) {
 	}
 }
 
+// --local on an override whose share still waits keeps it local: the send
+// that waited is dropped with it.
+func TestLocalDropsAShareThatWaited(t *testing.T) {
+	repo := sharedRepo(t, "release-race")
+	server := newSharedService(t)
+	checkedReview(t, repo, server)
+	id := checkedFindingID(t, repo)
+	server.set(func(s *sharedService) { s.shareStatus = http.StatusBadGateway })
+	runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "wrong")
+	if len(review.QueuedSharedSends(repo)) != 1 {
+		t.Fatal("the first share was not queued")
+	}
+	if code, _, stderr := runCLI(t, "override", "--root", repo, "--service", server.URL, id, "--reason", "only here", "--local"); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	if queued := review.QueuedSharedSends(repo); len(queued) != 0 {
+		t.Fatalf("queued = %+v", queued)
+	}
+	if entry := overrideEntry(t, repo, id); entry == nil || entry.Reason != "only here" || entry.Shared != nil {
+		t.Fatalf("entry = %+v", entry)
+	}
+}
+
 // A refused update takes the older send that waited with it: sent later, it
 // would put back the reason the update replaced.
 func TestARefusedUpdateDropsTheOlderSendThatWaited(t *testing.T) {

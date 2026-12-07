@@ -210,6 +210,9 @@ func runOverride(cmd *cobra.Command, opts *overrideOptions, args []string, servi
 		// --local sends nothing at all: not to the workspace's shared
 		// overrides, and not to a check the workspace tracks.
 		if opts.local {
+			// A share of it that still waited would publish the reason
+			// this command replaced, and the override it keeps local.
+			_, _ = review.DropSharedSendsOf(repo, id)
 			return nil
 		}
 		// One bound for both sends: neither may hold the command up.

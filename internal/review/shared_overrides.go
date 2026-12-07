@@ -637,6 +637,12 @@ func DropSharedSends(root string, place SharedPlace, key string) (dropped int, e
 	return dropQueued(root, func(s SharedSend) bool { return sameTarget(s, answered) })
 }
 
+// DropSharedSendsOf removes every queued send about an override, to any
+// place: the caller keeps it in the clone.
+func DropSharedSendsOf(root, key string) (dropped int, err error) {
+	return dropQueued(root, func(s SharedSend) bool { return s.Key == key })
+}
+
 func dropQueued(root string, drop func(SharedSend) bool) (dropped int, err error) {
 	// Most clones never queue anything, and then there is nothing to lock.
 	if !slices.ContainsFunc(QueuedSharedSends(root), drop) {
