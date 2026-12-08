@@ -16,3 +16,13 @@ The headline of the documentation home page is Redaction 20 Regular, text is
 Overused Grotesk, and code is Commit Mono, as on slopcop.com
 (`src/styles/tokens.css`).
 The social card is the finished picture `public/og.png`; nothing renders it at build time.
+
+The home page's pictures are one-bit art in the manner of the pictures on slopcop.com: greys become a
+4x4 Bayer pattern of whole pixels, shown one pixel to a pixel. The cards' icons are in `icons/`, on a
+96-pixel grid; their ink is `currentColor`, so they follow the theme, and their one accent is `#ee3c42`.
+`hero-plate.png`, the desk beside the headline, is white pixels on transparent, which the hero uses as a
+mask over the text colour; it is 720 by 480 and is cropped, never scaled. Each began as a generated noir
+studio picture of its subject (grayscale on black, with an icon's accent in flat red) and was made with
+`scripts/dither.py icon SOURCE.png icons/NAME` or `scripts/dither.py plate SOURCE.png hero-plate.png`.
+The sources are not kept here; to redraw one, make a new source and run the script again.
+`SlopCopNavCard` takes an icon's name, without `.svg`, as `icon`.

@@ -1,6 +1,7 @@
 ---
 import { Code } from '@astrojs/starlight/components';
 import type { StarlightRouteData } from '@astrojs/starlight/route-data';
+import plate from '../assets/hero-plate.png';
 
 const { entry } = (Astro.locals as { starlightRoute: StarlightRouteData }).starlightRoute;
 const { title = entry.data.title, tagline, actions = [] } = entry.data.hero ?? {};
@@ -30,13 +31,8 @@ const { title = entry.data.title, tagline, actions = [] } = entry.data.hero ?? {
       </p>
     </div>
   </div>
-  <figure class="sc-hero__report" aria-label="A SlopCop check run from a terminal">
-    <div class="sc-tag is-lead">
-      {/* One span a line, so a line too long for a phone wraps under itself and not back at the margin. */}
-      <pre><code><span><i>$</i> slopcop</span><span><em>orders/ExportServlet.java:48</em>  <u>definite · error</u></span><span class="in">  request parameter reaches SQL text</span><span class="in">  ID: 0f8fad5b-d9cb-469f-a165-70867728950e</span><span class="in">  bifrost.security.java.servlet-parameter-to-jdbc:</span><span class="in">  req.getParameter("q") reaches Statement.executeQuery</span><span class="in">  through OrderQuery.build (OrderQuery.java:21)</span><span class="gap"></span><span>1 new finding across 1 file(s); 72 already in the code</span><span>Analysis complete</span><span><i>$</i> echo $?</span><span>1</span></code></pre>
-    </div>
-    <figcaption>Static analysis · proven data flows · read-only</figcaption>
-  </figure>
+  {/* The desk at night: one-bit art in the text colour, like the pictures on slopcop.com (src/assets/README.md). */}
+  <div class="sc-hero__plate" style={`--plate: url(${plate.src})`} aria-hidden="true"></div>
 </div>
 
 <style>
@@ -72,29 +68,22 @@ const { title = entry.data.title, tagline, actions = [] } = entry.data.hero ?? {
     .sc-hero__install p { margin: var(--sc-2) 0 0; color: var(--sc-quiet); font-size: var(--sc-t-note); line-height: 20px; }
     .sc-hero__install a { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
     .sc-hero__install a:hover { text-decoration-thickness: 2px; }
-    .sc-hero__report { margin: 0; min-width: 0; }
-    /* What the machine printed, on a tag that leads. Red is the finding's and nothing else's. */
-    .sc-hero__report pre {
-      margin: 0;
-      padding: var(--sc-5) var(--sc-6) var(--sc-6);
-      font: 400 var(--sc-t-mono) / 21px var(--sc-mono);
-      color: var(--sc-fg);
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
+    /* The picture is drawn one pixel to a pixel and never scaled; a narrower column crops its dark right edge. */
+    .sc-hero__plate {
+      min-width: 0;
+      height: 480px;
+      background: var(--sc-fg);
+      -webkit-mask: var(--plate) left center / 720px 480px no-repeat;
+      mask: var(--plate) left center / 720px 480px no-repeat;
     }
-    .sc-hero__report pre span { display: block; padding-inline-start: 2ch; text-indent: -2ch; }
-    .sc-hero__report pre span.in { padding-inline-start: 4ch; text-indent: -4ch; }
-    .sc-hero__report pre span.gap { height: 21px; }
-    .sc-hero__report pre i { font-style: normal; color: var(--sc-quiet); }
-    .sc-hero__report pre em { font-style: normal; font-weight: 700; }
-    .sc-hero__report pre u { text-decoration: none; color: var(--sc-mark-text); white-space: nowrap; }
-    .sc-hero__report figcaption { margin-top: var(--sc-2); color: var(--sc-quiet); font-size: var(--sc-t-note); line-height: 20px; }
-    /* Side by side only where the report's longest line fits its half without breaking. */
-    @media (max-width: 72rem) {
+    /* Side by side only where the picture's lit part fits its half. */
+    @media (max-width: 64rem) {
       .sc-hero { grid-template-columns: 1fr; padding-block-start: var(--sc-8); }
     }
     @media (max-width: 40rem) {
-      .sc-hero__report pre { padding: var(--sc-4) var(--sc-4) var(--sc-5); }
+      /* On a phone the picture would be a crop of the book that costs a screen before the cards. */
+      .sc-hero__plate { display: none; }
+      .sc-hero { padding-block-end: 0; }
       /* Less padding, so the command fits a phone beside its copy button. */
       .sc-hero__install :global(.expressive-code) { --ec-codePadInl: var(--sc-3); }
     }
