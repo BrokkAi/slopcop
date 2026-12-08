@@ -50,7 +50,9 @@ sidebar:
   repository itself, and no hash is sent for one from a fork or outside such
   a run. The service keeps these with every check, whether or not your
   workspace tracks reviews, so it can count how many checks a change takes.
-  Review findings are still sent only when the workspace tracks reviews.
+  It sends no review findings: those are sent only as
+  [Review tracking](#review-tracking) and
+  [shared review overrides](#shared-review-overrides) describe below.
 - **The bearer token** of the login.
 
 `slopcop --verbose` prints a summary of the request to stderr before it is
