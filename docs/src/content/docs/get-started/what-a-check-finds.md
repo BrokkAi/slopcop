@@ -16,7 +16,7 @@ One hosted check is outside that catalog. The similar-function check
 (`slopcop.similarity`), which runs by default, sends function source to an
 embedding provider and a model to find existing functions that resemble the
 ones a change adds or edits. Its findings are advisory.
-[What leaves your machine](/account/privacy/) says what it sends.
+[Data and privacy](/account/privacy/) says what it sends.
 
 ## Local review
 

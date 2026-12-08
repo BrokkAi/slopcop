@@ -89,4 +89,4 @@ front end.
 
 - [Quickstart](/get-started/quickstart/): install, sign in, and run a check.
 - [SlopCop in your agent](/agents/overview/): how Claude Code and Codex use it.
-- [What leaves your machine](/account/privacy/): exactly what a check sends.
+- [Data and privacy](/account/privacy/): exactly what a check sends.

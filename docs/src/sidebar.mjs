@@ -51,7 +51,7 @@ export const sidebar = [
       { label: 'Private repositories', slug: 'account/private-repositories' },
       { label: 'Credits and what it costs', slug: 'account/credits' },
       { label: 'The web app', slug: 'account/web-app' },
-      { label: 'What leaves your machine', slug: 'account/privacy' },
+      { label: 'Data and privacy', slug: 'account/privacy' },
     ],
   },
   {
