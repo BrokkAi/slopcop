@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -560,6 +561,43 @@ func Find() map[string]Presence {
 	}
 	found["opencode"] = openCodePresence()
 	return found
+}
+
+// Holding names, sorted, each harness whose settings hold any SlopCop handler
+// at all, under any matcher, even one left from a partial install that Find
+// counts as no hook, and each whose settings file is there but cannot be
+// read, which may hold one: Remove then names the file. It only reads files.
+func Holding() []string {
+	held := map[string]bool{}
+	for _, h := range userHarnesses() {
+		path := filepath.Join(h.dir, h.file)
+		if fileHolds(path, h, false) || unreadableSettings(path) {
+			held[h.name] = true
+		}
+	}
+	if openCodePluginInstalled() {
+		held["opencode"] = true
+	}
+	names := make([]string, 0, len(held))
+	for name := range held {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// unreadableSettings reports whether a settings file is there but cannot be
+// read or parsed.
+func unreadableSettings(path string) bool {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	_, err = decodeSettings(data)
+	return err != nil
 }
 
 // LegacyRepositoryHooks lists the clone-local settings files under root that
