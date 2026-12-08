@@ -333,7 +333,10 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 		}
 		return hookFailure(err, state), false
 	}
-	if !state.Active {
+	// A session whose state does not yet know the workspace's id, such as
+	// one saved by an earlier version, lists the repositories once more so
+	// its checks can name their change.
+	if !state.Active || firstWorkspaceID(prepared.client.Workspace, state.WorkspaceID) == "" {
 		repository, err := repositoryStatus(ctx, prepared.client, prepared.request.RepoURL)
 		if err != nil {
 			return hookFailure(err, state), false
