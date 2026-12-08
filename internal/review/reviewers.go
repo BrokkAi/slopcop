@@ -46,10 +46,6 @@ type panel struct {
 	patchDir  string
 	patchErr  error
 
-	// startMu starts adapters one at a time, so first-run npx installs
-	// never overlap.
-	startMu sync.Mutex
-
 	mu              sync.Mutex
 	fallbacks       []Family
 	reviewerEfforts []string
@@ -60,36 +56,21 @@ type panel struct {
 	standIns        []Reviewer
 	// durations is how long each reviewer ran, by name.
 	durations map[string]int64
-	// launchTook is how long each primary's adapter took to start, one after
-	// another before the reviewers run together. It is written before they
-	// run, and counts toward that reviewer's duration alone.
-	launchTook map[string]time.Duration
 }
 
-// run starts the primaries in order, then reviews with all of them at once.
-// It returns the primaries' results followed by any fallbacks', in the order
-// the fallbacks started.
+// run reviews with all the primaries at once, each prompted as soon as its
+// own adapter has started. startRunnerWith keeps two installs of one npx
+// package apart. It returns the primaries' results followed by any
+// fallbacks', in the order the fallbacks started.
 func (p *panel) run(order []Family) []Reviewer {
-	type started struct {
-		s   *runner
-		err error
-	}
-	starts := make([]started, len(order))
 	p.efforts = make(map[string]string)
 	for i, f := range order {
 		p.efforts[fmt.Sprintf("%d-%s", i+1, f)] = slotEffort(p.reviewerEfforts, i)
 	}
-	// A started reviewer's timeout runs until every reviewer has started, so
-	// the Ollama model, which can take minutes to load, loads first.
+	// A reviewer's timeout runs from its start, so the Ollama model, which
+	// can take minutes to load, loads first.
 	if slices.ContainsFunc(order, func(f Family) bool { return p.adapter(f) == ollamaAdapter }) {
 		preloadOllama(p.ctx, p.ollamaModel, p.timeout)
-	}
-	p.launchTook = make(map[string]time.Duration, len(order))
-	for i, f := range order {
-		launch := time.Now()
-		s, err := p.start(fmt.Sprintf("%d-%s", i+1, f), f)
-		p.launchTook[fmt.Sprintf("%d-%s", i+1, f)] = time.Since(launch)
-		starts[i] = started{s, err}
 	}
 	out := make([]Reviewer, len(order))
 	var wg sync.WaitGroup
@@ -97,7 +78,7 @@ func (p *panel) run(order []Family) []Reviewer {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			out[i] = p.slot(fmt.Sprintf("%d-%s", i+1, f), f, starts[i].s, starts[i].err)
+			out[i] = p.slot(fmt.Sprintf("%d-%s", i+1, f), f)
 		}()
 	}
 	wg.Wait()
@@ -105,15 +86,15 @@ func (p *panel) run(order []Family) []Reviewer {
 }
 
 // slot reviews with one primary and, if it fails, with fallbacks in its place.
-func (p *panel) slot(name string, f Family, s *runner, startErr error) Reviewer {
-	r := p.review(name, f, s, startErr)
+func (p *panel) slot(name string, f Family) Reviewer {
+	r := p.review(name, f)
 	failed := r
 	for parseVerdict(failed) == StatusFailed && p.ctx.Err() == nil {
 		fb, n, ok := p.takeFallback(failed.Family)
 		if !ok {
 			break
 		}
-		failed = p.review(fmt.Sprintf("fallback%d-%s", n, fb), fb, nil, nil)
+		failed = p.review(fmt.Sprintf("fallback%d-%s", n, fb), fb)
 		failed.StandsInFor = name
 		p.mu.Lock()
 		p.standIns = append(p.standIns, failed)
@@ -158,10 +139,10 @@ func (p *panel) takeFallback(replaced Family) (Family, int, bool) {
 	return f, p.used, true
 }
 
-// review runs one reviewer with one retry in a fresh adapter and session.
-// s and startErr are the reviewer's first start, or nil to start it here.
-func (p *panel) review(name string, f Family, s *runner, startErr error) Reviewer {
-	started := time.Now().Add(-p.launchTook[name])
+// review starts one reviewer and runs it, with one retry in a fresh adapter
+// and session. Its duration includes its adapter's start.
+func (p *panel) review(name string, f Family) Reviewer {
+	started := time.Now()
 	defer func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -170,10 +151,10 @@ func (p *panel) review(name string, f Family, s *runner, startErr error) Reviewe
 		}
 		p.durations[name] = time.Since(started).Milliseconds()
 	}()
-	r, err := p.attempt(name, f, s, startErr, "")
+	r, err := p.attempt(name, f, "")
 	if parseVerdict(r) == StatusFailed && retryable(p.ctx, err) {
 		first := r
-		r, err = p.attempt(name+"-retry", f, nil, nil, retryNote(failureText(first)))
+		r, err = p.attempt(name+"-retry", f, retryNote(failureText(first)))
 		r.Name = name
 		r.FirstError, r.FirstLog = failureText(first), first.Log
 		r.Usage = first.Usage.plus(r.Usage)
@@ -200,11 +181,9 @@ func (p *panel) review(name string, f Family, s *runner, startErr error) Reviewe
 	return r
 }
 
-// attempt starts the reviewer when it is not started yet, then prompts it.
-func (p *panel) attempt(name string, f Family, s *runner, startErr error, note string) (Reviewer, error) {
-	if s == nil && startErr == nil {
-		s, startErr = p.start(name, f)
-	}
+// attempt starts the reviewer, then prompts it.
+func (p *panel) attempt(name string, f Family, note string) (Reviewer, error) {
+	s, startErr := p.start(name, f)
 	if startErr != nil {
 		r := Reviewer{Name: name, Family: f}
 		if s != nil {
@@ -278,8 +257,6 @@ func (p *panel) cleanupPatches() {
 // start launches and prepares an adapter. On a prepare failure it returns
 // the stopped runner, whose result names the reviewer's log.
 func (p *panel) start(name string, f Family) (*runner, error) {
-	p.startMu.Lock()
-	defer p.startMu.Unlock()
 	trees := p.trees
 	if needsPatchDir(p.adapter(f)) {
 		patches, err := p.ensurePatches()

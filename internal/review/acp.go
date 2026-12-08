@@ -427,15 +427,24 @@ type runnerOptions struct {
 	installScripts bool
 }
 
-// startRunner initializes adapters serially so first-run npx installs never
-// overlap. The reviewer works in the repository, and may read only there and
-// in readDirs, such as the exported patches.
+// startRunner launches an adapter and initializes its ACP connection. The
+// reviewer works in the repository, and may read only there and in readDirs,
+// such as the exported patches. Adapters start at the same time, except that
+// two adapters of the same npx package wait for each other from launch to
+// their initialize reply, so a first-run install never overlaps itself.
 func startRunner(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration, readDirs ...string) (*runner, error) {
 	return startRunnerWith(ctx, root, argv, f, name, dir, timeout, runnerOptions{readDirs: append([]string{root}, readDirs...)})
 }
 
 // startRunnerWith is startRunner with extra restrictions on the reviewer.
 func startRunnerWith(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration, opts runnerOptions) (*runner, error) {
+	// The wait for another install comes before the reviewer's timeout starts,
+	// so an install that takes minutes does not use up this reviewer's time.
+	installed, err := enterInstall(ctx, argv)
+	if err != nil {
+		return nil, err
+	}
+	defer installed()
 	s := &runner{result: Reviewer{Name: name, Family: f, Log: filepath.Join(dir, name+".jsonl")}, exited: make(chan struct{}), verify: opts.verify}
 	// The watchdog stops the reviewer with its reason as the cause, which a
 	// setup step that fails on the cancellation reports.
@@ -444,7 +453,6 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	s.parent, s.ctx, s.stopWith = ctx, timed, stop
 	s.cancel = func() { cancelTimed(); stop(nil) }
 	started := wallNow()
-	var err error
 	s.updates, err = os.OpenFile(s.result.Log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		s.cancel()
@@ -468,7 +476,7 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 		s.cancel()
 		return nil, fmt.Errorf("prepare the reviewer's working directory: %w", err)
 	}
-	if err = protectCommandParents(path); err != nil {
+	if err = protectCommand(path); err != nil {
 		s.closeFiles()
 		s.cancel()
 		return nil, fmt.Errorf("protect the reviewer's command: %w", err)
@@ -548,9 +556,13 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	}
 	initialized, err := s.conn.Initialize(s.ctx, acp.InitializeRequest{ProtocolVersion: acp.ProtocolVersionNumber, ClientCapabilities: capabilities})
 	if err != nil {
+		// The deferred release lets the next adapter of the package in only
+		// once this one, which may still be installing, has stopped.
 		s.stop()
 		return nil, fmt.Errorf("initialize: %w", startError(s.ctx, err))
 	}
+	// An adapter that answers is installed; another of its package may start.
+	installed()
 	s.canDelete = initialized.AgentCapabilities.SessionCapabilities.Delete != nil
 	s.canClose = initialized.AgentCapabilities.SessionCapabilities.Close != nil
 	return s, nil

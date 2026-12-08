@@ -144,9 +144,19 @@ func (a *agent) opencodePrompt(ctx context.Context, p acp.PromptRequest) (acp.Pr
 	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: usage}, nil
 }
 
-func (a *agent) Initialize(_ context.Context, p acp.InitializeRequest) (acp.InitializeResponse, error) {
+func (a *agent) Initialize(ctx context.Context, p acp.InitializeRequest) (acp.InitializeResponse, error) {
 	a.record(fmt.Sprintf("pid=%d", os.Getpid()))
 	a.record("initialize")
+	// start-together stands for an adapter whose start takes a while: the
+	// test reads from the trace whether two such starts overlapped.
+	if a.mode == "start-together" {
+		select {
+		case <-ctx.Done():
+			return acp.InitializeResponse{}, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
+		a.record("initialized")
+	}
 	if strings.HasPrefix(a.mode, "grok-") {
 		a.record(fmt.Sprintf("client-fs read=%v write=%v", p.ClientCapabilities.Fs.ReadTextFile, p.ClientCapabilities.Fs.WriteTextFile))
 	}
@@ -285,6 +295,22 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 		for _, file := range []string{"sandbox.toml", "config.toml"} {
 			data, _ := os.ReadFile(filepath.Join(grokHome, file))
 			a.record(file + "=" + strings.ReplaceAll(string(data), "\n", " "))
+		}
+	}
+	// start-together opens its session only once another adapter has opened
+	// one too, so a review in which adapters start one at a time times out.
+	if a.mode == "start-together" {
+		a.record("new-session")
+		for {
+			data, _ := os.ReadFile(a.trace)
+			if strings.Count(string(data), "new-session\n") >= 2 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return acp.NewSessionResponse{}, ctx.Err()
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
 	}
 	if a.mode == "hang-session" {
