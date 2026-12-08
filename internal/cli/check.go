@@ -835,6 +835,9 @@ func gateCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCheck, 
 	if err != nil {
 		return staticFailure(cmd, err), gateStatic
 	}
+	// The listing names the workspace the check runs in, which the change
+	// key is a hash of, whether or not that workspace tracks reviews.
+	setChangeLink(&prepared.request, firstWorkspaceID(client.Workspace, repository.listedIn), prepared.repoRoot, prepared.snapshot.Branch)
 	prepared.pullRequestsWarned = warnPullRequestChecksElsewhere(cmd, client, repository)
 	// Adding is not turning back on: a disabled repository stays the
 	// workspace's choice.
@@ -1309,10 +1312,22 @@ func repositoryName(repoURL string) string {
 func sendCheck(ctx context.Context, client *service.Client, request *service.Request, verbose io.Writer) (service.Response, error) {
 	response, err := client.Check(ctx, *request)
 	var rejected *service.Error
+	if request.HasChangeLink() && errors.As(err, &rejected) && refusedField(rejected) {
+		// A service from before the change link refuses the unknown fields,
+		// so the check is sent again without them. They go first, as the
+		// newest fields; the older fields' fallbacks below see the next
+		// answer.
+		if verbose != nil {
+			fmt.Fprintln(verbose, "slopcop: the service refused the request; sending the check again without the change it belongs to")
+		}
+		request.DropChangeLink()
+		response, err = client.Check(ctx, *request)
+		rejected = nil
+	}
 	if request.Workflow != nil && errors.As(err, &rejected) && refusedField(rejected) {
 		// A service from before workflow refuses the unknown field, so the
-		// check is sent again without it. It goes first, as the newest
-		// field; the older fields' fallbacks below see the next answer.
+		// check is sent again without it. It goes before the older fields;
+		// their fallbacks below see the next answer.
 		if verbose != nil {
 			fmt.Fprintln(verbose, "slopcop: the service refused the request; sending the check again without the workflow's pull request")
 		}
