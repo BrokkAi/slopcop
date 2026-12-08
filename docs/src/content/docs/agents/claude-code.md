@@ -63,6 +63,13 @@ and `push_files`, under any server name) until HEAD's tree has a passing
 check or valid override. After
 checking a dirty tree, commit exactly that state before pushing.
 
+That state includes untracked files no ignore rule excludes, such as a local
+config or scratch notes. A passing check lists any it approved, and a push of
+a commit that leaves them out is blocked with a message that names them.
+Checking again does not help while they are in the checkout: remove them or
+add them to the exclude file (`.git/info/exclude`, or in a linked worktree the
+file `git rev-parse --git-path info/exclude` names), then check again.
+
 The gate runs before the command line it judges, so it sees the repository as
 the line finds it. A line that commits and then pushes, such as
 `git commit -m "..." && git push`, would be judged on HEAD before the commit.

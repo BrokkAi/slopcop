@@ -30,6 +30,10 @@ type Snapshot struct {
 	// Withheld are the files not yet committed left out of both trees
 	// because their names say they hold credentials; see NewSecretFiles.
 	Withheld []string
+	// Untracked are the files Tree holds that the checkout's index does not
+	// track: a commit leaves them out unless they are added. Only
+	// CaptureWorkingTree lists them.
+	Untracked []string
 }
 
 // SecretKeeper says which of the new files that look like they hold
@@ -47,7 +51,7 @@ type SecretKeeper func(paths []string) (map[string]bool, error)
 // when set, keeps them, or, for PatchTree, they are policy files; Withheld
 // lists the ones left out of PatchTree.
 func CaptureWorkingTree(root string, policyFiles []string, keep SecretKeeper) (Snapshot, error) {
-	return captureWorkingTree(root, policyFiles, keep, os.Environ())
+	return captureWorkingTree(root, policyFiles, keep, os.Environ(), true)
 }
 
 // WorkingTreeID is the Tree CaptureWorkingTree would capture, for a command
@@ -60,7 +64,7 @@ func WorkingTreeID(root string, keep SecretKeeper) (string, error) {
 		return "", err
 	}
 	defer cleanup()
-	snapshot, err := captureWorkingTree(root, nil, keep, env)
+	snapshot, err := captureWorkingTree(root, nil, keep, env, false)
 	if err != nil {
 		return "", err
 	}
@@ -100,8 +104,10 @@ func WithEnv(env []string, key, value string) []string {
 	return withEnv(env, key, value)
 }
 
-// captureWorkingTree is CaptureWorkingTree with git run in baseEnv.
-func captureWorkingTree(root string, policyFiles []string, keep SecretKeeper, baseEnv []string) (Snapshot, error) {
+// captureWorkingTree is CaptureWorkingTree with git run in baseEnv. It lists
+// the untracked files only when listUntracked is set, as that reads the
+// working tree once more.
+func captureWorkingTree(root string, policyFiles []string, keep SecretKeeper, baseEnv []string, listUntracked bool) (Snapshot, error) {
 	snapshot := Snapshot{Branch: CurrentBranch(root)}
 	dir, err := os.MkdirTemp("", "slopcop-index-")
 	if err != nil {
@@ -121,12 +127,27 @@ func captureWorkingTree(root string, policyFiles []string, keep SecretKeeper, ba
 	if err := keepSkippedPaths(root, env, policyFiles); err != nil {
 		return snapshot, err
 	}
+	// Listed against the checkout's own index just before the add, so a file
+	// created during a long check is never named as one the tree holds.
+	var untracked []string
+	if listUntracked {
+		out, err := RunBytes(root, baseEnv, "ls-files", "--others", "--exclude-standard", "-z")
+		if err != nil {
+			return snapshot, err
+		}
+		untracked = splitNUL(out)
+	}
 	if _, err := RunBytes(root, env, "add", "--all", "--", "."); err != nil {
 		return snapshot, err
 	}
 	withheld, err := withholdSecrets(root, env, keep)
 	if err != nil {
 		return Snapshot{}, err
+	}
+	for _, name := range untracked {
+		if !slices.Contains(withheld, name) {
+			snapshot.Untracked = append(snapshot.Untracked, name)
+		}
 	}
 	// A selected policy file goes back into PatchTree below, so only the
 	// others are reported. Tree leaves it out either way, as WorkingTreeID,
@@ -398,4 +419,73 @@ func ChangedPaths(root string, pathspecs []string) ([]string, error) {
 		}
 	}
 	return paths, nil
+}
+
+// UntrackedFiles lists the untracked files in root's working tree that no
+// ignore rule excludes: those a check's tree holds and a commit leaves out
+// unless they are added.
+func UntrackedFiles(root string) ([]string, error) {
+	out, err := RunBytes(root, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	return splitNUL(out), nil
+}
+
+// AddedPaths compares tree from with each of trees in one git call. For
+// each tree that differs from from only by paths it adds, it maps the tree
+// to those paths; a tree equal to from, or that changes or removes a path,
+// is left out.
+func AddedPaths(root, from string, trees []string) (map[string][]string, error) {
+	var input strings.Builder
+	headers := make([]string, len(trees))
+	for i, tree := range trees {
+		headers[i] = from + " " + tree + "\n"
+		input.WriteString(headers[i])
+	}
+	out, err := RunInput(root, nil, []byte(input.String()), "diff-tree", "--stdin", "-r", "-z", "--no-renames", "--name-status")
+	if err != nil {
+		return nil, err
+	}
+	// Each pair prints its own input line, then a NUL-terminated status and
+	// path for every difference.
+	added := map[string][]string{}
+	rest := string(out)
+	for i, tree := range trees {
+		if !strings.HasPrefix(rest, headers[i]) {
+			return nil, fmt.Errorf("git diff-tree --stdin: unexpected output for %s", tree)
+		}
+		rest = rest[len(headers[i]):]
+		var paths []string
+		only := true
+		for rest != "" && (i+1 == len(trees) || !strings.HasPrefix(rest, headers[i+1])) {
+			status, after, ok := strings.Cut(rest, "\x00")
+			if !ok {
+				return nil, fmt.Errorf("git diff-tree --stdin: truncated output for %s", tree)
+			}
+			path, after, ok := strings.Cut(after, "\x00")
+			if !ok {
+				return nil, fmt.Errorf("git diff-tree --stdin: truncated output for %s", tree)
+			}
+			rest = after
+			if status != "A" {
+				only = false
+			}
+			paths = append(paths, path)
+		}
+		if only && len(paths) > 0 {
+			added[tree] = paths
+		}
+	}
+	return added, nil
+}
+
+func splitNUL(out []byte) []string {
+	var names []string
+	for _, name := range strings.Split(string(out), "\x00") {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }

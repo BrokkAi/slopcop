@@ -885,7 +885,96 @@ func judgeTree(root, tree, what string) error {
 		accept := acceptCommandFor(root)
 		return fmt.Errorf("slopcop: push blocked: %s in %s has no passing slopcop check, and override %s proposed for it waits for the user (reason: %s). Ask the user to accept it by running `%s` (in Claude Code: `! %s`; never put `cd ... &&` after the !, which keeps slopcop from running); you cannot run it yourself. Then push", what, root, p.ID, report.Printable(p.Reason), accept, accept)
 	}
+	if left, current := untrackedLeftOut(root, tree); len(left) > 0 {
+		if !current {
+			return fmt.Errorf("slopcop: push blocked: %s in %s has no passing slopcop check. A check approved a tree that also holds %s: untracked, so in the checked tree but not in this commit. The working tree has changed since that check, so a new check is needed either way: remove %s from the checkout or add %s to %s, run `slopcop check` in %s, commit exactly what it approves, and push", what, root, allFileNames(left), them(left), them(left), excludeFile(root), root)
+		}
+		return fmt.Errorf("slopcop: push blocked: %s in %s has no passing slopcop check. The check approved a tree that also holds %s: untracked, so in the checked tree but not in this commit, and checking again approves the same tree while %s in the checkout. Remove %s from the checkout or add %s to %s, then run `slopcop check` in %s and push; or commit %s too", what, root, allFileNames(left), stay(left), them(left), them(left), excludeFile(root), root, them(left))
+	}
 	return fmt.Errorf("slopcop: push blocked: %s in %s has no passing slopcop check. The check approves exactly the content it saw: commit the checked state unchanged (or check the committed state), run `slopcop check` in %s until it approves the tree (see the slopcop skill), or for review findings that are wrong, or a static analyzer run that keeps failing, run `slopcop override --reason \"...\"` there, then push: as its own command, or joined to the push with && (`slopcop override --reason \"...\" && git push`). An agent that may not run it proposes one with `slopcop override --propose --reason \"...\"` for the user to accept", what, root, root)
+}
+
+// untrackedLeftOut names the untracked files that alone keep tree from an
+// approval: an approved tree differs from tree only by adding files
+// untracked in the checkout. It prefers the working tree, then the trees
+// the latest check and the latest review judged, then any other approval,
+// so an excluded-only check, which notes no tree, is found too. A check
+// approves what committing the whole working tree would produce, so a
+// commit that leaves such a file out is blocked however often the check
+// runs (#384). current reports that the approved tree is the working tree,
+// so committing the files as they are now gives it. It is empty when no
+// such approved tree exists or cannot be read.
+func untrackedLeftOut(root, tree string) (left []string, current bool) {
+	approved, err := review.ApprovedTrees(root)
+	if err != nil || len(approved) == 0 {
+		return nil, false
+	}
+	working, _ := gitx.WorkingTreeID(root, nil)
+	preferred := []string{working, review.LastCheckedTree(root)}
+	if last, err := review.LastRecord(root); err == nil && last != nil {
+		preferred = append(preferred, last.Verdict.Capture.Tree)
+	}
+	isApproved := make(map[string]bool, len(approved))
+	for _, a := range approved {
+		isApproved[a] = true
+	}
+	var candidates []string
+	seen := map[string]bool{tree: true}
+	for _, candidate := range append(preferred, approved...) {
+		if candidate != "" && isApproved[candidate] && !seen[candidate] {
+			seen[candidate] = true
+			candidates = append(candidates, candidate)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, false
+	}
+	added, err := gitx.AddedPaths(root, tree, candidates)
+	if err != nil || len(added) == 0 {
+		return nil, false
+	}
+	names, err := gitx.UntrackedFiles(root)
+	if err != nil {
+		return nil, false
+	}
+	untracked := make(map[string]bool, len(names))
+	for _, name := range names {
+		untracked[name] = true
+	}
+	for _, candidate := range candidates {
+		paths := added[candidate]
+		if len(paths) > 0 && !slices.ContainsFunc(paths, func(name string) bool { return !untracked[name] }) {
+			return paths, candidate == working
+		}
+	}
+	return nil, false
+}
+
+// excludeFile is the checkout's info/exclude file, as git names it: in a
+// linked worktree .git is a file, and the exclude file is the main
+// repository's.
+func excludeFile(root string) string {
+	path, err := gitx.Run(root, "rev-parse", "--git-path", "info/exclude")
+	if err != nil || path == "" {
+		return "the repository's info/exclude file"
+	}
+	return report.Printable(path)
+}
+
+// them refers back to the files untrackedLeftOut named.
+func them(names []string) string {
+	if len(names) == 1 {
+		return "it"
+	}
+	return "them"
+}
+
+// stay says the files untrackedLeftOut named stay.
+func stay(names []string) string {
+	if len(names) == 1 {
+		return "it stays"
+	}
+	return "they stay"
 }
 
 // pendingProposal returns the newest proposed override for tree that waits
