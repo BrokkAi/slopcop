@@ -21,7 +21,7 @@ export const sidebar = [
       { label: 'GitHub Copilot CLI', slug: 'agents/copilot-cli' },
       { label: 'Grok and Kimi Code', slug: 'agents/grok-kimi' },
       { label: 'Other agents', slug: 'agents/other-agents' },
-      { label: 'Lovable, Bolt, and MCP', slug: 'agents/app-builders' },
+      { label: 'MCP reference', slug: 'agents/app-builders' },
       { label: 'The agent skill', slug: 'agents/skill' },
       { label: 'The Stop hook', slug: 'agents/stop-hook' },
       { label: 'Checking your setup', slug: 'agents/setup-check' },
