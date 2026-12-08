@@ -147,13 +147,26 @@ func (a *agent) opencodePrompt(ctx context.Context, p acp.PromptRequest) (acp.Pr
 func (a *agent) Initialize(ctx context.Context, p acp.InitializeRequest) (acp.InitializeResponse, error) {
 	a.record(fmt.Sprintf("pid=%d", os.Getpid()))
 	a.record("initialize")
-	// start-together stands for an adapter whose start takes a while: the
-	// test reads from the trace whether two such starts overlapped.
+	// start-together stands for an adapter whose start takes a while: it
+	// answers once another adapter has begun to initialize too, or after a
+	// second, and the test reads from the trace whether two starts
+	// overlapped. Waiting on the other start rather than a fixed delay keeps
+	// a slow process launch, as on Windows, from reading as one at a time.
 	if a.mode == "start-together" {
-		select {
-		case <-ctx.Done():
-			return acp.InitializeResponse{}, ctx.Err()
-		case <-time.After(150 * time.Millisecond):
+		deadline := time.After(time.Second)
+	wait:
+		for {
+			data, _ := os.ReadFile(a.trace)
+			if strings.Count(string(data), "initialize\n") >= 2 {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return acp.InitializeResponse{}, ctx.Err()
+			case <-deadline:
+				break wait
+			case <-time.After(5 * time.Millisecond):
+			}
 		}
 		a.record("initialized")
 	}
