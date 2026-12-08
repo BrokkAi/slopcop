@@ -837,7 +837,8 @@ func gateCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCheck, 
 	}
 	// The listing names the workspace the check runs in, which the change
 	// key is a hash of, whether or not that workspace tracks reviews.
-	setChangeLink(&prepared.request, firstWorkspaceID(client.Workspace, repository.listedIn), prepared.repoRoot, prepared.snapshot.Branch)
+	prepared.workspaceID = firstWorkspaceID(client.Workspace, repository.listedIn)
+	setChangeLink(&prepared.request, prepared.workspaceID, prepared.repoRoot, prepared.snapshot.Branch)
 	prepared.pullRequestsWarned = warnPullRequestChecksElsewhere(cmd, client, repository)
 	// Adding is not turning back on: a disabled repository stays the
 	// workspace's choice.
@@ -1440,6 +1441,9 @@ type preparedCheck struct {
 	workspace string
 	// choice is that workspace with where it came from.
 	choice workspaceChoice
+	// workspaceID is the id of the workspace the check runs in, once a
+	// repository listing or the choice names it; "" until then.
+	workspaceID string
 	// fingerprint names the check without its attribution, in that
 	// workspace, so the Stop hook can tell a check it already has the
 	// result of.

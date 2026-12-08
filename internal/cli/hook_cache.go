@@ -110,6 +110,9 @@ func (s *hookState) inWorkspace(workspace string) {
 // decides when it answers which of them to hand over, at the levels then in
 // force.
 func (s *hookState) completed(workspace, fingerprint string, response service.Response) {
+	if s.Workspace != workspace {
+		s.WorkspaceID = ""
+	}
 	s.Workspace, s.Active, s.Off = workspace, true, false
 	if fingerprint != s.Fingerprint {
 		s.Handed = false
@@ -162,6 +165,9 @@ func rememberCheck(prepared preparedCheck, response service.Response) {
 	path := hookStatePath(attributed.Harness, session, prepared.repoRoot)
 	state, _ := loadHookState(path)
 	state.completed(prepared.workspace, prepared.fingerprint, response)
+	if prepared.workspaceID != "" {
+		state.WorkspaceID = prepared.workspaceID
+	}
 	state.OmittedScope = omittedScopeDigest(prepared.omittedFiles)
 	saveHookState(path, state)
 }

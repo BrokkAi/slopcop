@@ -44,10 +44,11 @@ sidebar:
   ([Review tracking](#review-tracking)), and whether that branch is the
   default branch of `origin`, when your clone knows it (`origin/HEAD`). In a
   GitHub Actions run for a pull request of the checked repository, the pull
-  request number too, and the hash is of the branch the run's event names.
-  The branch name itself is not sent. On a detached HEAD no hash is sent,
-  except in such a pull request run, where the event names the branch, and
-  the pull request number is sent either way. The service keeps these with every check, whether or not your
+  request number too. The branch name itself is not sent. On a detached
+  HEAD, as such a run usually checks out, the hash is of the head branch the
+  run's event names when the pull request comes from a branch of the
+  repository itself, and no hash is sent for one from a fork or outside such
+  a run. The service keeps these with every check, whether or not your
   workspace tracks reviews, so it can count how many checks a change takes.
   Review findings are still sent only when the workspace tracks reviews.
 - **The bearer token** of the login.
