@@ -64,19 +64,20 @@ func TestProbeReportsEachAdapterAsItFinishes(t *testing.T) {
 	}
 }
 
-func TestProbeSerializesSharedAdapter(t *testing.T) {
+func TestProbeRunsSharedAdapterTogether(t *testing.T) {
 	root, _, _ := reviewRepo(t)
 	defer func(old time.Duration) { probeTimeout = old }(probeTimeout)
-	probeTimeout = 2 * time.Second
+	probeTimeout = 10 * time.Second
 	// The barrier adapter answers only once two prompts have reached it, so
-	// it can succeed only if terra and sol run at the same time.
+	// terra and sol succeed only if they run at the same time. The command is
+	// not npx, so no install gate holds either back.
 	trace := filepath.Join(t.TempDir(), "trace")
 	settings := Settings{Adapters: map[string][]string{
 		"codex": append(fakeAdapter("barrier", "gpt-6.1-terra", trace), "--fake-models=gpt-6.1-terra,gpt-6.1-sol"),
 	}}
 	got := Probe(context.Background(), root, filepath.Join(t.TempDir(), "probe"), []Family{Terra, Sol}, settings, nil)
-	if got[0].Available {
-		t.Fatalf("terra and sol overlapped on one adapter command: %+v", got)
+	if !got[0].Available || !got[1].Available {
+		t.Fatalf("terra and sol were not probed together on one adapter command: %+v", got)
 	}
 }
 

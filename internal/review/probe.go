@@ -32,9 +32,11 @@ var probeTimeout = 3 * time.Minute
 
 // Probe checks families without changing the configured review list.
 //
-// Families that share an adapter command are probed one after another, so a
-// first-run npx install of one package never overlaps itself; different
-// adapters are probed at the same time. done, when not nil, is called once per
+// Families are probed at the same time; the install gate in startRunner keeps
+// two first-run npx installs of one package apart. Copilot families are the
+// exception: they are probed one after another in the order given, because an
+// account that offers only Auto gives it to the first family that asks, and
+// that should be the one listed first. done, when not nil, is called once per
 // family as soon as its result is known, never concurrently.
 func Probe(ctx context.Context, root, logDir string, families []Family, settings Settings, done func(ProbeResult)) []ProbeResult {
 	results := make([]ProbeResult, len(families))
@@ -54,7 +56,7 @@ func Probe(ctx context.Context, root, logDir string, families []Family, settings
 		return results
 	}
 	var groups [][]int
-	byCommand := map[string]int{}
+	copilotGroup := -1
 	commands := make([][]string, len(families))
 	adapters := make([]string, len(families))
 	var copilot *copilotCatalog
@@ -69,14 +71,15 @@ func Probe(ctx context.Context, root, logDir string, families []Family, settings
 			copilot = newCopilotCatalog(argv)
 		}
 		commands[i] = argv
-		key := strings.Join(argv, "\x00")
-		g, ok := byCommand[key]
-		if !ok {
-			g = len(groups)
-			byCommand[key] = g
+		if adapters[i] != copilotAdapter {
+			groups = append(groups, []int{i})
+			continue
+		}
+		if copilotGroup < 0 {
+			copilotGroup = len(groups)
 			groups = append(groups, nil)
 		}
-		groups[g] = append(groups[g], i)
+		groups[copilotGroup] = append(groups[copilotGroup], i)
 	}
 	var wg sync.WaitGroup
 	for _, group := range groups {
