@@ -114,6 +114,11 @@ func (s *hookState) completed(workspace, fingerprint string, response service.Re
 		s.WorkspaceID = ""
 	}
 	s.Workspace, s.Active, s.Off = workspace, true, false
+	// The answer names the workspace the check ran in, which follows a
+	// login bound to another workspace since the session's last check.
+	if id := firstWorkspaceID(response.WorkspaceID); id != "" {
+		s.WorkspaceID = id
+	}
 	if fingerprint != s.Fingerprint {
 		s.Handed = false
 	}

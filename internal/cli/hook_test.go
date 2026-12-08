@@ -55,6 +55,8 @@ type fakeService struct {
 	lastAttribution *service.Attribution
 	// lastChangeKey is the change key the last check sent.
 	lastChangeKey string
+	// ranIn, when set, is the workspace every check answer says it ran in.
+	ranIn string
 }
 
 func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
@@ -95,7 +97,7 @@ func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
 			}
 			f.lastAttribution = body.Attribution
 			f.lastChangeKey = body.ChangeKey
-			response := service.Response{Status: service.StatusClean, BaseCommit: base, Applied: true, Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, Credits: f.credits}
+			response := service.Response{WorkspaceID: f.ranIn, Status: service.StatusClean, BaseCommit: base, Applied: true, Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, Credits: f.credits}
 			line := 1
 			for i, path := range f.findings {
 				word := ""
@@ -411,8 +413,19 @@ func TestHookChecksNameTheirChange(t *testing.T) {
 	writeFile(t, repo, "demo.go", "package demo // changed\n")
 	fake.lastChangeKey = ""
 	runTestHook(t, server.URL, stopPayload(repo, false))
-	if fake.checks != 2 || fake.lists != 1 || fake.lastChangeKey == "" {
+	if fake.checks != 2 || fake.lists != 1 || fake.lastChangeKey != review.ChangeKey(hookListedWorkspace, branch) {
 		t.Fatalf("checks = %d, lists = %d, change key = %q", fake.checks, fake.lists, fake.lastChangeKey)
+	}
+	// The login is bound to another workspace: the check that answers from
+	// there moves the next check's change key with it.
+	const moved = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"
+	fake.ranIn = moved
+	writeFile(t, repo, "demo.go", "package demo // moved\n")
+	runTestHook(t, server.URL, stopPayload(repo, false))
+	writeFile(t, repo, "demo.go", "package demo // moved again\n")
+	runTestHook(t, server.URL, stopPayload(repo, false))
+	if fake.checks != 4 || fake.lastChangeKey != review.ChangeKey(moved, branch) {
+		t.Fatalf("checks = %d, change key = %q, want the moved workspace's", fake.checks, fake.lastChangeKey)
 	}
 }
 
