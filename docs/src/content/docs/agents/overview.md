@@ -74,7 +74,7 @@ checkouts do not need another install. See the
    sent to local reviewers only in the default `both` mode. The hosted
    check is rule-based, with one exception: the similar-function check sends
    function source to an embedding provider and a model. See
-   [What leaves your machine](/account/privacy/).
+   [Data and privacy](/account/privacy/).
 4. The report comes back. New findings, on lines the change added or touched,
    fail the check. Findings already in the code are counted, never failed.
 5. The agent fixes the new findings and checks again, until none are left. A
@@ -99,9 +99,9 @@ Run by Claude Code, Codex or Pi, a check also sends which models wrote each chan
 file, read from the session's own record, so a finding can be traced to the
 model that wrote its line. For static attribution, the CLI reads only the model,
 effort, and file of each edit. The local review also reads the user's messages
-for intent; see [What leaves your machine](/account/privacy/). Run outside an
+for intent; see [Data and privacy](/account/privacy/). Run outside an
 agent, a check sends none of it. `slopcop --verbose` prints what it would send.
-See [What leaves your machine](/account/privacy/).
+See [Data and privacy](/account/privacy/).
 
 ## Per agent
 

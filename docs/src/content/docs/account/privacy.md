@@ -1,5 +1,5 @@
 ---
-title: What leaves your machine
+title: Data and privacy
 description: "Exactly what a slopcop check sends, what the service does with it, what it never does, and what an agent session adds."
 sidebar:
   order: 7

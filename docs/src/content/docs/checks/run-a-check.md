@@ -169,7 +169,7 @@ refused with HTTP 413 before the service could answer is reported as
 With the patch go the repository's URL (canonicalized from the `origin`
 remote), the base commit's full hash, the policy selection, and the `--fail-on`
 level. Run from a Claude Code or Codex session, a check also sends which models
-wrote each changed file. [What leaves your machine](/account/privacy/) lists
+wrote each changed file. [Data and privacy](/account/privacy/) lists
 every field.
 
 ## The base commit
