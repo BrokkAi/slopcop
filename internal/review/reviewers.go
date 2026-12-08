@@ -227,7 +227,7 @@ func (p *panel) ensurePatches() (string, error) {
 			p.patchErr = err
 			return
 		}
-		if _, err = gitx.ExportPerFilePatches(p.ctx, p.root, p.trees.base, p.trees.checked, dir, 8<<20, 128<<20); err != nil {
+		if _, err = gitx.ExportPerFilePatches(p.ctx, p.root, p.trees.base, p.trees.checked, dir, patchExportMaxFile, patchExportMaxTotal); err != nil {
 			_ = os.RemoveAll(dir)
 			p.patchErr = err
 			return
@@ -239,6 +239,13 @@ func (p *panel) ensurePatches() (string, error) {
 	}
 	return p.patchDir, nil
 }
+
+// patchExportMaxFile and patchExportMaxTotal bound the per-file patches
+// exported for the reviewers that read them.
+const (
+	patchExportMaxFile  = 8 << 20
+	patchExportMaxTotal = 128 << 20
+)
 
 // cleanupPatches removes the lazily exported patch directory if created.
 func (p *panel) cleanupPatches() {

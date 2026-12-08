@@ -341,6 +341,18 @@ still approved for push, such as after asking the agent to amend a commit
 message or squash commits, nor a review that a finding override made since its
 last check leaves a finding out of.
 
+After a merge, pull or rebase moves the base under a branch whose last review
+was clean, the next review reads only what changed since that review's
+snapshot: what the new base brought in, merge resolutions and edits since,
+and the whole diff of each file of the change that the new base also changed,
+so a merge that reverses a base change is seen. The
+reviewers are asked how those changes and the branch's change bear on each
+other, not to review the change again. `review.patchReuse` names that
+snapshot (`from`), the files read (`reviewed`) and the change's other files
+(`reused`). When what changed since is as large as the change itself, or the
+delta holds a binary file, or nothing changed since, the change is reviewed
+whole, as before.
+
 **What the review cost.** Each reviewer's `Usage:` line and the review's
 `Cost:` say what its model calls used and come to, mostly at API list prices.
 Claude Code, Codex, Grok and Antigravity logins can be a plan or an API key,
