@@ -125,6 +125,9 @@ slopcop init --no-hooks       # install only the skill
 slopcop init --remove-hooks   # remove SlopCop's hooks and nothing else
 ```
 
+To remove everything, skills and binary included, use
+[`slopcop uninstall`](/get-started/install/#uninstall).
+
 Ordinary checks do not reinstall a removed hook. The skill remains the way to
 check from other harnesses. `slopcop doctor` reports which hooks are
 installed; see [Checking your setup](/agents/setup-check/).

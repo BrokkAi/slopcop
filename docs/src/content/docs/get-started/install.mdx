@@ -246,3 +246,38 @@ yourself, use the channel you installed from:
 A check updates an existing agent skill copy to the one bundled in
 the new binary, and tells you which files changed. See
 [The agent skill](/agents/skill/).
+
+## Uninstall
+
+`slopcop uninstall` removes what SlopCop put on the machine. It lists what it
+will remove and asks first:
+
+1. the hooks and push gates `slopcop init` installed in each agent harness,
+   and hooks an earlier release wrote into the checkout you run it in
+2. the agent skills `slopcop init` installed. A skill with local edits, or one a
+   Git repository tracks, stays, and uninstall names it
+3. your stored logins, each revoked on its service first, and SlopCop's
+   configuration and cache folders
+4. the `slopcop` binary, through the tool that installed it
+
+| Channel | What uninstall runs |
+| --- | --- |
+| npm | `npm uninstall --global @brokkai/slopcop` |
+| pip | `<python> -m pip uninstall --yes brokk-slopcop`, with the Python that owns the install |
+| pipx, uv | `pipx uninstall brokk-slopcop`, `uv tool uninstall brokk-slopcop` |
+| One command, shell or PowerShell installer, release archive | deletes the binary |
+| npx, or a project's npm dependency | nothing: npm clears npx's cache, and the project removes its own dependency |
+
+When the shell installer's folder is left empty, the line it added to your
+shell profile to put that folder on `PATH` goes too. The PowerShell installer's
+user `Path` entry stays; uninstall names it. A binary that is not a release
+(a `go install` or your own build) stays where you put it.
+
+```console
+slopcop uninstall --dry-run       # list what would be removed
+slopcop uninstall --keep-binary   # remove the rest, keep slopcop installed
+```
+
+Without a terminal, as in an agent's shell, it needs `--yes`. Repositories
+on slopcop.com, and checks on pull requests, are not touched: remove those
+on the website.

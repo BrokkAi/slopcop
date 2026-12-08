@@ -407,7 +407,7 @@ func TestARunningBinaryIsMovedOutOfThePackageAndRestoredOnFailure(t *testing.T) 
 	executable := filepath.Join(t.TempDir(), "_bin", "slopcop.exe")
 	touch(t, executable)
 	aside := t.TempDir()
-	restore, err := moveAside(executable, aside)
+	_, restore, err := moveAside(executable, aside)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestARunningBinaryIsMovedOutOfThePackageAndRestoredOnFailure(t *testing.T) 
 
 	// An upgrade that wrote a new binary keeps it, and the next update
 	// clears the copy moved aside.
-	restore, err = moveAside(executable, aside)
+	_, restore, err = moveAside(executable, aside)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestARunningBinaryIsMovedOutOfThePackageAndRestoredOnFailure(t *testing.T) 
 	if data, _ := os.ReadFile(executable); string(data) != "new" {
 		t.Fatalf("binary = %q, want the upgrade's", data)
 	}
-	if _, err := moveAside(executable, aside); err != nil {
+	if _, _, err := moveAside(executable, aside); err != nil {
 		t.Fatal(err)
 	}
 	if moved, _ := filepath.Glob(filepath.Join(aside, asidePrefix+"*")); len(moved) != 1 {
@@ -447,7 +447,7 @@ func TestARunningBinaryIsMovedOutOfThePackageAndRestoredOnFailure(t *testing.T) 
 	// over for the next one.
 	touch(t, executable)
 	next := t.TempDir()
-	if _, err := moveAside(executable, filepath.Join(aside, "missing"), next); err != nil {
+	if _, _, err := moveAside(executable, filepath.Join(aside, "missing"), next); err != nil {
 		t.Fatal(err)
 	}
 	if moved, _ := filepath.Glob(filepath.Join(next, asidePrefix+"*")); len(moved) != 1 {
@@ -456,7 +456,7 @@ func TestARunningBinaryIsMovedOutOfThePackageAndRestoredOnFailure(t *testing.T) 
 
 	// With nowhere outside the package to go, it stays, and says so.
 	touch(t, executable)
-	if _, err := moveAside(executable, filepath.Join(aside, "missing")); err == nil {
+	if _, _, err := moveAside(executable, filepath.Join(aside, "missing")); err == nil {
 		t.Fatal("moveAside with nowhere to go succeeded")
 	}
 	if !isFile(executable) {

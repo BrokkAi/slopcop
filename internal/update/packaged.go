@@ -101,18 +101,9 @@ func PackageUpgrade(executable, tag string) ([]string, error) {
 	case NPMProject:
 		return nil, fmt.Errorf("this slopcop is a dependency of the project with %s, which pins its version. Upgrade it there: npm install @brokkai/slopcop@%s", executable, release)
 	case Pipx:
-		return toolUpgrade(executable, toolHome{
-			name: "pipx", env: "PIPX_HOME", query: []string{"pipx", "environment", "--value", "PIPX_HOME"},
-			home: func(venv string) (string, bool) {
-				venvs := filepath.Dir(venv)
-				return filepath.Dir(venvs), strings.EqualFold(filepath.Base(venvs), "venvs")
-			},
-		}, []string{"pipx", "upgrade", "brokk-slopcop"})
+		return toolUpgrade(executable, pipxHome, []string{"pipx", "upgrade", "brokk-slopcop"})
 	case UV:
-		return toolUpgrade(executable, toolHome{
-			name: "uv", env: "UV_TOOL_DIR", query: []string{"uv", "tool", "dir"},
-			home: func(venv string) (string, bool) { return filepath.Dir(venv), true },
-		}, []string{"uv", "tool", "upgrade", "brokk-slopcop"})
+		return toolUpgrade(executable, uvHome, []string{"uv", "tool", "upgrade", "brokk-slopcop"})
 	case Pip:
 		return pipUpgrade(executable, release)
 	default:
@@ -255,6 +246,53 @@ except Exception:
     pass
 print(json.dumps(found))`
 
+// pipScope is where the owning Python's pip installs, compared with site,
+// the site-packages folder that holds this copy.
+type pipScope int
+
+const (
+	// pipUser is the user site: pip needs --user to reach this copy.
+	pipUser pipScope = iota
+	// pipSite is the Python's own site-packages: pip needs --no-user.
+	pipSite
+	// pipElsewhere is a folder pip does not install into, as with pip install
+	// --target or $PYTHONPATH: pip would act on another copy.
+	pipElsewhere
+)
+
+// pipScopeOf asks python where its pip installs and places site in it.
+// configured names pip settings that send an install elsewhere, which an
+// install heeds and an uninstall does not. err says the Python could not be
+// asked.
+func pipScopeOf(python, site string) (scope pipScope, configured []string, err error) {
+	printed, err := probe([]string{python, "-c", installPathsScript})
+	var paths struct {
+		Site       []string `json:"site"`
+		User       string   `json:"user"`
+		Configured []string `json:"configured"`
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(printed), &paths)
+	}
+	if err != nil {
+		return pipElsewhere, nil, err
+	}
+	switch {
+	case paths.User != "" && sameDir(paths.User, site):
+		return pipUser, paths.Configured, nil
+	case slices.ContainsFunc(paths.Site, func(dir string) bool { return sameDir(dir, site) }):
+		return pipSite, paths.Configured, nil
+	default:
+		return pipElsewhere, paths.Configured, nil
+	}
+}
+
+// pipSitePackages is the site-packages folder that holds the pip-installed
+// binary at executable.
+func pipSitePackages(executable string) string {
+	return filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+}
+
 // pipUpgrade is the pip command that upgrades the copy at executable: the
 // owning Python's pip, with --user for the user site. The Python is asked
 // where it installs, and a copy anywhere else, such as one installed with
@@ -266,35 +304,27 @@ func pipUpgrade(executable, release string) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("cannot tell which Python owns %s. Upgrade with that Python: python -m pip install --upgrade %s", executable, pkg)
 	}
-	site := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
+	site := pipSitePackages(executable)
 	// What to run by hand when pip's own folders cannot be checked: replace
 	// the copy where it is.
 	inPlace := CommandLine([]string{python, "-m", "pip", "install", "--upgrade", "--no-user", "--target", site, pkg})
-	printed, err := probe([]string{python, "-c", installPathsScript})
-	var paths struct {
-		Site       []string `json:"site"`
-		User       string   `json:"user"`
-		Configured []string `json:"configured"`
-	}
-	if err == nil {
-		err = json.Unmarshal([]byte(printed), &paths)
-	}
+	scope, configured, err := pipScopeOf(python, site)
 	if err != nil {
 		return nil, fmt.Errorf("cannot ask %s where pip installs (%v), so slopcop does not run pip. Upgrade the copy at %s by hand: %s", python, err, executable, inPlace)
 	}
-	if len(paths.Configured) > 0 {
+	if len(configured) > 0 {
 		// pip's settings, not the command, would decide where it installs.
 		// The command by hand needs them cleared too: pip refuses --target
 		// beside a prefix.
-		return nil, fmt.Errorf("pip's settings (%s) choose where %s -m pip installs, so slopcop does not run it. Clear them, then upgrade the copy at %s by hand: %s", strings.Join(paths.Configured, ", "), python, executable, inPlace)
+		return nil, fmt.Errorf("pip's settings (%s) choose where %s -m pip installs, so slopcop does not run it. Clear them, then upgrade the copy at %s by hand: %s", strings.Join(configured, ", "), python, executable, inPlace)
 	}
 	argv := []string{python, "-m", "pip", "install", "--upgrade"}
-	switch {
-	case paths.User != "" && sameDir(paths.User, site):
+	switch scope {
+	case pipUser:
 		// Installed with --user: without it, a Python that may also write
 		// its own site-packages would upgrade a copy there.
 		argv = append(argv, "--user")
-	case slices.ContainsFunc(paths.Site, func(dir string) bool { return sameDir(dir, site) }):
+	case pipSite:
 		// --no-user overrides a user setting, and stops pip installing into
 		// the user site when site-packages is not writable: then it fails,
 		// and the command is named to run with the permissions it needs.
@@ -315,11 +345,33 @@ type toolHome struct {
 	home func(venv string) (string, bool)
 }
 
+// pipxHome finds the pipx home: <home>/venvs/brokk-slopcop.
+var pipxHome = toolHome{
+	name: "pipx", env: "PIPX_HOME", query: []string{"pipx", "environment", "--value", "PIPX_HOME"},
+	home: func(venv string) (string, bool) {
+		venvs := filepath.Dir(venv)
+		return filepath.Dir(venvs), strings.EqualFold(filepath.Base(venvs), "venvs")
+	},
+}
+
+// uvHome finds the uv tool directory: <dir>/brokk-slopcop.
+var uvHome = toolHome{
+	name: "uv", env: "UV_TOOL_DIR", query: []string{"uv", "tool", "dir"},
+	home: func(venv string) (string, bool) { return filepath.Dir(venv), true },
+}
+
 // toolUpgrade is argv when the pipx home or uv tool directory that holds the
 // binary at executable is the one the tool uses here. When it is another,
 // argv would upgrade a different copy, so the error names the command with
 // the binary's own home set instead.
 func toolUpgrade(executable string, tool toolHome, argv []string) ([]string, error) {
+	return toolCommand(executable, tool, argv, "Upgrade", "upgrade")
+}
+
+// toolCommand is argv when the tool home that holds the binary at executable
+// is the one the tool uses here, and otherwise an error naming argv with
+// that home set. verb, capitalized and not, says what argv does.
+func toolCommand(executable string, tool toolHome, argv []string, verb, does string) ([]string, error) {
 	venv := ""
 	for dir := filepath.Dir(executable); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
 		if strings.EqualFold(filepath.Base(dir), "brokk-slopcop") {
@@ -332,7 +384,7 @@ func toolUpgrade(executable string, tool toolHome, argv []string) ([]string, err
 		home, ok = tool.home(venv)
 	}
 	if !ok {
-		return nil, fmt.Errorf("cannot tell which %s home holds %s. Upgrade it with %s by hand: %s", tool.name, executable, tool.name, CommandLine(argv))
+		return nil, fmt.Errorf("cannot tell which %s home holds %s. %s it with %s by hand: %s", tool.name, executable, verb, tool.name, CommandLine(argv))
 	}
 	configured, err := probe(tool.query)
 	if err != nil || configured == "" {
@@ -341,8 +393,8 @@ func toolUpgrade(executable string, tool toolHome, argv []string) ([]string, err
 		configured = os.Getenv(tool.env)
 	}
 	if configured != "" && !sameDir(configured, home) {
-		return nil, fmt.Errorf("this slopcop is in the %s home %s, but %s here uses %s, so it would upgrade another copy. Upgrade it in its own home: %s",
-			tool.name, home, tool.name, configured, envCommandLine([]string{tool.env + "=" + home}, argv, runtime.GOOS))
+		return nil, fmt.Errorf("this slopcop is in the %s home %s, but %s here uses %s, so it would %s another copy. %s it in its own home: %s",
+			tool.name, home, tool.name, configured, does, verb, envCommandLine([]string{tool.env + "=" + home}, argv, runtime.GOOS))
 	}
 	return argv, nil
 }
@@ -371,18 +423,26 @@ const asidePrefix = ".slopcop-replaced-"
 // manager's environment. finish puts the binary back when the upgrade did
 // not succeed and left nothing in its place, and clears up.
 func ReleaseRunning(executable string) (env []string, finish func(upgraded bool), err error) {
+	env, _, finish, err = ReleaseRunningAside(executable)
+	return env, finish, err
+}
+
+// ReleaseRunningAside is ReleaseRunning that also names where the running
+// binary was moved, or "" where it stayed. An upgrade leaves that copy for
+// the next one to clear; an uninstall, which has no next run, names it.
+func ReleaseRunningAside(executable string) (env []string, aside string, finish func(upgraded bool), err error) {
 	if runtime.GOOS != "windows" {
-		return nil, func(bool) {}, nil
+		return nil, "", func(bool) {}, nil
 	}
-	restore, err := moveAside(executable, os.TempDir(), outsidePackage(executable))
+	aside, restore, err := moveAside(executable, os.TempDir(), outsidePackage(executable))
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	cleanup := func() {}
 	if ChannelOf(executable) == Pip {
 		env, cleanup = pipTempOnVolume(executable)
 	}
-	return env, func(upgraded bool) {
+	return env, aside, func(upgraded bool) {
 		if !upgraded {
 			restore()
 		}
@@ -437,7 +497,7 @@ func outsidePackage(executable string) string {
 // where it does not stop a package manager from removing the package's
 // directory. A rename fails across volumes, so after the temporary directory
 // comes one on the binary's own volume.
-func moveAside(executable string, dirs ...string) (func(), error) {
+func moveAside(executable string, dirs ...string) (string, func(), error) {
 	aside := ""
 	for _, dir := range dirs {
 		if dir == "" {
@@ -465,9 +525,9 @@ func moveAside(executable string, dirs ...string) (func(), error) {
 	}
 	if aside == "" {
 		// Beside itself it would still block the package's removal.
-		return nil, errors.New("no directory outside the package took it")
+		return "", nil, errors.New("no directory outside the package took it")
 	}
-	return func() {
+	return aside, func() {
 		if _, err := os.Lstat(executable); errors.Is(err, fs.ErrNotExist) {
 			_ = os.Rename(aside, executable)
 		}
