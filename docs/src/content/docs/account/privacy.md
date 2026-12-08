@@ -39,6 +39,20 @@ sidebar:
   read files from the checkout, or from a copy of it, so one may open any
   excluded file there for context.
 - **The policy selection** and the `--fail-on` level.
+- **Which change the check belongs to**: the same hash of your workspace id
+  and the name of the branch that was checked out that a tracked review sends
+  ([Review tracking](#review-tracking)), and whether that branch is the
+  default branch of `origin`, when your clone knows it (`origin/HEAD`). In a
+  GitHub Actions run for a pull request of the checked repository, the pull
+  request number too. The branch name itself is not sent. On a detached
+  HEAD, as such a run usually checks out, the hash is of the head branch the
+  run's event names when the pull request comes from a branch of the
+  repository itself, and no hash is sent for one from a fork or outside such
+  a run. The service keeps these with every check, whether or not your
+  workspace tracks reviews, so it can count how many checks a change takes.
+  It sends no review findings: those are sent only as
+  [Review tracking](#review-tracking) and
+  [shared review overrides](#shared-review-overrides) describe below.
 - **The bearer token** of the login.
 
 `slopcop --verbose` prints a summary of the request to stderr before it is
@@ -276,10 +290,9 @@ check:
   a random id of the review run, so the same report arriving twice is counted
   once.
 
-  These two items were added after review tracking itself. A workspace that
-  already tracks reviews starts sending them when its CLI is upgraded to a
-  release that has them; a workspace that does not track reviews still sends
-  nothing.
+  These two items were added after review tracking itself. Since then every
+  check also sends the change it belongs to, tracked or not
+  ([What the static half sends](#what-the-static-half-sends)).
 - **Findings a standing override left out:** each one's `rv-` id, the id of the
   override it matched, and whether it matched by text or by words; and the ids
   of the overrides the reviewers were told not to report. Their text is not sent.

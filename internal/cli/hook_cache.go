@@ -36,6 +36,15 @@ type hookState struct {
 	// sending again will not change. A check that completes turns it back
 	// on.
 	Off bool `json:"off,omitempty"`
+	// WorkspaceID is the id of the workspace a repository listing named for
+	// Workspace, so a later check in the session can name its change
+	// without listing the repositories again.
+	WorkspaceID string `json:"workspaceId,omitempty"`
+	// WorkspaceAt is when WorkspaceID was learned, in Unix nanoseconds, so
+	// a login bound to another workspace since is noticed.
+	WorkspaceAt int64 `json:"workspaceAt,omitempty"`
+	// WorkspaceService is the origin of the service WorkspaceID is of.
+	WorkspaceService string `json:"workspaceService,omitempty"`
 	// Fingerprint names the last check that completed in this session, by
 	// the hook or by hand; Status and Findings are its result.
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -96,8 +105,30 @@ func (s *hookState) namingService(serviceURL string, output hookOutput) hookOutp
 // What it knew of another workspace's repositories says nothing of this one.
 func (s *hookState) inWorkspace(workspace string) {
 	if s.Workspace != workspace {
-		s.Workspace, s.Active, s.Off = workspace, false, false
+		s.Workspace, s.Active, s.Off, s.WorkspaceID = workspace, false, false, ""
 	}
+}
+
+// learnWorkspace keeps id as the workspace's id on the service at
+// serviceURL, when it is one.
+func (s *hookState) learnWorkspace(serviceURL, id string) {
+	if id = firstWorkspaceID(id); id != "" {
+		s.WorkspaceID, s.WorkspaceAt, s.WorkspaceService = id, time.Now().UnixNano(), config.Origin(serviceURL)
+	}
+}
+
+// workspaceID is the id the session's checks on the service at serviceURL
+// name their change with: the one the check is asked to run in, else the
+// one the state learned of that service, unless the login has since been
+// bound to another workspace.
+func (s *hookState) workspaceID(serviceURL, chosen string) string {
+	if id := firstWorkspaceID(chosen); id != "" {
+		return id
+	}
+	if s.WorkspaceID == "" || s.WorkspaceService != config.Origin(serviceURL) || loginMovedAt().UnixNano() > s.WorkspaceAt {
+		return ""
+	}
+	return s.WorkspaceID
 }
 
 // completed records the result of a check in workspace. The repository is
@@ -106,6 +137,9 @@ func (s *hookState) inWorkspace(workspace string) {
 // decides when it answers which of them to hand over, at the levels then in
 // force.
 func (s *hookState) completed(workspace, fingerprint string, response service.Response) {
+	if s.Workspace != workspace {
+		s.WorkspaceID = ""
+	}
 	s.Workspace, s.Active, s.Off = workspace, true, false
 	if fingerprint != s.Fingerprint {
 		s.Handed = false
@@ -158,6 +192,8 @@ func rememberCheck(prepared preparedCheck, response service.Response) {
 	path := hookStatePath(attributed.Harness, session, prepared.repoRoot)
 	state, _ := loadHookState(path)
 	state.completed(prepared.workspace, prepared.fingerprint, response)
+	state.learnWorkspace(prepared.client.BaseURL, prepared.workspaceID)
+	state.learnWorkspace(prepared.client.BaseURL, response.WorkspaceID)
 	state.OmittedScope = omittedScopeDigest(prepared.omittedFiles)
 	saveHookState(path, state)
 }

@@ -371,6 +371,43 @@ func forgetWorkspaceNotices() {
 	}
 }
 
+// loginMovedPath is the file whose modification time says when this
+// machine last bound the login to another workspace.
+func loginMovedPath() (string, error) {
+	path, err := config.Path()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), "login-moved"), nil
+}
+
+// markLoginMoved records that the login was just bound to another
+// workspace, so a Stop hook stops keying checks by the workspace it knew.
+func markLoginMoved() {
+	path, err := loginMovedPath()
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return
+	}
+	_ = os.WriteFile(path, []byte(time.Now().UTC().Format(time.RFC3339Nano)+"\n"), 0o600)
+}
+
+// loginMovedAt is when this machine last bound the login to another
+// workspace, or the zero time.
+func loginMovedAt() time.Time {
+	path, err := loginMovedPath()
+	if err != nil {
+		return time.Time{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return info.ModTime()
+}
+
 // unmappedNotice is noticeUnmapped, a variable so tests about something
 // else do not have to answer its lookups.
 var unmappedNotice = noticeUnmapped

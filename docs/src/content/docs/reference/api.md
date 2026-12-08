@@ -36,8 +36,15 @@ the files it wrote. Run in a GitHub Actions pull request workflow, it carries a
 `workflow` object naming the pull request and its full head commit, such as
 `{"provider": "github_actions", "pullRequest": 12, "headCommit": "<40 hex>",
 "runId": 4242}` (`runId` optional); a wait by id sends the same pair as
-`workflowPullRequest` and `workflowHeadCommit`. The service
-rejects any other field.
+`workflowPullRequest` and `workflowHeadCommit`. Every check names the change
+it belongs to when it can: `changeKey`, a hash of the workspace id and the
+checked-out branch (32 lowercase hex digits, never the branch name; left out
+on a detached HEAD, unless a pull request run's event names a branch of the
+repository itself),
+`defaultBranch` when the clone knows `origin/HEAD`, and,
+in a pull request's GitHub Actions run, `pullRequestNumber`. A service from
+before these fields refuses them, and the CLI sends the check again without
+them. The service rejects any other field.
 
 The response carries `status`, `baseCommit`, `applied`, `summary`, `findings`
 (each with an `id` and `new`, `startColumn` and `endColumn` when the

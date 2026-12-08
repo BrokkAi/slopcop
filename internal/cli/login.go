@@ -87,6 +87,8 @@ Run slopcop init once to install the agent skills and user-level hooks.`,
 			if err != nil {
 				return err
 			}
+			// A new login may check in another workspace.
+			markLoginMoved()
 			fmt.Fprintf(cmd.OutOrStdout(), "slopcop: logged in to %s (%s)\n", target, path)
 			if current := config.Origin(cfg.DefaultService()); current != previous && !makeDefault {
 				fmt.Fprintf(cmd.ErrOrStderr(),

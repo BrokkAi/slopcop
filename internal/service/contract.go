@@ -82,6 +82,32 @@ type Request struct {
 	// refuses a request that carries it, and the check is then sent again
 	// without it.
 	Workflow *Workflow `json:"workflow,omitempty"`
+	// ChangeKey says which change the check belongs to: review.ChangeKey of
+	// the check's workspace and the branch that was checked out, a hash that
+	// never carries the branch's name. Empty on a detached HEAD. The service
+	// keeps it with every check, whether or not the workspace tracks
+	// reviews. Advisory, like Attribution: a malformed one is dropped. A
+	// service from before it refuses a request that carries it, and the
+	// check is then sent again without it, PullRequestNumber and
+	// DefaultBranch.
+	ChangeKey string `json:"changeKey,omitempty"`
+	// PullRequestNumber is the pull request the check runs for, known only
+	// in a GitHub Actions run of a pull request of the checked repository.
+	PullRequestNumber int `json:"pullRequestNumber,omitempty"`
+	// DefaultBranch says whether the checked-out branch is origin's default
+	// branch, so the check is of a direct push. Nil when either is unknown.
+	DefaultBranch *bool `json:"defaultBranch,omitempty"`
+}
+
+// HasChangeLink says the request names any part of the change it belongs to.
+func (r Request) HasChangeLink() bool {
+	return r.ChangeKey != "" || r.PullRequestNumber != 0 || r.DefaultBranch != nil
+}
+
+// DropChangeLink takes the change link out of the request, for a service
+// from before it.
+func (r *Request) DropChangeLink() {
+	r.ChangeKey, r.PullRequestNumber, r.DefaultBranch = "", 0, nil
 }
 
 // WorkflowGitHubActions is the only Workflow.Provider the service knows.

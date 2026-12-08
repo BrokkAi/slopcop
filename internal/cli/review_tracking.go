@@ -62,6 +62,30 @@ func pullRequestOfCheck(path, repoURL string) (number int, headBranch string) {
 	return event.number, event.headBranch
 }
 
+// setChangeLink names, on a check request, the change the check belongs to,
+// the same way a review report does (reportReview): a hash of the check's
+// workspace and the branch, and the pull request in its own CI run. Actions
+// checks a pull request out detached, so there the branch is the one the
+// event names. It says whether the branch is origin's default branch only
+// when this clone knows origin/HEAD. workspace is the id the check runs in;
+// without it, or on a detached HEAD, no key is sent.
+func setChangeLink(request *service.Request, workspace, root, branch string) {
+	request.DropChangeLink()
+	var headBranch string
+	request.PullRequestNumber, headBranch = pullRequestOfCheck(os.Getenv("GITHUB_EVENT_PATH"), request.RepoURL)
+	if branch == "" {
+		branch = headBranch
+	}
+	request.ChangeKey = review.ChangeKey(workspace, branch)
+	if request.ChangeKey == "" {
+		return
+	}
+	if head, ok := strings.CutPrefix(gitx.OriginHead(root), "origin/"); ok && head != "" {
+		onDefault := head == branch
+		request.DefaultBranch = &onDefault
+	}
+}
+
 // pullRequestEvent is what a workflow event payload says of the checked
 // repository's pull request.
 type pullRequestEvent struct {

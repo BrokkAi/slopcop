@@ -310,6 +310,7 @@ another workspace once, pass --workspace to that command instead.`,
 				return serviceFailure(cmd, err)
 			}
 			forgetWorkspaceNotices()
+			markLoginMoved()
 			workspace.Current = true
 			if format == "json" {
 				return writeJSON(cmd.OutOrStdout(), struct {
