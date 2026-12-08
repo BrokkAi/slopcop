@@ -52,6 +52,9 @@ func TestMain(m *testing.M) {
 	// Tests print the same remedies on every OS; the Windows shell note has
 	// its own test.
 	separateShellLogins = func() bool { return false }
+	// A CI run's own pull request event names this repository, as the
+	// tests' checkouts do; a test that wants one writes its own.
+	_ = os.Unsetenv("GITHUB_EVENT_PATH")
 	// Tests reach no remote; one about an origin with no branch says so.
 	originHasNoBranches = func(context.Context, string) bool { return false }
 	code := m.Run()
