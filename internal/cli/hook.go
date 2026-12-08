@@ -338,6 +338,7 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 		if err != nil {
 			return hookFailure(err, state), false
 		}
+		state.WorkspaceID = repository.listedIn
 		switch {
 		case repository.Active:
 		case repository.State == statusNotAdded:
@@ -350,6 +351,8 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 			return "", false
 		}
 	}
+	// The hook's check names its change as a check by hand does.
+	setChangeLink(&prepared.request, firstWorkspaceID(prepared.client.Workspace, state.WorkspaceID), prepared.repoRoot, prepared.snapshot.Branch)
 	response, err := sendCheck(ctx, prepared.client, &prepared.request, nil)
 	if err != nil {
 		return hookFailure(err, state), false

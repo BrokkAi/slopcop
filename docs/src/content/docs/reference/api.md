@@ -39,7 +39,8 @@ the files it wrote. Run in a GitHub Actions pull request workflow, it carries a
 `workflowPullRequest` and `workflowHeadCommit`. Every check names the change
 it belongs to when it can: `changeKey`, a hash of the workspace id and the
 checked-out branch (32 lowercase hex digits, never the branch name; left out
-on a detached HEAD), `defaultBranch` when the clone knows `origin/HEAD`, and,
+on a detached HEAD, unless a pull request run's event names the branch),
+`defaultBranch` when the clone knows `origin/HEAD`, and,
 in a pull request's GitHub Actions run, `pullRequestNumber`. A service from
 before these fields refuses them, and the CLI sends the check again without
 them. The service rejects any other field.

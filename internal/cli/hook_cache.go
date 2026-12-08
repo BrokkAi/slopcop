@@ -36,6 +36,10 @@ type hookState struct {
 	// sending again will not change. A check that completes turns it back
 	// on.
 	Off bool `json:"off,omitempty"`
+	// WorkspaceID is the id of the workspace a repository listing named for
+	// Workspace, so a later check in the session can name its change
+	// without listing the repositories again.
+	WorkspaceID string `json:"workspaceId,omitempty"`
 	// Fingerprint names the last check that completed in this session, by
 	// the hook or by hand; Status and Findings are its result.
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -96,7 +100,7 @@ func (s *hookState) namingService(serviceURL string, output hookOutput) hookOutp
 // What it knew of another workspace's repositories says nothing of this one.
 func (s *hookState) inWorkspace(workspace string) {
 	if s.Workspace != workspace {
-		s.Workspace, s.Active, s.Off = workspace, false, false
+		s.Workspace, s.Active, s.Off, s.WorkspaceID = workspace, false, false, ""
 	}
 }
 

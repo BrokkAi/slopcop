@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/BrokkAi/slopcop/internal/attribution"
+	"github.com/BrokkAi/slopcop/internal/review"
 	"github.com/BrokkAi/slopcop/internal/service"
 )
 
@@ -52,6 +53,8 @@ type fakeService struct {
 	credits *service.Credits
 	// lastAttribution is the attribution the last check sent.
 	lastAttribution *service.Attribution
+	// lastChangeKey is the change key the last check sent.
+	lastChangeKey string
 }
 
 func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
@@ -75,7 +78,7 @@ func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
 		switch r.URL.Path {
 		case "/v1/repositories":
 			f.lists++
-			listed := service.RepositoryList{}
+			listed := service.RepositoryList{WorkspaceID: hookListedWorkspace}
 			for _, name := range f.active {
 				listed.Repositories = append(listed.Repositories, service.Repository{ID: name, Provider: "github", FullName: name, Enabled: true, Active: true})
 			}
@@ -91,6 +94,7 @@ func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
 				f.adds++
 			}
 			f.lastAttribution = body.Attribution
+			f.lastChangeKey = body.ChangeKey
 			response := service.Response{Status: service.StatusClean, BaseCommit: base, Applied: true, Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, Credits: f.credits}
 			line := 1
 			for i, path := range f.findings {
@@ -384,6 +388,31 @@ func TestHookRunsInTheWorkspaceACheckByHandWould(t *testing.T) {
 		if got != workspace {
 			t.Fatalf("workspaces = %v, want every request in %s", fake.workspaces, workspace)
 		}
+	}
+}
+
+// hookListedWorkspace is the workspace the fake service's listing names.
+const hookListedWorkspace = "0b7e2c4d-1a2b-4c3d-8e9f-a0b1c2d3e4f5"
+
+func TestHookChecksNameTheirChange(t *testing.T) {
+	isolateHook(t)
+	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+	writeFile(t, repo, "demo.go", "package demo\n")
+	writeSessionEdits(t, repo, "demo.go")
+	fake := &fakeService{active: []string{"BrokkAi/slopcop"}}
+	server := fake.start(t, repo)
+
+	runTestHook(t, server.URL, stopPayload(repo, false))
+	branch := runGit(t, repo, "rev-parse", "--abbrev-ref", "HEAD")
+	if want := review.ChangeKey(hookListedWorkspace, branch); fake.checks != 1 || want == "" || fake.lastChangeKey != want {
+		t.Fatalf("checks = %d, change key = %q, want %q", fake.checks, fake.lastChangeKey, want)
+	}
+	// A later check in the session names it without listing again.
+	writeFile(t, repo, "demo.go", "package demo // changed\n")
+	fake.lastChangeKey = ""
+	runTestHook(t, server.URL, stopPayload(repo, false))
+	if fake.checks != 2 || fake.lists != 1 || fake.lastChangeKey == "" {
+		t.Fatalf("checks = %d, lists = %d, change key = %q", fake.checks, fake.lists, fake.lastChangeKey)
 	}
 }
 
