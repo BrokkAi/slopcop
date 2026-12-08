@@ -57,6 +57,9 @@ type fakeService struct {
 	lastChangeKey string
 	// ranIn, when set, is the workspace every check answer says it ran in.
 	ranIn string
+	// listedIn, when set, is the workspace the listing names in place of
+	// hookListedWorkspace.
+	listedIn string
 }
 
 func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
@@ -81,6 +84,9 @@ func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
 		case "/v1/repositories":
 			f.lists++
 			listed := service.RepositoryList{WorkspaceID: hookListedWorkspace}
+			if f.listedIn != "" {
+				listed.WorkspaceID = f.listedIn
+			}
 			for _, name := range f.active {
 				listed.Repositories = append(listed.Repositories, service.Repository{ID: name, Provider: "github", FullName: name, Enabled: true, Active: true})
 			}
@@ -426,6 +432,17 @@ func TestHookChecksNameTheirChange(t *testing.T) {
 	runTestHook(t, server.URL, stopPayload(repo, false))
 	if fake.checks != 4 || fake.lastChangeKey != review.ChangeKey(moved, branch) {
 		t.Fatalf("checks = %d, change key = %q, want the moved workspace's", fake.checks, fake.lastChangeKey)
+	}
+	// Bound by hand on this machine, the very next check lists again and
+	// names the workspace it now runs in.
+	const rebound = "9e8d7c6b-5a4f-4e3d-9c2b-1a0f9e8d7c6b"
+	fake.ranIn, fake.listedIn = "", rebound
+	markLoginMoved()
+	lists := fake.lists
+	writeFile(t, repo, "demo.go", "package demo // rebound\n")
+	runTestHook(t, server.URL, stopPayload(repo, false))
+	if fake.checks != 5 || fake.lists != lists+1 || fake.lastChangeKey != review.ChangeKey(rebound, branch) {
+		t.Fatalf("checks = %d, lists = %d, change key = %q, want the rebound workspace's", fake.checks, fake.lists, fake.lastChangeKey)
 	}
 }
 

@@ -40,6 +40,9 @@ type hookState struct {
 	// Workspace, so a later check in the session can name its change
 	// without listing the repositories again.
 	WorkspaceID string `json:"workspaceId,omitempty"`
+	// WorkspaceAt is when WorkspaceID was learned, in Unix nanoseconds, so
+	// a login bound to another workspace since is noticed.
+	WorkspaceAt int64 `json:"workspaceAt,omitempty"`
 	// Fingerprint names the last check that completed in this session, by
 	// the hook or by hand; Status and Findings are its result.
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -104,6 +107,26 @@ func (s *hookState) inWorkspace(workspace string) {
 	}
 }
 
+// learnWorkspace keeps id as the workspace's id, when it is one.
+func (s *hookState) learnWorkspace(id string) {
+	if id = firstWorkspaceID(id); id != "" {
+		s.WorkspaceID, s.WorkspaceAt = id, time.Now().UnixNano()
+	}
+}
+
+// workspaceID is the id the session's checks name their change with: the
+// one the check is asked to run in, else the one the state learned, unless
+// the login has since been bound to another workspace.
+func (s *hookState) workspaceID(chosen string) string {
+	if id := firstWorkspaceID(chosen); id != "" {
+		return id
+	}
+	if s.WorkspaceID == "" || loginMovedAt().UnixNano() > s.WorkspaceAt {
+		return ""
+	}
+	return s.WorkspaceID
+}
+
 // completed records the result of a check in workspace. The repository is
 // evidently checked there, and findings already handed over for the same
 // tree are not handed over again. Every new finding is kept; the hook
@@ -116,9 +139,7 @@ func (s *hookState) completed(workspace, fingerprint string, response service.Re
 	s.Workspace, s.Active, s.Off = workspace, true, false
 	// The answer names the workspace the check ran in, which follows a
 	// login bound to another workspace since the session's last check.
-	if id := firstWorkspaceID(response.WorkspaceID); id != "" {
-		s.WorkspaceID = id
-	}
+	s.learnWorkspace(response.WorkspaceID)
 	if fingerprint != s.Fingerprint {
 		s.Handed = false
 	}
@@ -170,9 +191,7 @@ func rememberCheck(prepared preparedCheck, response service.Response) {
 	path := hookStatePath(attributed.Harness, session, prepared.repoRoot)
 	state, _ := loadHookState(path)
 	state.completed(prepared.workspace, prepared.fingerprint, response)
-	if prepared.workspaceID != "" {
-		state.WorkspaceID = prepared.workspaceID
-	}
+	state.learnWorkspace(prepared.workspaceID)
 	state.OmittedScope = omittedScopeDigest(prepared.omittedFiles)
 	saveHookState(path, state)
 }

@@ -333,15 +333,15 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 		}
 		return hookFailure(err, state), false
 	}
-	// A session whose state does not yet know the workspace's id, such as
-	// one saved by an earlier version, lists the repositories once more so
-	// its checks can name their change.
-	if !state.Active || firstWorkspaceID(prepared.client.Workspace, state.WorkspaceID) == "" {
+	// A session whose state does not know the workspace's id, as saved by an
+	// earlier version or before the login was bound to another workspace,
+	// lists the repositories again so its checks name the right change.
+	if !state.Active || state.workspaceID(prepared.client.Workspace) == "" {
 		repository, err := repositoryStatus(ctx, prepared.client, prepared.request.RepoURL)
 		if err != nil {
 			return hookFailure(err, state), false
 		}
-		state.WorkspaceID = repository.listedIn
+		state.learnWorkspace(repository.listedIn)
 		switch {
 		case repository.Active:
 		case repository.State == statusNotAdded:
@@ -355,7 +355,7 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 		}
 	}
 	// The hook's check names its change as a check by hand does.
-	setChangeLink(&prepared.request, firstWorkspaceID(prepared.client.Workspace, state.WorkspaceID), prepared.repoRoot, prepared.snapshot.Branch)
+	setChangeLink(&prepared.request, state.workspaceID(prepared.client.Workspace), prepared.repoRoot, prepared.snapshot.Branch)
 	response, err := sendCheck(ctx, prepared.client, &prepared.request, nil)
 	if err != nil {
 		return hookFailure(err, state), false
