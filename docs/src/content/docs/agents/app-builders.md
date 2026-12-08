@@ -1,6 +1,6 @@
 ---
-title: Lovable, Bolt, and MCP clients
-description: "Connect the agent inside an app builder such as Lovable or Bolt to SlopCop's hosted MCP server, with an agent token, and the instructions that make it check every change."
+title: MCP reference
+description: "SlopCop's hosted MCP server and its tools: connect Lovable, Bolt, or any agent with no shell, with an agent token, and the instructions that make it check every change."
 sidebar:
   order: 5
 ---

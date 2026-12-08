@@ -63,7 +63,7 @@ and adapt.
 
 An agent that cannot run a command, such as the ones inside Lovable and Bolt,
 checks over SlopCop's hosted MCP server instead. See
-[Lovable, Bolt, and MCP clients](/agents/app-builders/).
+[MCP reference](/agents/app-builders/).
 
 ## Signing in for an agent
 

@@ -112,5 +112,5 @@ See [What leaves your machine](/account/privacy/).
 - [Pi](/agents/pi/): the skill, and the models the session file records; no
   Stop hook.
 - [Other agents](/agents/other-agents/): opencode, and anything with a shell.
-- [Lovable, Bolt, and MCP clients](/agents/app-builders/): agents with no
-  shell, which check over SlopCop's hosted MCP server.
+- [MCP reference](/agents/app-builders/): Lovable, Bolt, and other agents
+  with no shell, which check over SlopCop's hosted MCP server.

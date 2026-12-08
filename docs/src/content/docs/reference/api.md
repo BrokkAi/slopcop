@@ -134,7 +134,7 @@ shared overrides: nothing was stored, and the override stays in the clone.
 dictionary routes as [Model Context Protocol](https://modelcontextprotocol.io)
 tools, plus an `audit` tool that plans an audit in the service, over
 streamable HTTP with no session, for agents that cannot run the CLI. It takes
-the same bearer token. See [Lovable, Bolt, and MCP clients](/agents/app-builders/).
+the same bearer token. See the [MCP reference](/agents/app-builders/).
 
 ## Account
 
