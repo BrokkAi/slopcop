@@ -236,3 +236,18 @@ func replayLog(path string) ([]string, error) {
 	}
 	return turns, nil
 }
+
+// LastCheckedTree is the tree the latest check of any mode judged in the
+// checkout at root, "" when none ran or the note cannot be read. Like
+// LastRecord it takes no lock.
+func LastCheckedTree(root string) string {
+	gitDir, err := gitx.Run(root, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return ""
+	}
+	note, err := checkedIn(filepath.Join(gitDir, "slopcop"))
+	if err != nil || note == nil {
+		return ""
+	}
+	return note.Tree
+}

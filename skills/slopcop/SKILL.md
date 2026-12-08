@@ -997,7 +997,9 @@ read `$f`, and `grep refs/slopcop /tmp/out.txt` is not. Naming `git push` or `sl
 Node edit script that starts no process, whether it comes from a heredoc or a file the command writes with
 `cat > edit.py <<'EOF'` just before running it.
 After checking a dirty tree, commit exactly that state,
-including untracked files, before pushing. The gate judges a whole command
+including untracked files, before pushing. To leave an untracked file out, remove it
+or add it to the file `git rev-parse --git-path info/exclude` names, then check again; a passing check lists the
+untracked files it approved. The gate judges a whole command
 line before any of it runs. It lets `slopcop override --reason "..." && git push`
 through when the latest review is of HEAD's tree, so commit the reviewed state
 first. It refuses the override joined by `;` or a newline (the push would run

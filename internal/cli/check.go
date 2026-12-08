@@ -696,6 +696,11 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may not be pushed yet: %s.\n", tree, reason)
 		}
+		if reportOptions.Approved || keptApproval {
+			if notice := untrackedApprovedNotice(prepared.repoRoot, prepared.snapshot.Untracked); notice != "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), notice)
+			}
+		}
 	}
 	// In every format, since an agent reads json and pushes on approved.
 	if reportOptions.Approved && advisory > 0 && agenthooks.GateInstalled(prepared.repoRoot) {
@@ -1845,17 +1850,37 @@ func withheldSecretsNotice(withheld []string) string {
 	if len(withheld) == 0 {
 		return ""
 	}
+	return fmt.Sprintf("slopcop: left %d uncommitted file(s) that look like they hold credentials out of the upload and the reviewed diff: %s. Reviewers that work in your checkout can still open them. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), fileNames(withheld))
+}
+
+// fileNames names files for a message: the first five, then how many more.
+func fileNames(names []string) string {
 	const shown = 5
-	names := withheld
-	more := ""
 	if len(names) > shown {
-		names, more = names[:shown], fmt.Sprintf(" and %d more", len(withheld)-shown)
+		return allFileNames(names[:shown]) + fmt.Sprintf(" and %d more", len(names)-shown)
 	}
+	return allFileNames(names)
+}
+
+// allFileNames names every one of files for a message, where each one is a
+// file to act on.
+func allFileNames(names []string) string {
 	printable := make([]string, len(names))
 	for i, name := range names {
 		printable[i] = report.Printable(name)
 	}
-	return fmt.Sprintf("slopcop: left %d uncommitted file(s) that look like they hold credentials out of the upload and the reviewed diff: %s%s. Reviewers that work in your checkout can still open them. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), strings.Join(printable, ", "), more)
+	return strings.Join(printable, ", ")
+}
+
+// untrackedApprovedNotice warns that an approved tree holds untracked
+// files, those the snapshot found untracked when it captured the tree. The
+// approval names exactly the tree it saw, so the push gate accepts only a
+// commit that includes them (#384).
+func untrackedApprovedNotice(root string, untracked []string) string {
+	if len(untracked) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("slopcop: the approved tree holds %d untracked file(s): %s. The push gate accepts only a commit that includes them; to leave them out, remove them or add them to %s, then check again.", len(untracked), allFileNames(untracked), excludeFile(root))
 }
 
 // includeOverExclude wraps exclude so that it keeps no changed path that
@@ -2250,6 +2275,12 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 	}
 	if format == report.FormatHuman && agenthooks.GateInstalled(prepared.repoRoot) {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: tree %s may be pushed: every changed file is excluded from checks.\n", shortSHA(prepared.snapshot.Tree))
+	}
+	// In every format, since an agent reads json and commits what it approved.
+	if agenthooks.GateInstalled(prepared.repoRoot) {
+		if notice := untrackedApprovedNotice(prepared.repoRoot, prepared.snapshot.Untracked); notice != "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), notice)
+		}
 	}
 	return silentExit{service.ExitClean}
 }

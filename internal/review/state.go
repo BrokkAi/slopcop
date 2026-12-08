@@ -740,6 +740,16 @@ func refExists(root, ref string) (bool, error) {
 	return found == ref, nil
 }
 
+// ApprovedTrees lists the trees with an approval ref in the repository at
+// root.
+func ApprovedTrees(root string) ([]string, error) {
+	out, err := gitx.Run(root, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/slopcop/reviewed/")
+	if err != nil || out == "" {
+		return nil, err
+	}
+	return strings.Split(out, "\n"), nil
+}
+
 // Reviewed reports whether the exact tree has an approval ref.
 func Reviewed(root, tree string) (bool, error) {
 	return refExists(root, "refs/slopcop/reviewed/"+tree)
