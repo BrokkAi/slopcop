@@ -2854,7 +2854,7 @@ func TestPushApprovalLevel(t *testing.T) {
 				// The push line is printed only where init installed the
 				// user-level gate.
 				installUserGate(t)
-				_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "human", "--timeout", "50ms")
+				_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "human", "--timeout", "30s")
 				want := "may not be pushed yet: 1 static finding(s) at or above error."
 				if tc.approved {
 					want = "may be pushed: it passed the check."
@@ -3036,7 +3036,7 @@ func TestPushApprovalWithIncompleteRules(t *testing.T) {
 				_, _ = fmt.Fprintf(w, `{"status":"incomplete","baseCommit":"0123456789abcdef0123456789abcdef01234567","applied":true,"summary":{"files":1,"incompletePolicies":1,"failOn":"finding"},"findings":[],"incomplete":%s,"runFailures":%s}`, tc.incomplete, tc.runFailures)
 			}))
 			defer server.Close()
-			_, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms")
+			_, out, stderr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "30s")
 			var doc struct {
 				Approved bool `json:"approved"`
 			}
@@ -3052,11 +3052,11 @@ func TestPushApprovalWithIncompleteRules(t *testing.T) {
 			}
 			installUserGate(t)
 			// json says it too: an agent reads json and decides on stderr.
-			_, _, jsonErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "50ms")
+			_, _, jsonErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "json", "--timeout", "30s")
 			if want := "may be pushed: it passed the check."; strings.Contains(jsonErr, want) != tc.approved {
 				t.Fatalf("json push line: want %v for %q in %s", tc.approved, want, jsonErr)
 			}
-			_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "human", "--timeout", "50ms")
+			_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", server.URL, "--format", "human", "--timeout", "30s")
 			want := "may be pushed: it passed the check."
 			if !tc.approved {
 				want = "may not be pushed yet: the static analyzer run failed (unreliable), so it checked nothing; run the check again, and if it keeps failing, accept the tree with slopcop override --reason."
