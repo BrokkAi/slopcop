@@ -2418,6 +2418,11 @@ type reviewJSON struct {
 	Error string `json:"error"`
 	// Reused is the local review's Reused field.
 	Reused bool `json:"reused"`
+	// PatchReuse is set after the base moved under a branch whose last review
+	// was clean: the reviewers read only what changed since that review's
+	// snapshot (reviewed), and the change's other files are as it read them
+	// (reused).
+	PatchReuse *review.PatchReuse `json:"patchReuse,omitempty"`
 	// Cost adds up the reviewers' cost fields: what this review's model
 	// calls cost. It is left out when no reviewer was prompted, as in a
 	// reused review.
@@ -2450,7 +2455,7 @@ func reviewValue(v *review.Verdict) *reviewJSON {
 	if v == nil {
 		return nil
 	}
-	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: []reviewerJSON{}, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused, Cost: v.Cost()}
+	result := &reviewJSON{Status: v.Status, BaseTree: v.Capture.BaseTree, Tree: v.Capture.Tree, DiffTree: v.Capture.DiffTree, IntentSource: v.IntentSource, LogDir: v.LogDir, Reviewers: []reviewerJSON{}, Findings: v.Findings(), Overridden: v.Overridden, ShownOverrides: v.PromptOverrides, Convergence: v.Convergence, Incomplete: v.Incomplete, Error: v.Error, Reused: v.Reused, PatchReuse: v.PatchReuse, Cost: v.Cost()}
 	// A reused review ran nothing in this check: the times it keeps are the
 	// run it reuses.
 	if !v.Reused {
@@ -2857,7 +2862,12 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 	if v.LogDir != "" {
 		fmt.Fprintf(w, "  Logs: %s\n", printable(v.LogDir))
 	}
-	if v.Reused {
+	switch {
+	case v.PatchReuse != nil && v.Reused:
+		fmt.Fprintf(w, "  Reused previous review, which read what changed since the clean review of %s\n", printable(v.PatchReuse.From))
+	case v.PatchReuse != nil:
+		fmt.Fprintf(w, "  Reviewed what changed since the clean review of %s (%d files); the other %d files of the change are as it read them\n", printable(v.PatchReuse.From), len(v.PatchReuse.Reviewed), len(v.PatchReuse.Reused))
+	case v.Reused:
 		fmt.Fprintln(w, "  Reused previous review")
 	}
 }
