@@ -395,12 +395,23 @@ func markLoginMoved() {
 }
 
 // loginMovedAt is when this machine last bound the login to another
-// workspace, or the zero time.
+// workspace, or the zero time. It reads the time markLoginMoved wrote, not
+// the file's modification time: Linux stamps that from a coarse clock that
+// can trail time.Now by milliseconds, so a bind right after a check would
+// read as older than the check.
 func loginMovedAt() time.Time {
 	path, err := loginMovedPath()
 	if err != nil {
 		return time.Time{}
 	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}
+	}
+	if at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data))); err == nil {
+		return at
+	}
+	// A marker whose time cannot be read still says the login moved.
 	info, err := os.Stat(path)
 	if err != nil {
 		return time.Time{}
