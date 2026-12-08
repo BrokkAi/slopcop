@@ -423,18 +423,26 @@ const asidePrefix = ".slopcop-replaced-"
 // manager's environment. finish puts the binary back when the upgrade did
 // not succeed and left nothing in its place, and clears up.
 func ReleaseRunning(executable string) (env []string, finish func(upgraded bool), err error) {
+	env, _, finish, err = ReleaseRunningAside(executable)
+	return env, finish, err
+}
+
+// ReleaseRunningAside is ReleaseRunning that also names where the running
+// binary was moved, or "" where it stayed. An upgrade leaves that copy for
+// the next one to clear; an uninstall, which has no next run, names it.
+func ReleaseRunningAside(executable string) (env []string, aside string, finish func(upgraded bool), err error) {
 	if runtime.GOOS != "windows" {
-		return nil, func(bool) {}, nil
+		return nil, "", func(bool) {}, nil
 	}
-	restore, err := moveAside(executable, os.TempDir(), outsidePackage(executable))
+	aside, restore, err := moveAside(executable, os.TempDir(), outsidePackage(executable))
 	if err != nil {
-		return nil, nil, err
+		return nil, "", nil, err
 	}
 	cleanup := func() {}
 	if ChannelOf(executable) == Pip {
 		env, cleanup = pipTempOnVolume(executable)
 	}
-	return env, func(upgraded bool) {
+	return env, aside, func(upgraded bool) {
 		if !upgraded {
 			restore()
 		}
@@ -489,7 +497,7 @@ func outsidePackage(executable string) string {
 // where it does not stop a package manager from removing the package's
 // directory. A rename fails across volumes, so after the temporary directory
 // comes one on the binary's own volume.
-func moveAside(executable string, dirs ...string) (func(), error) {
+func moveAside(executable string, dirs ...string) (string, func(), error) {
 	aside := ""
 	for _, dir := range dirs {
 		if dir == "" {
@@ -517,9 +525,9 @@ func moveAside(executable string, dirs ...string) (func(), error) {
 	}
 	if aside == "" {
 		// Beside itself it would still block the package's removal.
-		return nil, errors.New("no directory outside the package took it")
+		return "", nil, errors.New("no directory outside the package took it")
 	}
-	return func() {
+	return aside, func() {
 		if _, err := os.Lstat(executable); errors.Is(err, fs.ErrNotExist) {
 			_ = os.Rename(aside, executable)
 		}

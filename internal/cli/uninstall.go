@@ -55,6 +55,15 @@ type uninstallPlan struct {
 	skills []string
 	// editedSkills hold local edits, so they stay.
 	editedSkills []string
+	// trackedSkills are in a Git repository that tracks them, such as a home
+	// directory kept in Git, so they stay too.
+	trackedSkills []string
+	// linkedSkills are symbolic links someone made to a skill folder, so
+	// they stay.
+	linkedSkills []string
+	// sortedSkills maps each skill folder planned, symlinks resolved, to
+	// whether it stays.
+	sortedSkills map[string]bool
 	// skillRecords are the files that record which skills a directory was
 	// offered.
 	skillRecords []string
@@ -190,7 +199,7 @@ func planUninstall(opts uninstallOptions, source uninstallSource, version string
 		}
 		// A legacy skill is sorted like a user-level one: edited, it stays.
 		for _, dir := range legacyRepositorySkills(repo) {
-			if err := plan.sortSkill(dir); err != nil {
+			if _, err := plan.sortSkill(dir); err != nil {
 				return plan, err
 			}
 		}
@@ -239,15 +248,15 @@ func (plan *uninstallPlan) findSkills() error {
 			} else if err != nil {
 				return fmt.Errorf("stat %s: %w", dir, err)
 			}
-			before := len(plan.editedSkills)
-			if err := plan.sortSkill(dir); err != nil {
+			stays, err := plan.sortSkill(dir)
+			if err != nil {
 				return err
 			}
-			kept = kept || len(plan.editedSkills) > before
+			kept = kept || stays
 		}
-		// While an edited skill stays, the record keeps the others removed:
-		// without it, the next sync would take them for new and reinstall
-		// them beside it.
+		// While a skill stays, the record keeps the others removed: without
+		// it, the next sync would take them for new and reinstall them
+		// beside it.
 		record := filepath.Join(root.dir, skillRecordName)
 		if _, err := os.Lstat(record); err == nil && !kept {
 			plan.skillRecords = append(plan.skillRecords, record)
@@ -256,20 +265,48 @@ func (plan *uninstallPlan) findSkills() error {
 	return nil
 }
 
-// sortSkill plans the skill in dir: removed when slopcop wrote it as it is,
-// kept when it has local edits.
-func (plan *uninstallPlan) sortSkill(dir string) error {
+// sortSkill plans the skill in dir, and reports whether it stays. It goes
+// when slopcop wrote it as it is. It stays when it has local edits, when it
+// is a link someone made, or when a Git repository tracks it, as a skill
+// sync leaves it. A folder already planned, as when the checkout uninstall
+// runs in is the home directory, is planned once.
+func (plan *uninstallPlan) sortSkill(dir string) (stays bool, err error) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false, err
+	}
+	if prior, seen := plan.sortedSkills[real]; seen {
+		return prior, nil
+	}
+	if plan.sortedSkills == nil {
+		plan.sortedSkills = map[string]bool{}
+	}
+	defer func() {
+		if err == nil {
+			plan.sortedSkills[real] = stays
+		}
+	}()
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		plan.linkedSkills = append(plan.linkedSkills, dir)
+		return true, nil
+	}
+	// Git names its checkout with symlinks resolved, as when ~/.claude
+	// links into a dotfiles repository, so the resolved folder is asked.
+	if trackedByCheckout(legacyRepoRoot(real), real) {
+		plan.trackedSkills = append(plan.trackedSkills, dir)
+		return true, nil
+	}
 	present, err := readSkillDir(dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	stamp, stamped := readSkillStamp(dir)
 	if _, edited := skillOrigin(present, stamp, stamped); edited {
 		plan.editedSkills = append(plan.editedSkills, dir)
-		return nil
+		return true, nil
 	}
 	plan.skills = append(plan.skills, dir)
-	return nil
+	return false, nil
 }
 
 // planBinary decides how the running binary of version is removed.
@@ -361,6 +398,12 @@ func (plan uninstallPlan) describe(out io.Writer) bool {
 	}
 	for _, dir := range plan.editedSkills {
 		fmt.Fprintf(out, "slopcop: the skill at %s has local edits, so it stays; delete it yourself if you do not want it\n", dir)
+	}
+	for _, dir := range plan.linkedSkills {
+		fmt.Fprintf(out, "slopcop: the skill at %s is a link someone made, so it stays; remove it yourself if you do not want it\n", dir)
+	}
+	for _, dir := range plan.trackedSkills {
+		fmt.Fprintf(out, "slopcop: the skill at %s is tracked by Git, so it stays; remove it from that repository yourself if you do not want it\n", dir)
 	}
 	if plan.skillBackups != "" {
 		fmt.Fprintf(out, "slopcop: the backups of skills with local edits in %s stay; delete them yourself if you do not want them\n", plan.skillBackups)
@@ -460,7 +503,7 @@ func (plan binaryPlan) apply(ctx context.Context, out, errOut io.Writer, source 
 		return plan.removePathLines(out)
 	case plan.argv != nil:
 		command := update.CommandLine(plan.argv)
-		env, finish, err := update.ReleaseRunning(executable)
+		env, aside, finish, err := update.ReleaseRunningAside(executable)
 		if err != nil {
 			return fmt.Errorf("the running slopcop could not be moved out of the package's way (%v). Run it by hand once slopcop has exited: %s", err, command)
 		}
@@ -474,11 +517,14 @@ func (plan binaryPlan) apply(ctx context.Context, out, errOut io.Writer, source 
 			return fmt.Errorf("%s failed (%v). Run it by hand, with the permissions it needs: %s", plan.argv[0], err, command)
 		}
 		removed = true
-		if runtime.GOOS != "windows" {
-			// On Windows the binary was moved aside, so it is gone either way.
-			if _, err := os.Lstat(executable); err == nil {
-				return fmt.Errorf("%s ran, but slopcop is still at %s; it may have removed another install. Remove this one by hand", plan.argv[0], executable)
-			}
+		if aside != "" {
+			// Windows will not delete a running program, so the copy moved
+			// out of the package's way waits for slopcop to exit.
+			fmt.Fprintf(out, "slopcop: moved the running binary to %s; delete it once slopcop has exited\n", aside)
+			return nil
+		}
+		if _, err := os.Lstat(executable); err == nil {
+			return fmt.Errorf("%s ran, but slopcop is still at %s; it may have removed another install. Remove this one by hand", plan.argv[0], executable)
 		}
 		return nil
 	}

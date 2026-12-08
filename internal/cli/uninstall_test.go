@@ -148,7 +148,13 @@ func TestUninstallRemovesWhatSlopCopInstalled(t *testing.T) {
 	}
 	configPath, _ := config.Path()
 	cache, _ := os.UserCacheDir()
-	for _, gone := range []string{filepath.Dir(configPath), filepath.Join(cache, "slopcop"), binary, dir} {
+	gone := []string{filepath.Dir(configPath), filepath.Join(cache, "slopcop"), binary}
+	if runtime.GOOS != "windows" {
+		// install.ps1 adds the folder to the user Path, not a profile, so
+		// uninstall leaves the folder and that entry on Windows.
+		gone = append(gone, dir)
+	}
+	for _, gone := range gone {
 		if exists(t, gone) {
 			t.Errorf("%s is still there", gone)
 		}
@@ -368,6 +374,102 @@ func TestUninstallRemovesALegacyRepositorySkill(t *testing.T) {
 	}
 	if !exists(t, filepath.Join(edited, "NOTES.md")) {
 		t.Errorf("the edited legacy skill was removed:\n%s", said)
+	}
+}
+
+func TestUninstallLeavesASkillGitTracks(t *testing.T) {
+	home, binary := installedMachine(t)
+	// A home directory kept in Git, with one of the skills init wrote
+	// committed to it.
+	tracked := filepath.Join(home, ".claude", "skills", skillName)
+	if !exists(t, filepath.Join(tracked, skillFileName)) {
+		t.Fatalf("init did not write %s", tracked)
+	}
+	gitAt(t, home, "init")
+	gitAt(t, home, "add", "--", filepath.Join(".claude", "skills", skillName))
+	said, err := uninstallWith(t, uninstallOptions{yes: true}, scriptSource(binary))
+	if err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, said)
+	}
+	if !exists(t, filepath.Join(tracked, skillFileName)) {
+		t.Errorf("uninstall removed the skill Git tracks:\n%s", said)
+	}
+	if !strings.Contains(said, "is tracked by Git, so it stays") {
+		t.Errorf("uninstall did not say the tracked skill stays:\n%s", said)
+	}
+	if !exists(t, filepath.Join(home, ".claude", "skills", skillRecordName)) {
+		t.Error("the record beside the tracked skill was removed")
+	}
+	if exists(t, filepath.Join(home, ".agents", "skills", skillName)) {
+		t.Errorf("the untracked skill is still there:\n%s", said)
+	}
+}
+
+func TestUninstallLeavesASkillGitTracksThroughASymlink(t *testing.T) {
+	home, binary := installedMachine(t)
+	// ~/.claude is a link into a dotfiles repository that tracks a skill.
+	dotfiles := testInitRepo(t)
+	claude := filepath.Join(home, ".claude")
+	if err := os.Rename(claude, filepath.Join(dotfiles, "claude")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dotfiles, "claude"), claude); err != nil {
+		t.Skipf("symlinks: %v", err)
+	}
+	gitAt(t, dotfiles, "add", "--", filepath.Join("claude", "skills", skillName))
+	said, err := uninstallWith(t, uninstallOptions{yes: true}, scriptSource(binary))
+	if err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, said)
+	}
+	if !exists(t, filepath.Join(dotfiles, "claude", "skills", skillName, skillFileName)) {
+		t.Errorf("uninstall removed the skill Git tracks through the link:\n%s", said)
+	}
+}
+
+func TestUninstallRunInAHomeKeptInGitLeavesTheTrackedSkill(t *testing.T) {
+	home, binary := installedMachine(t)
+	// The checkout uninstall runs in is the home directory, so its skills
+	// are found as legacy repository skills and as user-level ones.
+	tracked := filepath.Join(home, ".claude", "skills", skillName)
+	gitAt(t, home, "init")
+	gitAt(t, home, "add", "--", filepath.Join(".claude", "skills", skillName))
+	t.Chdir(home)
+	said, err := uninstallWith(t, uninstallOptions{yes: true}, scriptSource(binary))
+	if err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, said)
+	}
+	if !exists(t, filepath.Join(tracked, skillFileName)) {
+		t.Errorf("uninstall removed the skill the home repository tracks:\n%s", said)
+	}
+	untracked := filepath.Join(home, ".agents", "skills", skillName)
+	if n := strings.Count(said, "- the skill at "+untracked+"\n"); n != 1 {
+		t.Errorf("uninstall listed the untracked skill %d times:\n%s", n, said)
+	}
+}
+
+func TestUninstallLeavesASkillThatIsALink(t *testing.T) {
+	home, binary := installedMachine(t)
+	// Someone linked the skill folder to a copy of their own.
+	link := filepath.Join(home, ".claude", "skills", skillName)
+	theirs := filepath.Join(t.TempDir(), skillName)
+	if err := os.Rename(link, theirs); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(theirs, link); err != nil {
+		t.Skipf("symlinks: %v", err)
+	}
+	said, err := uninstallWith(t, uninstallOptions{yes: true}, scriptSource(binary))
+	if err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, said)
+	}
+	if !exists(t, filepath.Join(theirs, skillFileName)) || !exists(t, link) {
+		t.Errorf("uninstall removed the linked skill:\n%s", said)
+	}
+	if !strings.Contains(said, "is a link someone made, so it stays") {
+		t.Errorf("uninstall did not say the linked skill stays:\n%s", said)
+	}
+	if exists(t, binary) {
+		t.Errorf("uninstall stopped before the binary:\n%s", said)
 	}
 }
 

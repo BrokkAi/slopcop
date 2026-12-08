@@ -678,7 +678,7 @@ Remove SlopCop's hooks, skills, logins, configuration and cache, then the
 binary through the tool that installed it: `npm uninstall --global`, `pipx
 uninstall`, `uv tool uninstall`, or the owning Python's `-m pip uninstall`. A
 binary from the install script is deleted. It lists what it will remove and
-asks first. A skill with local edits, an `npx` copy, a project's npm
+asks first. A skill with local edits or one a Git repository tracks, an `npx` copy, a project's npm
 dependency and a build that is not a release stay, and so do backups of
 skills with local edits. Each step runs even when an earlier one fails; it
 then exits non-zero and says what is left. A login the service cannot revoke
