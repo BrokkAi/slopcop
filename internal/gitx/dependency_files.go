@@ -4,10 +4,11 @@ import (
 	"strings"
 )
 
-// MaxCheckLockfilePatchBytes is the largest patch of an excluded lockfile
-// the hosted check is sent for its dependency check: half the service's
-// change budget, so the rest of the change still fits. A lockfile update
-// sends its diff, so a lockfile of any size can usually be sent.
+// MaxCheckLockfilePatchBytes is the most the patches of the lockfiles the
+// hosted check is sent past the exclusions or the size filter may take
+// together: half the service's change budget, so the rest of the change
+// still fits. A lockfile update sends its diff, so a lockfile of any size can
+// usually be sent.
 const MaxCheckLockfilePatchBytes int64 = 2 << 20
 
 // lockfileNames are the lockfiles the hosted dependency check reads, or will

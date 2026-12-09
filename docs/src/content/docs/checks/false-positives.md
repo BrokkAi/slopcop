@@ -362,8 +362,8 @@ still applies first; `[check]` only removes more.
   a changed `package-lock.json`, `Cargo.lock` or other lockfile it matches
   and reports packages with a published security advisory, so excluding
   lockfiles as generated code does not hide those. The CLI sends it for that
-  check alone and lists it on stderr; no other rule and no local reviewer
-  reads it.
+  check alone and lists it on stderr; no other rule reads it, and the local
+  reviewers only if `[review]` names it.
 - An `exclude_rules` entry drops only its rules' findings on its paths. Every
   other rule keeps checking those files.
 - An exclusion is never silent. Every report lists each scope with its reason,

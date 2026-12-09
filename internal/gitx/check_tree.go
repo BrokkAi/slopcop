@@ -53,9 +53,9 @@ type FilteredTree struct {
 	LargeLockfiles []string
 	// OnlyDependencies says Tree changes nothing but Dependencies.
 	OnlyDependencies bool
-	// UnsentDependencies lists, sorted, the excluded lockfiles whose patch is
-	// over MaxCheckLockfilePatchBytes: they stay out, so the dependency check
-	// does not read them.
+	// UnsentDependencies lists, sorted, the excluded lockfiles whose patch
+	// would take the kept ones' over MaxCheckLockfilePatchBytes: they stay
+	// out, so the dependency check does not read them.
 	UnsentDependencies []string
 }
 
@@ -172,12 +172,13 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 		}
 	}
 	// The hosted check keeps an excluded lockfile, and one over the data size
-	// filter, for its dependency check when its patch is within
-	// MaxCheckLockfilePatchBytes; the service keeps an excluded one away from
-	// its other policies itself.
+	// filter, for its dependency check while their patches together stay
+	// within MaxCheckLockfilePatchBytes, in path order; the service keeps an
+	// excluded one away from its other policies itself.
 	// A lockfile in a file/directory transition follows the transition.
 	dependencies := map[string]bool{}
 	var unsent []string
+	var keptBytes int64
 	if !includeExcluded {
 		inTransition := map[string]bool{}
 		for _, group := range directoryFileChangeGroups(changes) {
@@ -195,8 +196,9 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 			if err != nil {
 				return FilteredTree{}, err
 			}
-			if size <= MaxCheckLockfilePatchBytes {
+			if keptBytes+size <= MaxCheckLockfilePatchBytes {
 				dependencies[name] = true
+				keptBytes += size
 			} else if excluded[name] {
 				unsent = append(unsent, name)
 			}

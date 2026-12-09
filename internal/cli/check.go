@@ -2207,10 +2207,10 @@ func (p preparedCheck) onlyExcluded() bool {
 func dependencyLockfilesNotice(sent, unsent []string) string {
 	var notices []string
 	if len(sent) > 0 {
-		notices = append(notices, fmt.Sprintf("slopcop: sent %d changed lockfile(s) that .bifrostignore or [check] exclude keeps out of checks (%s) for the dependency check only; no other hosted policy and no local review reads them.", len(sent), allFileNames(sent)))
+		notices = append(notices, fmt.Sprintf("slopcop: sent %d changed lockfile(s) that .bifrostignore or [check] exclude keeps out of checks (%s) for the dependency check only; no other hosted policy reads them, and the local review only if [review] include or --include names them.", len(sent), allFileNames(sent)))
 	}
 	if len(unsent) > 0 {
-		notices = append(notices, fmt.Sprintf("slopcop: the dependency check did not read %d changed lockfile(s) that .bifrostignore or [check] exclude keeps out of checks (%s): each one's change is over %d bytes, too large to send.", len(unsent), allFileNames(unsent), gitx.MaxCheckLockfilePatchBytes))
+		notices = append(notices, fmt.Sprintf("slopcop: the dependency check did not read %d changed lockfile(s) that .bifrostignore or [check] exclude keeps out of checks (%s): with the lockfiles sent, their changes are over %d bytes, too large to send.", len(unsent), allFileNames(unsent), gitx.MaxCheckLockfilePatchBytes))
 	}
 	return strings.Join(notices, "\n")
 }
