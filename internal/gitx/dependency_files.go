@@ -1,11 +1,14 @@
 package gitx
 
-import "strings"
+import (
+	"strings"
+)
 
-// MaxCheckLockfileBytes is the largest lockfile the hosted check is sent in
-// place of MaxCheckDataBytes: a lockfile is what the dependency check reads,
-// not data, and one this size still fits the service's change budget whole.
-const MaxCheckLockfileBytes int64 = 2 << 20
+// MaxCheckLockfilePatchBytes is the largest patch of an excluded lockfile
+// the hosted check is sent for its dependency check: half the service's
+// change budget, so the rest of the change still fits. A lockfile update
+// sends its diff, so a lockfile of any size can usually be sent.
+const MaxCheckLockfilePatchBytes int64 = 2 << 20
 
 // lockfileNames are the lockfiles the hosted dependency check reads, or will
 // read, by file name at any depth. The service decides which it inventories;
@@ -36,4 +39,19 @@ func IsDependencyLockfile(name string) bool {
 		return false
 	}
 	return !strings.HasPrefix(name, "node_modules/") && !strings.Contains(name, "/node_modules/")
+}
+
+// pathPatchBytes is the size of the patch between base and tree for the one
+// path name, as TreePatch writes it.
+func pathPatchBytes(root, base, tree, name string) (int64, error) {
+	patch, err := RunBytes(root, nil,
+		"-c", "core.quotePath=false",
+		"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary",
+		"--full-index", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/",
+		base, tree, "--", ":(literal)"+name,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(patch)), nil
 }

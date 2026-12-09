@@ -656,9 +656,10 @@ func TestFilterCheckTreeSendsAPartlyExcludedTransitionWhole(t *testing.T) {
 	}
 }
 
-// The hosted check keeps an excluded lockfile for its dependency check, and
-// a large one past the data size filter up to MaxCheckLockfileBytes; the
-// review leaves it out as it leaves out any excluded file.
+// The hosted check keeps an excluded lockfile for its dependency check, past
+// the data size filter too, when its patch is within
+// MaxCheckLockfilePatchBytes; the review leaves it out as it leaves out any
+// excluded file. Without exclusions, a large lockfile is kept the same way.
 func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T) {
 	root := initRepo(t)
 	writeFile(t, root, "Cargo.lock", "version = 3\n")
@@ -671,9 +672,9 @@ func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T
 	git(t, root, "commit", "-qm", "base")
 	base := git(t, root, "rev-parse", "HEAD")
 	writeFile(t, root, "Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\n")
-	large := `{"lockfileVersion":3,"pad":"` + strings.Repeat("p", int(MaxCheckDataBytes)) + `"}`
-	writeFile(t, root, "web/package-lock.json", large)
-	writeFile(t, root, "huge/package-lock.json", `{"pad":"`+strings.Repeat("h", int(MaxCheckLockfileBytes))+`"}`)
+	writeFile(t, root, "web/package-lock.json", `{"lockfileVersion":3,"pad":"`+strings.Repeat("p", int(MaxCheckDataBytes))+`"}`)
+	huge := `{"pad":"` + strings.Repeat("h", int(MaxCheckLockfilePatchBytes)) + `"}`
+	writeFile(t, root, "huge/package-lock.json", huge)
 	writeFile(t, root, "node_modules/dep/package-lock.json", `{"lockfileVersion":2}`)
 	writeFile(t, root, "generated.json", `{"changed":true}`)
 	writeFile(t, root, "src/main.go", "package main\n\nfunc main() {}\n")
@@ -696,6 +697,12 @@ func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T
 	if want := []string{"Cargo.lock", "web/package-lock.json"}; !reflect.DeepEqual(result.Dependencies, want) {
 		t.Errorf("dependencies = %q; want %q", result.Dependencies, want)
 	}
+	if want := []string{"huge/package-lock.json"}; !reflect.DeepEqual(result.UnsentDependencies, want) {
+		t.Errorf("unsent dependencies = %q; want %q", result.UnsentDependencies, want)
+	}
+	if result.OnlyDependencies || len(result.LargeLockfiles) != 0 {
+		t.Errorf("only dependencies = %v, large lockfiles = %q; want false and none", result.OnlyDependencies, result.LargeLockfiles)
+	}
 	var omitted []string
 	for _, file := range result.OmittedFiles {
 		if file.Reason != OmittedExcluded {
@@ -714,11 +721,24 @@ func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T
 	if err != nil {
 		t.Fatalf("FilterReviewTree: %v", err)
 	}
-	if len(review.Dependencies) != 0 {
-		t.Errorf("review dependencies = %q; want none", review.Dependencies)
+	if len(review.Dependencies) != 0 || len(review.LargeLockfiles) != 0 {
+		t.Errorf("review dependencies = %q, large = %q; want none", review.Dependencies, review.LargeLockfiles)
 	}
 	if got := git(t, root, "diff", "--name-only", "--no-renames", base, review.Tree); got != "src/main.go" {
 		t.Errorf("review change = %q; want only src/main.go", got)
+	}
+
+	// Without exclusions the large lockfile is sent past the size filter and
+	// listed apart; the one whose patch is over the bound stays out as large.
+	result, err = FilterCheckTree(root, base, target.Tree, nil)
+	if err != nil {
+		t.Fatalf("FilterCheckTree without exclusions: %v", err)
+	}
+	if want := []string{"web/package-lock.json"}; !reflect.DeepEqual(result.LargeLockfiles, want) || len(result.Dependencies) != 0 || result.OnlyDependencies {
+		t.Errorf("large lockfiles = %q, dependencies = %q; want %q alone", result.LargeLockfiles, result.Dependencies, want)
+	}
+	if want := []OmittedFile{{Path: "huge/package-lock.json", Bytes: int64(len(huge)), Reason: "large-json"}}; !reflect.DeepEqual(result.OmittedFiles, want) || len(result.UnsentDependencies) != 0 {
+		t.Errorf("omitted = %+v, unsent = %q; want %+v", result.OmittedFiles, result.UnsentDependencies, want)
 	}
 }
 
@@ -737,5 +757,44 @@ func TestIsDependencyLockfile(t *testing.T) {
 		if got := IsDependencyLockfile(name); got != want {
 			t.Errorf("IsDependencyLockfile(%q) = %v; want %v", name, got, want)
 		}
+	}
+}
+
+// A moved excluded lockfile is sent whole, both paths, and a tree that
+// changes nothing else changes only dependencies.
+func TestFilterCheckTreeSendsAMovedExcludedLockfile(t *testing.T) {
+	root := initRepo(t)
+	writeFile(t, root, "Cargo.lock", strings.Repeat("# lock\n", 100))
+	writeFile(t, root, "notes.txt", "notes\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "base")
+	base := git(t, root, "rev-parse", "HEAD")
+	if err := os.MkdirAll(filepath.Join(root, "crate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(root, "Cargo.lock"), filepath.Join(root, "crate/Cargo.lock")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, root, "notes.txt", "more notes\n")
+	target, err := CaptureWorkingTree(root, nil, nil)
+	if err != nil {
+		t.Fatalf("CaptureWorkingTree: %v", err)
+	}
+	exclude := func(paths []string) (map[string]bool, error) {
+		excluded := map[string]bool{}
+		for _, name := range paths {
+			excluded[name] = true
+		}
+		return excluded, nil
+	}
+	result, err := FilterCheckTree(root, base, target.Tree, exclude)
+	if err != nil {
+		t.Fatalf("FilterCheckTree: %v", err)
+	}
+	if want := []string{"Cargo.lock", "crate/Cargo.lock"}; !reflect.DeepEqual(result.Dependencies, want) || !result.OnlyDependencies {
+		t.Errorf("dependencies = %q, only = %v; want %q alone", result.Dependencies, result.OnlyDependencies, want)
+	}
+	if got := git(t, root, "diff", "--name-only", "--no-renames", base, result.Tree); got != "Cargo.lock\ncrate/Cargo.lock" {
+		t.Errorf("filtered change = %q; want the moved lockfile alone", got)
 	}
 }

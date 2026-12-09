@@ -231,7 +231,11 @@ func stopHook(ctx context.Context, input hookInput, serviceURL, version string) 
 		state.OmittedScope = omittedScope
 		state.Findings = nil
 		saveHookState(path, state)
-		return hookOutput{SystemMessage: boundedHookText("slopcop: " + excludedOnlySummary(len(paths), source) + "; nothing to check.")}
+		message := "slopcop: " + excludedOnlySummary(len(paths), source) + "; nothing to check."
+		if notice := dependencyLockfilesNotice(nil, prepared.unsentDependencies); notice != "" {
+			message += "\n" + notice
+		}
+		return hookOutput{SystemMessage: boundedHookText(message)}
 	}
 	if fresh {
 		prepared.request.Attribution = attributed

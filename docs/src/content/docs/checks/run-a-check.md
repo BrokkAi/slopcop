@@ -115,10 +115,13 @@ the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`
 rules, `.slopcop/config.toml` and the `.bifrostignore` files themselves are
 always sent. So is a changed lockfile (`package-lock.json`,
-`npm-shrinkwrap.json`, `Cargo.lock` and the like, outside `node_modules/`), up
-to 2 MiB, even when the exclusions name it: the service's dependency check
-reads it for packages with a published security advisory, and no other policy
-and no local reviewer reads an excluded one. The CLI says when it sends one. A deleted file carries no content: the patch names the blob it
+`npm-shrinkwrap.json`, `Cargo.lock` and the like, outside `node_modules/`),
+past the JSON size limit above, whenever its own change is within 2 MiB, even
+when the exclusions name it: the service's dependency check reads it for
+packages with a published security advisory. No other policy and no local
+reviewer reads an excluded one, and the local review leaves out a large one as
+above. The CLI says when it sends an excluded lockfile, and when one's change
+is over 2 MiB and stays out, so the dependency check does not read it. A deleted file carries no content: the patch names the blob it
 deletes, so removing a large folder costs a few lines per file, and the
 service still deletes a file only when its content matches.
 
