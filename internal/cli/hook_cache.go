@@ -120,12 +120,17 @@ func (s *hookState) learnWorkspace(serviceURL, id string) {
 // workspaceID is the id the session's checks on the service at serviceURL
 // name their change with: the one the check is asked to run in, else the
 // one the state learned of that service, unless the login has since been
-// bound to another workspace.
+// bound to another workspace. A bind stamped with the same time as the
+// learning counts as later: Windows' clock can stamp both with one tick,
+// and listing the workspace again costs less than keying by a stale one.
 func (s *hookState) workspaceID(serviceURL, chosen string) string {
 	if id := firstWorkspaceID(chosen); id != "" {
 		return id
 	}
-	if s.WorkspaceID == "" || s.WorkspaceService != config.Origin(serviceURL) || loginMovedAt().UnixNano() > s.WorkspaceAt {
+	if s.WorkspaceID == "" || s.WorkspaceService != config.Origin(serviceURL) {
+		return ""
+	}
+	if moved := loginMovedAt(); !moved.IsZero() && moved.UnixNano() >= s.WorkspaceAt {
 		return ""
 	}
 	return s.WorkspaceID

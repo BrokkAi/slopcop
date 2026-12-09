@@ -12,12 +12,15 @@ import (
 )
 
 // TestReviewersStartTogether checks that reviewers on different adapters
-// start at the same time: each fake opens its session only once the other
-// has opened one, so starting them one at a time would time out.
+// start at the same time: each fake answers initialize, and opens its
+// session, only once the other has got that far, so starting them one at a
+// time would time out. The fakes wait for each other with no cap of their
+// own, since a Windows runner can take over a second to launch the second
+// one; the review's timeout is what a start made one at a time runs into.
 func TestReviewersStartTogether(t *testing.T) {
 	root, capture, store := reviewRepo(t)
 	trace := filepath.Join(t.TempDir(), "trace")
-	opts := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra, Flash}, Timeout: 5 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("start-together", "gpt-6.10-terra", trace), "dsh": fakeAdapter("start-together", "deepseek-flash", trace)}}}
+	opts := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra, Flash}, Timeout: 30 * time.Second, Adapters: map[string][]string{"codex": fakeAdapter("start-overlap", "gpt-6.10-terra", trace), "dsh": fakeAdapter("start-overlap", "deepseek-flash", trace)}}}
 	v := Run(context.Background(), store, capture, opts)
 	if v.Status != StatusClean {
 		t.Fatalf("%+v", v)

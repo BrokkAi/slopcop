@@ -446,6 +446,33 @@ func TestHookChecksNameTheirChange(t *testing.T) {
 	}
 }
 
+// TestABindInTheSameTickAsTheLookupMovesTheWorkspace covers a Windows CI
+// flake of TestHookChecksNameTheirChange: Windows' clock can stamp a bind and
+// the lookup before it with one time, and the hook kept the old workspace.
+func TestABindInTheSameTickAsTheLookupMovesTheWorkspace(t *testing.T) {
+	isolateUserConfig(t)
+	const service = "https://slopcop.example"
+	var s hookState
+	s.learnWorkspace(service, "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a")
+	if got := s.workspaceID(service, ""); got == "" {
+		t.Fatal("the workspace just learned was forgotten before any bind")
+	}
+	path, err := loginMovedPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(0, s.WorkspaceAt).UTC().Format(time.RFC3339Nano)
+	if err := os.WriteFile(path, []byte(at+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.workspaceID(service, ""); got != "" {
+		t.Fatalf("workspace id = %q after a bind stamped with the lookup's time, want none", got)
+	}
+}
+
 func TestHookSendsNothingForASessionThatWroteNothing(t *testing.T) {
 	isolateHook(t)
 	repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")

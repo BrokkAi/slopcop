@@ -3197,7 +3197,10 @@ func TestRateLimitedStaticHalfNeedsAPerson(t *testing.T) {
 			}
 			installUserGate(t)
 
-			code, out, stderr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "json", "--timeout", "50ms")
+			// The 429 comes back at once and check does not wait it out, so
+			// the timeout only has to outlast a slow runner's round trip; a
+			// short one ends the check pending on Windows CI instead.
+			code, out, stderr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "json", "--timeout", "30s")
 			var doc struct {
 				Approved          bool   `json:"approved"`
 				Code              string `json:"code"`
@@ -3220,7 +3223,7 @@ func TestRateLimitedStaticHalfNeedsAPerson(t *testing.T) {
 				}
 			}
 
-			_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "human", "--timeout", "50ms")
+			_, _, humanErr := runCLI(t, "check", "--root", repo, "--service", serviceURL, "--format", "human", "--timeout", "30s")
 			if want := "may not be pushed yet: the service rate-limited the static check, so it checked nothing; wait and run the check again, and if the limit lasts, propose an override with slopcop override --propose for the user to accept."; !strings.Contains(humanErr, want) {
 				t.Fatalf("push line: want %q in %s", want, humanErr)
 			}
