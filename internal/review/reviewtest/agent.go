@@ -152,8 +152,14 @@ func (a *agent) Initialize(ctx context.Context, p acp.InitializeRequest) (acp.In
 	// second, and the test reads from the trace whether two starts
 	// overlapped. Waiting on the other start rather than a fixed delay keeps
 	// a slow process launch, as on Windows, from reading as one at a time.
-	if a.mode == "start-together" {
-		deadline := time.After(time.Second)
+	// start-overlap waits for the other start with no second's cap: a
+	// Windows runner can take longer than that to launch the other adapter,
+	// and starts made one at a time then run into the review's timeout.
+	if a.mode == "start-together" || a.mode == "start-overlap" {
+		var deadline <-chan time.Time
+		if a.mode == "start-together" {
+			deadline = time.After(time.Second)
+		}
 	wait:
 		for {
 			data, _ := os.ReadFile(a.trace)
@@ -312,7 +318,7 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 	}
 	// start-together opens its session only once another adapter has opened
 	// one too, so a review in which adapters start one at a time times out.
-	if a.mode == "start-together" {
+	if a.mode == "start-together" || a.mode == "start-overlap" {
 		a.record("new-session")
 		for {
 			data, _ := os.ReadFile(a.trace)

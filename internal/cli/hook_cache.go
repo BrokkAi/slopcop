@@ -40,9 +40,12 @@ type hookState struct {
 	// Workspace, so a later check in the session can name its change
 	// without listing the repositories again.
 	WorkspaceID string `json:"workspaceId,omitempty"`
-	// WorkspaceAt is when WorkspaceID was learned, in Unix nanoseconds, so
-	// a login bound to another workspace since is noticed.
-	WorkspaceAt int64 `json:"workspaceAt,omitempty"`
+	// WorkspaceBind is the time, in Unix nanoseconds, of the last bind of
+	// the login to another workspace that this machine knew of when
+	// WorkspaceID was learned, or 0 for none, so a bind made since is
+	// noticed. It names the bind rather than comparing clock times, which
+	// Windows can stamp with one coarse tick for a bind and a lookup.
+	WorkspaceBind int64 `json:"workspaceBind,omitempty"`
 	// WorkspaceService is the origin of the service WorkspaceID is of.
 	WorkspaceService string `json:"workspaceService,omitempty"`
 	// Fingerprint names the last check that completed in this session, by
@@ -113,7 +116,7 @@ func (s *hookState) inWorkspace(workspace string) {
 // serviceURL, when it is one.
 func (s *hookState) learnWorkspace(serviceURL, id string) {
 	if id = firstWorkspaceID(id); id != "" {
-		s.WorkspaceID, s.WorkspaceAt, s.WorkspaceService = id, time.Now().UnixNano(), config.Origin(serviceURL)
+		s.WorkspaceID, s.WorkspaceBind, s.WorkspaceService = id, lastBind(), config.Origin(serviceURL)
 	}
 }
 
@@ -125,10 +128,19 @@ func (s *hookState) workspaceID(serviceURL, chosen string) string {
 	if id := firstWorkspaceID(chosen); id != "" {
 		return id
 	}
-	if s.WorkspaceID == "" || s.WorkspaceService != config.Origin(serviceURL) || loginMovedAt().UnixNano() > s.WorkspaceAt {
+	if s.WorkspaceID == "" || s.WorkspaceService != config.Origin(serviceURL) || lastBind() != s.WorkspaceBind {
 		return ""
 	}
 	return s.WorkspaceID
+}
+
+// lastBind is loginMovedAt in Unix nanoseconds, or 0 when the login was
+// never bound to another workspace here.
+func lastBind() int64 {
+	if moved := loginMovedAt(); !moved.IsZero() {
+		return moved.UnixNano()
+	}
+	return 0
 }
 
 // completed records the result of a check in workspace. The repository is
