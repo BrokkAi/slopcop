@@ -277,6 +277,10 @@ func stopHook(ctx context.Context, input hookInput, serviceURL, version string) 
 		if notice := hookOmittedFilesNotice(prepared.omittedFiles); notice != "" {
 			output.SystemMessage = boundedHookText(notice + "\n" + output.SystemMessage)
 		}
+		// Unread lockfiles are part of the scope, so the hook says so too.
+		if notice := dependencyLockfilesNotice(nil, prepared.unsentDependencies); notice != "" {
+			output.SystemMessage = boundedHookText(notice + "\n" + output.SystemMessage)
+		}
 	}
 	state.OmittedScope = omittedScope
 	saveHookState(path, state)

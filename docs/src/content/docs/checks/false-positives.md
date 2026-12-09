@@ -363,7 +363,9 @@ still applies first; `[check]` only removes more.
   and reports packages with a published security advisory, so excluding
   lockfiles as generated code does not hide those. The CLI sends it for that
   check alone and lists it on stderr; no other rule reads it, and the local
-  reviewers only if `[review]` names it.
+  reviewers only if `[review]` or `--include` names it. Lockfile changes over
+  2 MiB together are the limit: the CLI then names the lockfiles it could not
+  send.
 - An `exclude_rules` entry drops only its rules' findings on its paths. Every
   other rule keeps checking those files.
 - An exclusion is never silent. Every report lists each scope with its reason,

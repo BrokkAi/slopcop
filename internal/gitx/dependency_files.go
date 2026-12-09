@@ -43,7 +43,7 @@ func IsDependencyLockfile(name string) bool {
 }
 
 // pathPatchBytes is the size of the patch between base and tree for the one
-// path name, as TreePatch writes it.
+// path name, as TreePatch writes and compacts it.
 func pathPatchBytes(root, base, tree, name string) (int64, error) {
 	patch, err := RunBytes(root, nil,
 		"-c", "core.quotePath=false",
@@ -54,5 +54,6 @@ func pathPatchBytes(root, base, tree, name string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return int64(len(patch)), nil
+	// A deletion is sent without its old content.
+	return int64(len(compactDeletions(patch))), nil
 }
