@@ -358,6 +358,12 @@ still applies first; `[check]` only removes more.
   and why it was left out, so a manifest, test or import that names one is
   not reported as missing it. A list too long for the prompt is cut, and the
   reviewers are then told that a path it does not name may be left out too.
+- A lockfile is the exception to `exclude`: the dependency check still reads
+  a changed `package-lock.json`, `Cargo.lock` or other lockfile it matches
+  and reports packages with a published security advisory, so excluding
+  lockfiles as generated code does not hide those. The CLI sends it for that
+  check alone and lists it on stderr; no other rule and no local reviewer
+  reads it.
 - An `exclude_rules` entry drops only its rules' findings on its paths. Every
   other rule keeps checking those files.
 - An exclusion is never silent. Every report lists each scope with its reason,

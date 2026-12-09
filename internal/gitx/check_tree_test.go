@@ -655,3 +655,87 @@ func TestFilterCheckTreeSendsAPartlyExcludedTransitionWhole(t *testing.T) {
 		t.Errorf("wholly excluded transition left a change: %s", git(t, root, "diff", "--stat", base, result.Tree))
 	}
 }
+
+// The hosted check keeps an excluded lockfile for its dependency check, and
+// a large one past the data size filter up to MaxCheckLockfileBytes; the
+// review leaves it out as it leaves out any excluded file.
+func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T) {
+	root := initRepo(t)
+	writeFile(t, root, "Cargo.lock", "version = 3\n")
+	writeFile(t, root, "web/package-lock.json", `{"lockfileVersion":3}`)
+	writeFile(t, root, "huge/package-lock.json", `{"lockfileVersion":3}`)
+	writeFile(t, root, "node_modules/dep/package-lock.json", `{"lockfileVersion":3}`)
+	writeFile(t, root, "generated.json", `{}`)
+	writeFile(t, root, "src/main.go", "package main\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-qm", "base")
+	base := git(t, root, "rev-parse", "HEAD")
+	writeFile(t, root, "Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\n")
+	large := `{"lockfileVersion":3,"pad":"` + strings.Repeat("p", int(MaxCheckDataBytes)) + `"}`
+	writeFile(t, root, "web/package-lock.json", large)
+	writeFile(t, root, "huge/package-lock.json", `{"pad":"`+strings.Repeat("h", int(MaxCheckLockfileBytes))+`"}`)
+	writeFile(t, root, "node_modules/dep/package-lock.json", `{"lockfileVersion":2}`)
+	writeFile(t, root, "generated.json", `{"changed":true}`)
+	writeFile(t, root, "src/main.go", "package main\n\nfunc main() {}\n")
+	target, err := CaptureWorkingTree(root, nil, nil)
+	if err != nil {
+		t.Fatalf("CaptureWorkingTree: %v", err)
+	}
+	exclude := func(paths []string) (map[string]bool, error) {
+		excluded := map[string]bool{}
+		for _, name := range paths {
+			excluded[name] = name != "src/main.go"
+		}
+		return excluded, nil
+	}
+
+	result, err := FilterCheckTree(root, base, target.Tree, exclude)
+	if err != nil {
+		t.Fatalf("FilterCheckTree: %v", err)
+	}
+	if want := []string{"Cargo.lock", "web/package-lock.json"}; !reflect.DeepEqual(result.Dependencies, want) {
+		t.Errorf("dependencies = %q; want %q", result.Dependencies, want)
+	}
+	var omitted []string
+	for _, file := range result.OmittedFiles {
+		if file.Reason != OmittedExcluded {
+			t.Errorf("%s omitted as %q; want %q", file.Path, file.Reason, OmittedExcluded)
+		}
+		omitted = append(omitted, file.Path)
+	}
+	if want := []string{"generated.json", "huge/package-lock.json", "node_modules/dep/package-lock.json"}; !reflect.DeepEqual(omitted, want) {
+		t.Errorf("omitted = %q; want %q", omitted, want)
+	}
+	if got := git(t, root, "diff", "--name-only", "--no-renames", base, result.Tree); got != "Cargo.lock\nsrc/main.go\nweb/package-lock.json" {
+		t.Errorf("filtered change = %q; want the two lockfiles and src/main.go", got)
+	}
+
+	review, err := FilterReviewTree(root, base, target.Tree, exclude, nil, nil)
+	if err != nil {
+		t.Fatalf("FilterReviewTree: %v", err)
+	}
+	if len(review.Dependencies) != 0 {
+		t.Errorf("review dependencies = %q; want none", review.Dependencies)
+	}
+	if got := git(t, root, "diff", "--name-only", "--no-renames", base, review.Tree); got != "src/main.go" {
+		t.Errorf("review change = %q; want only src/main.go", got)
+	}
+}
+
+func TestIsDependencyLockfile(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Cargo.lock":                       true,
+		"crates/a/Cargo.lock":              true,
+		"package-lock.json":                true,
+		"apps/web/package-lock.json":       true,
+		"node_modules/x/package-lock.json": false,
+		"a/node_modules/x/Cargo.lock":      false,
+		"Cargo.lock.bak":                   false,
+		"package.json":                     false,
+		"poetry.lock":                      true,
+	} {
+		if got := IsDependencyLockfile(name); got != want {
+			t.Errorf("IsDependencyLockfile(%q) = %v; want %v", name, got, want)
+		}
+	}
+}
