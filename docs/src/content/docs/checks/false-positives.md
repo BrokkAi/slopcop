@@ -359,8 +359,8 @@ still applies first; `[check]` only removes more.
   not reported as missing it. A list too long for the prompt is cut, and the
   reviewers are then told that a path it does not name may be left out too.
 - A lockfile is the exception to `exclude`: the dependency check still reads
-  a changed `package-lock.json` or `Cargo.lock` it matches (more ecosystems
-  to come) and reports packages with a published security advisory, so excluding
+  a changed `package-lock.json`, `Cargo.lock` or `go.mod` it matches (more
+  ecosystems to come) and reports packages with a published security advisory, so excluding
   lockfiles as generated code does not hide those. The CLI sends it for that
   check and lists it on stderr; no code rule reads it, and the local
   reviewers only if `[review]` or `--include` names it. Lockfile changes over

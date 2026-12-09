@@ -25,7 +25,8 @@ var lockfileNames = map[string]bool{
 	"packages.lock.json":  true,
 	"Gemfile.lock":        true,
 	"composer.lock":       true,
-	"go.sum":              true,
+	"go.mod":              true, // Go reads go.mod and go.work, not go.sum
+	"go.work":             true,
 }
 
 // IsDependencyLockfile reports whether name is a lockfile the hosted

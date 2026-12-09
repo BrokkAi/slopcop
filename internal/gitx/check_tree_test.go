@@ -752,6 +752,8 @@ func TestIsDependencyLockfile(t *testing.T) {
 		"a/node_modules/x/Cargo.lock":      false,
 		"Cargo.lock.bak":                   false,
 		"package.json":                     false,
+		"svc/go.mod":                       true,
+		"go.work":                          true,
 		"poetry.lock":                      true,
 	} {
 		if got := IsDependencyLockfile(name); got != want {
