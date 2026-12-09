@@ -16,6 +16,7 @@ import (
 	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/report"
 	"github.com/BrokkAi/slopcop/internal/review"
+	"github.com/BrokkAi/slopcop/internal/service"
 )
 
 func TestLargeDataIsOmittedBeforeUpload(t *testing.T) {
@@ -750,5 +751,75 @@ func TestReviewIncludeInConfigBringsExcludedFilesIntoTheReview(t *testing.T) {
 		if _, err := prepareCheck(&checkOptions{root: repo, base: base, mode: mode}, config.Config{}, "", "test", "finding"); err != nil {
 			t.Errorf("mode %q: misspelled [review] key: err = %v; want it ignored", mode, err)
 		}
+	}
+}
+
+// A lockfile [check] exclude keeps out of checks still goes to the hosted
+// dependency check: a change of nothing else is sent, not skipped, with the
+// lockfile in its patch, and the reviewers read nothing. Their empty review
+// passes it, as it passes any excluded-only change.
+func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
+	for _, mode := range []string{"static", "both"} {
+		t.Run(mode, func(t *testing.T) {
+			isolateUserConfig(t)
+			for _, name := range []string{"CI", "TF_BUILD", "JENKINS_URL"} {
+				t.Setenv(name, "")
+			}
+			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
+			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"Cargo.lock\", \"records/**\"]\n")
+			writeFile(t, repo, "Cargo.lock", "version = 3\n")
+			runGit(t, repo, "add", "-A")
+			runGit(t, repo, "commit", "-qm", "config")
+			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
+			runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
+			writeFile(t, repo, "Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\n")
+			writeFile(t, repo, "records/a.json", "{}\n")
+			if mode == "both" {
+				// The fake reviewer reports findings if it reads anything.
+				t.Setenv("SLOPCOP_FAKE_ACP", "1")
+				cfg := config.Config{Review: &config.Review{Reviewers: []string{"terra"}, Adapters: map[string]config.Adapter{"codex": {Command: []string{os.Args[0], "-test.run=^TestFakeAgent$", "--fake-mode=findings"}}}}}
+				if _, err := config.Save(cfg); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var patch string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/check" {
+					http.NotFound(w, r)
+					return
+				}
+				var request service.Request
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+				}
+				decoded, err := base64.StdEncoding.DecodeString(request.Change)
+				if err != nil {
+					t.Error(err)
+				}
+				patch = string(decoded)
+				_, _ = w.Write([]byte(`{"status":"clean","applied":true,"baseCommit":"` + base + `","summary":{"files":1,"findings":0},"findings":[],"incomplete":[]}`))
+			}))
+			defer server.Close()
+			code, out, stderr := runCLI(t, "check", "--root", repo, "--base", base, "--service", server.URL, "--format", "json", "--mode", mode)
+			if code != 0 {
+				t.Fatalf("exit %d: %s\n%s", code, out, stderr)
+			}
+			if !strings.Contains(patch, "+++ b/Cargo.lock") || strings.Contains(patch, "records/a.json") {
+				t.Fatalf("patch sent = %q; want Cargo.lock alone", patch)
+			}
+			var doc struct {
+				Status   string `json:"status"`
+				Approved bool   `json:"approved"`
+			}
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatalf("%v: %s %s", err, out, stderr)
+			}
+			if doc.Status != "clean" || !doc.Approved {
+				t.Fatalf("report=%s\n%s", out, stderr)
+			}
+			if strings.Contains(stderr, "nothing to check") || !strings.Contains(stderr, "sent 1 changed lockfile(s)") || !strings.Contains(stderr, "(Cargo.lock) for the dependency check only") {
+				t.Fatalf("stderr=%s", stderr)
+			}
+		})
 	}
 }

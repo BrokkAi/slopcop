@@ -42,6 +42,21 @@ type FilteredTree struct {
 	// FilterReviewTree keeps them in Tree; FilterCheckTree leaves them out
 	// as excluded all the same.
 	Reincluded []string
+	// Dependencies lists, sorted, the excluded lockfiles FilterCheckTree
+	// keeps in Tree for the hosted dependency check (see
+	// IsDependencyLockfile). They are not in OmittedFiles. FilterReviewTree
+	// leaves them out as it leaves out any excluded path.
+	Dependencies []string
+	// LargeLockfiles lists, sorted, the lockfiles nothing excludes that
+	// FilterCheckTree keeps in Tree past the MaxCheckDataBytes size filter,
+	// for the dependency check. FilterReviewTree leaves them out as large.
+	LargeLockfiles []string
+	// OnlyDependencies says Tree changes nothing but Dependencies.
+	OnlyDependencies bool
+	// UnsentDependencies lists, sorted, the excluded lockfiles whose patch
+	// would take the kept ones' over MaxCheckLockfilePatchBytes: they stay
+	// out, so the dependency check does not read them.
+	UnsentDependencies []string
 }
 
 type rawTreeChange struct {
@@ -60,7 +75,9 @@ type rawTreeChange struct {
 // to restore omitted paths to base: large data files, unless include names
 // them, and the paths exclude, when set, reports, whatever include says. The
 // caller's index and worktree are never changed, and tree itself remains the
-// original captured snapshot.
+// original captured snapshot. An excluded dependency lockfile is the one
+// exception: when its patch is within MaxCheckLockfilePatchBytes it stays in
+// the tree, past the size filter too, listed in Dependencies.
 func FilterCheckTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
 	return filterTree(root, base, tree, exclude, false, include, nil, nil)
 }
@@ -154,6 +171,40 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 			}
 		}
 	}
+	// The hosted check keeps an excluded lockfile, and one over the data size
+	// filter, for its dependency check while their patches together stay
+	// within MaxCheckLockfilePatchBytes, in path order; the service keeps an
+	// excluded one away from its other policies itself.
+	// A lockfile in a file/directory transition follows the transition.
+	dependencies := map[string]bool{}
+	var unsent []string
+	var keptBytes int64
+	if !includeExcluded {
+		inTransition := map[string]bool{}
+		for _, group := range directoryFileChangeGroups(changes) {
+			for _, name := range group {
+				inTransition[name] = true
+			}
+		}
+		for i := range changes {
+			name := changes[i].path
+			large := maxInt64(changes[i].oldBytes, changes[i].newBytes) > MaxCheckDataBytes
+			if (!excluded[name] && !large) || inTransition[name] || !IsDependencyLockfile(name) {
+				continue
+			}
+			size, err := pathPatchBytes(root, base, tree, name)
+			if err != nil {
+				return FilteredTree{}, err
+			}
+			if keptBytes+size <= MaxCheckLockfilePatchBytes {
+				dependencies[name] = true
+				keptBytes += size
+			} else if excluded[name] {
+				unsent = append(unsent, name)
+			}
+		}
+		sort.Strings(unsent)
+	}
 	reasons := make(map[string]string)
 	for i := range changes {
 		change := &changes[i]
@@ -161,7 +212,7 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 			continue
 		}
 		maxBytes := maxInt64(change.oldBytes, change.newBytes)
-		if maxBytes <= MaxCheckDataBytes {
+		if maxBytes <= MaxCheckDataBytes || dependencies[change.path] {
 			continue
 		}
 		switch {
@@ -285,19 +336,42 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 
 	// An excluded path is left out whatever its size. Only the review tree
 	// lets include bring it back: the service reads the exclusions itself and
-	// would leave it out of the hosted check anyway.
+	// would leave it out of the hosted check anyway. An excluded lockfile is
+	// kept for the dependency check.
+	var kept []string
 	for name, ok := range excluded {
-		if ok && changeByPath[name] != nil && !sizeKept[name] {
-			reasons[name] = OmittedExcluded
+		if !ok || changeByPath[name] == nil || sizeKept[name] {
+			continue
+		}
+		if dependencies[name] && reasons[name] == "" {
+			kept = append(kept, name)
+			continue
+		}
+		reasons[name] = OmittedExcluded
+	}
+	sort.Strings(kept)
+	// The large lockfiles kept that nothing excludes.
+	var largeKept []string
+	for name := range dependencies {
+		if !excluded[name] && reasons[name] == "" {
+			largeKept = append(largeKept, name)
 		}
 	}
+	sort.Strings(largeKept)
 	// A reincluded path the size filter still leaves out is not read: it
 	// keeps its size reason, as an unread file in the review's scope.
 	reincluded = slices.DeleteFunc(reincluded, func(name string) bool {
 		return reasons[name] != "" && reasons[name] != OmittedExcluded
 	})
+	// The tree changes nothing but kept lockfiles when every other changed
+	// path is restored to base.
+	onlyDependencies := len(kept) > 0
+	for i := range changes {
+		name := changes[i].path
+		onlyDependencies = onlyDependencies && (reasons[name] != "" || (dependencies[name] && excluded[name]))
+	}
 	if len(reasons) == 0 {
-		return FilteredTree{Tree: tree, Reincluded: reincluded}, nil
+		return FilteredTree{Tree: tree, Reincluded: reincluded, Dependencies: kept, LargeLockfiles: largeKept, OnlyDependencies: onlyDependencies, UnsentDependencies: unsent}, nil
 	}
 
 	omitted := make([]OmittedFile, 0, len(reasons))
@@ -321,7 +395,7 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 	if err != nil {
 		return FilteredTree{}, err
 	}
-	return FilteredTree{Tree: filteredTree, OmittedFiles: omitted, Reincluded: reincluded}, nil
+	return FilteredTree{Tree: filteredTree, OmittedFiles: omitted, Reincluded: reincluded, Dependencies: kept, LargeLockfiles: largeKept, OnlyDependencies: onlyDependencies, UnsentDependencies: unsent}, nil
 }
 
 // directoryFileChangeGroups identifies no-renames diff paths that replace a

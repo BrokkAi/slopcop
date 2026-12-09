@@ -237,6 +237,9 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if notice := omittedFilesNotice(reportOptions.OmittedFiles); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
+	if notice := dependencyLockfilesNotice(prepared.dependencies, prepared.unsentDependencies); notice != "" && mode != modeAI {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+	}
 	if notice := withheldSecretsNotice(prepared.snapshot.Withheld); notice != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
@@ -1436,6 +1439,15 @@ type preparedCheck struct {
 	// files the service analyzed.
 	checkedTree  string
 	omittedFiles []report.OmittedFile
+	// dependencies are the changed lockfiles .bifrostignore or [check]
+	// exclude keeps out of checks that the patch carries all the same, for
+	// the hosted dependency check alone (see gitx.IsDependencyLockfile).
+	dependencies []string
+	// dependencyOnly says the patch carries nothing but dependencies.
+	dependencyOnly bool
+	// unsentDependencies are the excluded changed lockfiles whose patch was
+	// too large to send, so the dependency check does not read them.
+	unsentDependencies []string
 	// binaryFiles are the changed binary files that stayed in scope.
 	binaryFiles []report.BinaryFile
 	staticErr   error
@@ -1541,6 +1553,8 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		}
 	}
 	var omitted []report.OmittedFile
+	var dependencies, unsentDependencies []string
+	var dependencyOnly bool
 	var reviewIncluded []string
 	var reviewLeftOut []gitx.OmittedFile
 	reviewMergedClean, reviewSizeOmitted := false, false
@@ -1555,6 +1569,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		}
 		patchTree = filtered.Tree
 		omitted = reportOmitted(filtered.OmittedFiles)
+		dependencies, dependencyOnly, unsentDependencies = filtered.Dependencies, filtered.OnlyDependencies, filtered.UnsentDependencies
 		if len(opts.include) > 0 {
 			patterns, err := withIncludedPaths(repoRoot, base, snapshot.PatchTree, exclude, opts.include)
 			if err != nil {
@@ -1568,12 +1583,15 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			if err != nil {
 				return prepared, err
 			}
-			withInclude = includedUpload{tree: hosted.Tree, omitted: reportOmitted(hosted.OmittedFiles), change: change}
+			withInclude = includedUpload{tree: hosted.Tree, omitted: reportOmitted(hosted.OmittedFiles), dependencies: hosted.Dependencies, dependencyOnly: hosted.OnlyDependencies, unsentDependencies: hosted.UnsentDependencies, change: change}
 		}
 		// The review reads the patch's own tree unless it reads another tree
 		// or baseline, or --include or [review] brings excluded files back
 		// into it.
-		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 && len(nonCodeReviewed) == 0 {
+		// A patch that keeps a lockfile for the dependency check past the
+		// exclusions or the size filter is not the review's: the reviewers
+		// read neither.
+		if snapshot.Tree == snapshot.PatchTree && reviewBaseTree == "" && len(opts.include) == 0 && len(reviewInclude) == 0 && len(nonCodeReviewed) == 0 && len(filtered.Dependencies) == 0 && len(filtered.LargeLockfiles) == 0 {
 			reviewTree = patchTree
 			reviewLeftOut = filtered.OmittedFiles
 		} else {
@@ -1695,7 +1713,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	}
 	pushLevel = repositoryPushLevel(cfg, pushLevel, repositoryFailOn)
 	prepared = preparedCheck{repoRoot: repoRoot, snapshot: snapshot, reviewTree: reviewTree, reviewBaseTree: reviewBaseTree, reviewMergedIn: reviewMergedIn, reviewUnattributed: reviewUnattributed, reviewMergedClean: reviewMergedClean, reviewSizeOmitted: reviewSizeOmitted, reviewIncluded: reviewIncluded, nonCode: nonCode, scopesKnown: scopesErr == nil, reviewNonCode: nonCodeReviewed, reviewScope: reviewScopeDelta(repoRoot, exclude, opts.include, reviewScopes), reviewLeftOut: reviewLeftOut, checkedTree: patchTree,
-		omittedFiles: omitted, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
+		omittedFiles: omitted, dependencies: dependencies, dependencyOnly: dependencyOnly, unsentDependencies: unsentDependencies, binaryFiles: binaryFiles, files: change.Files, bytes: len(change.Patch), base: resolution,
 		failOn: failOn, repositoryFailOn: repositoryFailOn, pushLevel: pushLevel,
 		request: service.Request{BaseCommit: base, Change: base64.StdEncoding.EncodeToString(change.Patch), FailOn: failOn}}
 	if opts.mode == modeAI || opts.ai {
@@ -1741,11 +1759,14 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 		// The request carries the patterns and the patch the files they
 		// bring back; the patch without them is kept for a service from
 		// before include.
-		prepared.withoutInclude = &includeFallback{change: request.Change, checkedTree: prepared.checkedTree, omitted: prepared.omittedFiles, files: prepared.files, bytes: prepared.bytes}
+		prepared.withoutInclude = &includeFallback{change: request.Change, checkedTree: prepared.checkedTree, omitted: prepared.omittedFiles, dependencies: prepared.dependencies, dependencyOnly: prepared.dependencyOnly, unsentDependencies: prepared.unsentDependencies, files: prepared.files, bytes: prepared.bytes}
 		request.Include = slices.Clone(opts.include)
 		request.Change = base64.StdEncoding.EncodeToString(withInclude.change.Patch)
 		prepared.checkedTree = withInclude.tree
 		prepared.omittedFiles = withInclude.omitted
+		prepared.dependencies = withInclude.dependencies
+		prepared.dependencyOnly = withInclude.dependencyOnly
+		prepared.unsentDependencies = withInclude.unsentDependencies
 		prepared.files, prepared.bytes = withInclude.change.Files, len(withInclude.change.Patch)
 	}
 	choice := chooseWorkspace(opts.workspace, cfg, target, repoURL)
@@ -1761,18 +1782,24 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 // includedUpload is the patch of a check whose request carries --include,
 // with the excluded files the patterns bring back.
 type includedUpload struct {
-	tree    string
-	omitted []report.OmittedFile
-	change  gitx.WorkingChange
+	tree               string
+	omitted            []report.OmittedFile
+	dependencies       []string
+	dependencyOnly     bool
+	unsentDependencies []string
+	change             gitx.WorkingChange
 }
 
 // includeFallback is what a check sends, checks and omits without
 // --include in its request.
 type includeFallback struct {
-	change       string
-	checkedTree  string
-	omitted      []report.OmittedFile
-	files, bytes int
+	change             string
+	checkedTree        string
+	omitted            []report.OmittedFile
+	dependencies       []string
+	dependencyOnly     bool
+	unsentDependencies []string
+	files, bytes       int
 }
 
 // dropInclude makes the check the one it was without include in its
@@ -1788,6 +1815,9 @@ func (p *preparedCheck) dropInclude() bool {
 	p.request.Change = fallback.change
 	p.checkedTree = fallback.checkedTree
 	p.omittedFiles = fallback.omitted
+	p.dependencies = fallback.dependencies
+	p.dependencyOnly = fallback.dependencyOnly
+	p.unsentDependencies = fallback.unsentDependencies
 	p.files, p.bytes = fallback.files, fallback.bytes
 	return true
 }
@@ -2154,8 +2184,13 @@ func (p preparedCheck) onlyOmitted() bool {
 }
 
 // onlyExcluded reports a change whose every changed file .bifrostignore or
-// [check] exclude keeps out of checks, so nothing in it is in scope.
+// [check] exclude keeps out of checks, so nothing in it is in scope for the
+// reviewers or the hosted policies. Excluded lockfiles the patch carries for
+// the dependency check alone count as excluded: see onlyDependencies.
 func (p preparedCheck) onlyExcluded() bool {
+	if p.dependencyOnly {
+		return !slices.ContainsFunc(p.omittedFiles, func(file report.OmittedFile) bool { return file.Reason != gitx.OmittedExcluded })
+	}
 	if p.bytes != 0 || len(p.omittedFiles) == 0 {
 		return false
 	}
@@ -2167,6 +2202,19 @@ func (p preparedCheck) onlyExcluded() bool {
 	return true
 }
 
+// dependencyLockfilesNotice says which excluded lockfiles the upload carries
+// for the dependency check, and which it could not.
+func dependencyLockfilesNotice(sent, unsent []string) string {
+	var notices []string
+	if len(sent) > 0 {
+		notices = append(notices, fmt.Sprintf("slopcop: sent %d changed lockfile(s) that .bifrostignore or [check] exclude keeps out of checks (%s) for the dependency check only; no other hosted policy reads them, and the local review only if [review] include or --include names them.", len(sent), allFileNames(sent)))
+	}
+	if len(unsent) > 0 {
+		notices = append(notices, fmt.Sprintf("slopcop: the dependency check did not read %d changed lockfile(s) that .bifrostignore or [check] exclude keeps out of checks (%s): with the lockfiles sent, their changes are over %d bytes, too large to send.", len(unsent), allFileNames(unsent), gitx.MaxCheckLockfilePatchBytes))
+	}
+	return strings.Join(notices, "\n")
+}
+
 // nothingInScope says the check has nothing to send or review: every changed
 // file of the patch is excluded, its base is on origin, and, in a mode with
 // a review, the review's
@@ -2174,7 +2222,8 @@ func (p preparedCheck) onlyExcluded() bool {
 // patch (see localReviewBase), and changes it would read keep the check from
 // being skipped.
 func (p preparedCheck) nothingInScope(mode string) (bool, error) {
-	if !p.onlyExcluded() {
+	// An excluded lockfile still goes to the dependency check.
+	if !p.onlyExcluded() || len(p.dependencies) > 0 {
 		return false, nil
 	}
 	// The skip approves the whole tree, so its base must already be on
@@ -2227,6 +2276,9 @@ func excludedOnlyCheck(cmd *cobra.Command, opts *checkOptions, prepared prepared
 		fmt.Fprintln(cmd.ErrOrStderr(), notice)
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+summary+"; nothing to check.")
+	if notice := dependencyLockfilesNotice(nil, prepared.unsentDependencies); notice != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), notice)
+	}
 	unreviewedIncludeNotice(cmd.ErrOrStderr(), prepared, mode)
 	if prepared.base.warning != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), prepared.base.warning)
