@@ -448,15 +448,13 @@ func TestHookChecksNameTheirChange(t *testing.T) {
 
 // TestABindInTheSameTickAsTheLookupMovesTheWorkspace covers a Windows CI
 // flake of TestHookChecksNameTheirChange: Windows' clock can stamp a bind and
-// the lookup before it with one time, and the hook kept the old workspace.
+// a workspace lookup with one time, and the hook took the bind made after the
+// lookup for one made before it. A bind made after the lookup moves the
+// workspace, and one made before it does not, whatever times they carry.
 func TestABindInTheSameTickAsTheLookupMovesTheWorkspace(t *testing.T) {
 	isolateUserConfig(t)
 	const service = "https://slopcop.example"
-	var s hookState
-	s.learnWorkspace(service, "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a")
-	if got := s.workspaceID(service, ""); got == "" {
-		t.Fatal("the workspace just learned was forgotten before any bind")
-	}
+	const id = "5d4c3b2a-1f0e-4d9c-8b7a-6f5e4d3c2b1a"
 	path, err := loginMovedPath()
 	if err != nil {
 		t.Fatal(err)
@@ -464,12 +462,25 @@ func TestABindInTheSameTickAsTheLookupMovesTheWorkspace(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Unix(0, s.WorkspaceAt).UTC().Format(time.RFC3339Nano)
-	if err := os.WriteFile(path, []byte(at+"\n"), 0o600); err != nil {
-		t.Fatal(err)
+	tick := time.Now().UTC()
+	bind := func(at time.Time) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(at.Format(time.RFC3339Nano)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+
+	bind(tick)
+	var s hookState
+	s.learnWorkspace(service, id)
+	if got := s.workspaceID(service, ""); got != id {
+		t.Fatalf("workspace id = %q after a bind made before the lookup, want %q", got, id)
+	}
+	// A bind made after the lookup moves it even when the clock stamped it
+	// earlier: the hook notices a new bind, not a later time.
+	bind(tick.Add(-time.Second))
 	if got := s.workspaceID(service, ""); got != "" {
-		t.Fatalf("workspace id = %q after a bind stamped with the lookup's time, want none", got)
+		t.Fatalf("workspace id = %q after a bind made after the lookup, want none", got)
 	}
 }
 
