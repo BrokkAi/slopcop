@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -158,6 +159,17 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 		{"git push origin tag v1", false, nil},
 		{"git push origin v1", false, nil},
 		{"git push origin v1 && git push origin :refs/heads/old", false, nil},
+		// Deleting a remote branch sends nothing, so HEAD's tree is not
+		// judged (#317).
+		{"git push origin --delete release/v1.2.3", false, nil},
+		{"git push --delete origin release/v1.2.3", false, nil},
+		{"git push -d origin old other", false, nil},
+		{"git push origin :release/v1.2.3", false, nil},
+		{"git push origin --delete old 2>&1 | tail -3", false, nil},
+		{"git push origin --delete old && git push", true, []string{"HEAD's tree " + headTree}},
+		{"git push origin :old refs/tags/v2", true, []string{"sends refs/tags/v2"}},
+		{"git push --mirror origin", true, []string{"HEAD's tree " + headTree}},
+		{"git push --prune origin :old", true, []string{"HEAD's tree " + headTree}},
 		{"git push origin HEAD:refs/heads/older", false, nil},
 		{"git push", true, []string{"HEAD's tree " + headTree}},
 		// --tags sends every local tag, v2 among them.
@@ -214,6 +226,28 @@ func TestGateJudgesWhatAPushSends(t *testing.T) {
 				t.Errorf("%q: stderr lacks %q: %s", tc.command, want, stderr)
 			}
 		}
+	}
+
+	// A checkout whose HEAD is an unpushed, unchecked commit, as a worktree
+	// left after a release: deleting a remote branch still passes (#317).
+	// A checkout is armed by its own git directory's store.
+	if err := os.MkdirAll(filepath.Join(gitAt(t, other, "rev-parse", "--absolute-git-dir"), "slopcop"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := runGateHook(t, other, "git push origin HEAD:refs/heads/new"); !blocked {
+		t.Fatal("the unchecked checkout is not armed: a push of its HEAD was let through")
+	}
+	for _, command := range []string{
+		"git push origin --delete release/v1.2.3",
+		"git push -d origin release/v1.2.3",
+		"git push origin :refs/heads/release/v1.2.3",
+	} {
+		if blocked, stderr := runGateHook(t, other, command); blocked {
+			t.Errorf("%q from an unchecked HEAD: blocked: %s", command, stderr)
+		}
+	}
+	if blocked, _ := runGateHook(t, other, "git push origin :old HEAD:refs/heads/new"); !blocked {
+		t.Error("a deletion mixed with a push of the unchecked HEAD was let through")
 	}
 
 	// A remote that pushes somewhere other than it fetches from: its
