@@ -17,6 +17,10 @@ const MaxCheckLockfilePatchBytes int64 = 2 << 20
 var lockfileNames = map[string]bool{
 	"package-lock.json":   true,
 	"npm-shrinkwrap.json": true,
+	"yarn.lock":           true,
+	"pnpm-lock.yaml":      true,
+	"bun.lock":            true,
+	"bun.lockb":           true, // binary: the service names it unsupported
 	"Cargo.lock":          true,
 	"poetry.lock":         true,
 	"uv.lock":             true,

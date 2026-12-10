@@ -8,6 +8,7 @@ import "github.com/BrokkAi/slopcop/internal/gitx"
 // by path.
 var dependencyFiles = []string{
 	"package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock",
+	"bun.lock", "bun.lockb",
 	"Cargo.toml", "Cargo.lock",
 	"pyproject.toml", "uv.lock", "poetry.lock", "requirements*.txt",
 	"go.mod", "go.sum",

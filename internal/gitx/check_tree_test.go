@@ -755,6 +755,13 @@ func TestIsDependencyLockfile(t *testing.T) {
 		"svc/go.mod":                       true,
 		"go.work":                          true,
 		"poetry.lock":                      true,
+		"yarn.lock":                        true,
+		"apps/web/pnpm-lock.yaml":          true,
+		"bun.lock":                         true,
+		"bun.lockb":                        true,
+		"node_modules/x/yarn.lock":         false,
+		"yarn.lock.orig":                   false,
+		".npmrc":                           false,
 	} {
 		if got := IsDependencyLockfile(name); got != want {
 			t.Errorf("IsDependencyLockfile(%q) = %v; want %v", name, got, want)
