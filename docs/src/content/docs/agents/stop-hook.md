@@ -80,7 +80,8 @@ An agent often adds a dependency through its shell, with `npm install`,
 `pnpm add`, `cargo add`, or `uv add`, which no edit tool records. So the hook
 also checks when git shows one of these files changed, added, or untracked in
 any directory of the repository: `package.json`, `package-lock.json`,
-`npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `Cargo.toml`,
+`npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `bun.lock`,
+`bun.lockb`, `Cargo.toml`,
 `Cargo.lock`, `pyproject.toml`, `uv.lock`, `poetry.lock`, `requirements*.txt`,
 `go.mod`, and `go.sum`. Files git ignores and those under `node_modules` do not
 count.

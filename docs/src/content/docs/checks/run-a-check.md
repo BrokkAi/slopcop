@@ -115,7 +115,8 @@ the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`
 rules, `.slopcop/config.toml` and the `.bifrostignore` files themselves are
 always sent. So is a changed lockfile (`package-lock.json`,
-`npm-shrinkwrap.json`, `Cargo.lock` and the like, outside `node_modules/`),
+`npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`
+and the like, outside `node_modules/`),
 past the JSON size limit above, while the changes of the lockfiles it sends
 this way stay within 2 MiB together, even when the exclusions name it: the
 service's dependency check reads it for packages with a published security
