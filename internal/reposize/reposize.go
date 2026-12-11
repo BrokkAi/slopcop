@@ -260,6 +260,120 @@ func ExcludedPaths(ctx context.Context, root, tree string, paths []string) (map[
 	return excluded, nil
 }
 
+// ExcludedPastName is the set of paths, among those given, that ExcludedPaths
+// would still report once every pattern naming the path's own file name is
+// set aside: a pattern with no slash, not a negation, that matches the file
+// name, such as Cargo.lock or *.lock, but not one of nothing but "*", which
+// names every file, as a .bifrostignore of a directory does. A path it reports is kept out by its
+// directory, as under fixtures/**, or by a pattern with a path. The
+// dependency check reads an excluded lockfile only when this does not report
+// it, as the service decides.
+func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (map[string]bool, error) {
+	config, ignoreFiles, err := treeExclusionFiles(ctx, root, tree)
+	if err != nil {
+		return nil, err
+	}
+	exclude := strictExclude(config)
+	byName := map[string][]string{}
+	for _, name := range paths {
+		byName[path.Base(name)] = append(byName[path.Base(name)], name)
+	}
+	excluded := map[string]bool{}
+	for base, named := range byName {
+		files := make(map[string][]byte, len(ignoreFiles))
+		for dir, content := range ignoreFiles {
+			files[dir] = []byte(strings.Join(withoutNamePatterns(strings.Split(string(content), "\n"), base), "\n") + "\n")
+		}
+		found, err := excludedPaths(ctx, named, withoutNamePatterns(exclude, base), files)
+		if err != nil {
+			return nil, err
+		}
+		for name := range found {
+			excluded[name] = true
+		}
+	}
+	return excluded, nil
+}
+
+// posixClasses are the ASCII ranges of the POSIX character classes Git's
+// wildmatch reads in a bracket expression, such as [[:upper:]].
+var posixClasses = map[string]string{
+	"alnum":  "0-9A-Za-z",
+	"alpha":  "A-Za-z",
+	"blank":  " \t",
+	"cntrl":  "\x00-\x1f\x7f",
+	"digit":  "0-9",
+	"graph":  "!-~",
+	"lower":  "a-z",
+	"print":  " -~",
+	"punct":  "!-/:-@[-`{-~",
+	"space":  " \t\n\v\f\r",
+	"upper":  "A-Z",
+	"xdigit": "0-9A-Fa-f",
+}
+
+// gitGlob is the gitignore glob pattern written as path.Match reads it: a
+// class negated by "[!" as "[^", a "]" first in a class or a "-" first or
+// last escaped, and each POSIX class as its ranges.
+func gitGlob(pattern string) string {
+	var out strings.Builder
+	inClass := false
+	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
+		switch {
+		case c == '\\' && i+1 < len(pattern):
+			out.WriteString(pattern[i : i+2])
+			i++
+		case !inClass && c == '[':
+			inClass = true
+			out.WriteByte('[')
+			if i+1 < len(pattern) && (pattern[i+1] == '!' || pattern[i+1] == '^') {
+				out.WriteByte('^')
+				i++
+			}
+			if i+1 < len(pattern) && pattern[i+1] == ']' {
+				out.WriteString("\\]")
+				i++
+			}
+		case inClass && c == '[' && strings.HasPrefix(pattern[i:], "[:"):
+			if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
+				if ranges, ok := posixClasses[pattern[i+2:i+2+end]]; ok {
+					out.WriteString(ranges)
+					i += end + 3
+					continue
+				}
+			}
+			out.WriteByte(c)
+		case inClass && c == ']':
+			inClass = false
+			out.WriteByte(c)
+		case inClass && c == '-' && (i+1 >= len(pattern) || pattern[i+1] == ']' || strings.HasSuffix(out.String(), "[") || strings.HasSuffix(out.String(), "[^")):
+			// A hyphen first or last in a class is literal.
+			out.WriteString("\\-")
+		default:
+			out.WriteByte(c)
+		}
+	}
+	return out.String()
+}
+
+// withoutNamePatterns is the gitignore lines less the ones that name the
+// file name base: no slash, no leading "!", not only "*", and a glob
+// matching base.
+func withoutNamePatterns(lines []string, base string) []string {
+	var kept []string
+	for _, line := range lines {
+		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
+		if pattern != "" && !strings.HasPrefix(pattern, "#") && !strings.HasPrefix(pattern, "!") && !strings.Contains(pattern, "/") && strings.Trim(pattern, "*") != "" {
+			if matched, err := path.Match(gitGlob(pattern), base); err == nil && matched {
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	return kept
+}
+
 // ConfigExcludedPaths is the subset of ExcludedPaths that the [check]
 // exclude list of .slopcop/config.toml in tree keeps out on its own, so a
 // caller can name which file excluded a path: one ExcludedPaths returns but

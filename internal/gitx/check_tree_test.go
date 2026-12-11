@@ -64,7 +64,7 @@ func TestFilterCheckTreeClassificationAndPatchRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
-	result, err := FilterCheckTree(root, base, snapshot.Tree, nil)
+	result, err := FilterCheckTree(root, base, snapshot.Tree, nil, nil)
 	if err != nil {
 		t.Fatalf("FilterCheckTree: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestFilterCheckTreeIncludesExactGlobAndRenamePaths(t *testing.T) {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
 
-	defaultResult, err := FilterCheckTree(root, base, target.Tree, nil)
+	defaultResult, err := FilterCheckTree(root, base, target.Tree, nil, nil)
 	if err != nil {
 		t.Fatalf("FilterCheckTree default: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestFilterCheckTreeIncludesExactGlobAndRenamePaths(t *testing.T) {
 		t.Fatalf("default omitted paths = %+v; want all six large JSON rename endpoints and files", defaultResult.OmittedFiles)
 	}
 
-	included, err := FilterCheckTree(root, base, target.Tree, nil,
+	included, err := FilterCheckTree(root, base, target.Tree, nil, nil,
 		"literal[1].json",        // exact path wins over glob metacharacter interpretation
 		"src/**/*.json",          // Git globstar spans both src levels
 		"rename-destination.txt", // either endpoint includes the whole detected rename
@@ -235,7 +235,7 @@ func TestFilterCheckTreeIncludesExactGlobAndRenamePaths(t *testing.T) {
 		t.Errorf("omitted paths after includes = %v; want only literal1.json", gotOmitted)
 	}
 
-	nonmatch, err := FilterCheckTree(root, base, target.Tree, nil, "absent/**/*.ndjson")
+	nonmatch, err := FilterCheckTree(root, base, target.Tree, nil, nil, "absent/**/*.ndjson")
 	if err != nil {
 		t.Fatalf("FilterCheckTree with nonmatching include: %v", err)
 	}
@@ -269,7 +269,7 @@ func TestFilterCheckTreeUnusualPaths(t *testing.T) {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
 
-	filtered, err := FilterCheckTree(root, base, target.Tree, nil)
+	filtered, err := FilterCheckTree(root, base, target.Tree, nil, nil)
 	if err != nil {
 		t.Fatalf("FilterCheckTree: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestFilterCheckTreeUnusualPaths(t *testing.T) {
 
 	// A literal include must work even when the actual path contains Git
 	// pathspec metacharacters, a colon, a tab, and a newline.
-	included, err := FilterCheckTree(root, base, target.Tree, nil, jsonPath)
+	included, err := FilterCheckTree(root, base, target.Tree, nil, nil, jsonPath)
 	if err != nil {
 		t.Fatalf("FilterCheckTree exact unusual include: %v", err)
 	}
@@ -344,10 +344,10 @@ func TestFilterCheckTreeDirectoryFileTransitionRequiresInclude(t *testing.T) {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
 
-	if _, err := FilterCheckTree(root, base, target.Tree, nil); err == nil || !strings.Contains(err.Error(), "--include") {
+	if _, err := FilterCheckTree(root, base, target.Tree, nil, nil); err == nil || !strings.Contains(err.Error(), "--include") {
 		t.Fatalf("FilterCheckTree error = %v; want an actionable file/directory conflict with --include remedy", err)
 	}
-	withInclude, err := FilterCheckTree(root, base, target.Tree, nil, "large.json/main.go")
+	withInclude, err := FilterCheckTree(root, base, target.Tree, nil, nil, "large.json/main.go")
 	if err != nil {
 		t.Fatalf("FilterCheckTree with transition include: %v", err)
 	}
@@ -403,7 +403,7 @@ func TestFilterCheckTreeLeavesOutExcludedPaths(t *testing.T) {
 	}
 
 	// --include overrides only the size filter, never an exclusion.
-	result, err := FilterCheckTree(root, base, target.Tree, exclude, "records/b.json")
+	result, err := FilterCheckTree(root, base, target.Tree, exclude, nil, "records/b.json")
 	if err != nil {
 		t.Fatalf("FilterCheckTree: %v", err)
 	}
@@ -523,7 +523,7 @@ func TestFilterTreeReincludesAWholeExcludedTransition(t *testing.T) {
 	if err != nil || review.Tree != target.Tree || !reflect.DeepEqual(review.Reincluded, want) {
 		t.Errorf("review = %+v, %v; want the whole transition reincluded", review, err)
 	}
-	check, err := FilterCheckTree(root, base, target.Tree, all, "research/item/old.py")
+	check, err := FilterCheckTree(root, base, target.Tree, all, nil, "research/item/old.py")
 	if err != nil || len(check.OmittedFiles) != 2 || !reflect.DeepEqual(check.Reincluded, want) {
 		t.Errorf("check = %+v, %v; want the whole transition left out and reported reincluded", check, err)
 	}
@@ -619,7 +619,7 @@ func TestFilterReviewTreeKeepsNamedReviewPaths(t *testing.T) {
 		t.Errorf("omitted = %+v; want docs/dump.json left out by size and docs/d.md excluded", review.OmittedFiles)
 	}
 	// The check tree ignores them: the service leaves excluded paths out.
-	check, err := FilterCheckTree(root, base, target.Tree, docs)
+	check, err := FilterCheckTree(root, base, target.Tree, docs, nil)
 	if err != nil || len(check.OmittedFiles) != 4 {
 		t.Errorf("check = %+v, %v; want all four docs files left out", check, err)
 	}
@@ -640,14 +640,14 @@ func TestFilterCheckTreeSendsAPartlyExcludedTransitionWhole(t *testing.T) {
 		t.Fatalf("CaptureWorkingTree: %v", err)
 	}
 	partly := func([]string) (map[string]bool, error) { return map[string]bool{"data": true}, nil }
-	result, err := FilterCheckTree(root, base, target.Tree, partly)
+	result, err := FilterCheckTree(root, base, target.Tree, partly, nil)
 	if err != nil || result.Tree != target.Tree || len(result.OmittedFiles) != 0 {
 		t.Errorf("partly excluded transition = %+v, %v; want it sent whole", result, err)
 	}
 	whole := func([]string) (map[string]bool, error) {
 		return map[string]bool{"data": true, "data/main.go": true}, nil
 	}
-	result, err = FilterCheckTree(root, base, target.Tree, whole)
+	result, err = FilterCheckTree(root, base, target.Tree, whole, nil)
 	if err != nil || len(result.OmittedFiles) != 2 {
 		t.Fatalf("wholly excluded transition = %+v, %v; want both sides left out", result, err)
 	}
@@ -690,7 +690,7 @@ func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T
 		return excluded, nil
 	}
 
-	result, err := FilterCheckTree(root, base, target.Tree, exclude)
+	result, err := FilterCheckTree(root, base, target.Tree, exclude, nil)
 	if err != nil {
 		t.Fatalf("FilterCheckTree: %v", err)
 	}
@@ -730,7 +730,7 @@ func TestFilterCheckTreeKeepsExcludedLockfilesForTheDependencyCheck(t *testing.T
 
 	// Without exclusions the large lockfile is sent past the size filter and
 	// listed apart; the one whose patch is over the bound stays out as large.
-	result, err = FilterCheckTree(root, base, target.Tree, nil)
+	result, err = FilterCheckTree(root, base, target.Tree, nil, nil)
 	if err != nil {
 		t.Fatalf("FilterCheckTree without exclusions: %v", err)
 	}
@@ -796,7 +796,7 @@ func TestFilterCheckTreeSendsAMovedExcludedLockfile(t *testing.T) {
 		}
 		return excluded, nil
 	}
-	result, err := FilterCheckTree(root, base, target.Tree, exclude)
+	result, err := FilterCheckTree(root, base, target.Tree, exclude, nil)
 	if err != nil {
 		t.Fatalf("FilterCheckTree: %v", err)
 	}

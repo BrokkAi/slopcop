@@ -757,7 +757,9 @@ func TestReviewIncludeInConfigBringsExcludedFilesIntoTheReview(t *testing.T) {
 // A lockfile [check] exclude keeps out of checks still goes to the hosted
 // dependency check: a change of nothing else is sent, not skipped, with the
 // lockfile in its patch, and the reviewers read nothing. Their empty review
-// passes it, as it passes any excluded-only change.
+// passes it, as it passes any excluded-only change. A lockfile under an
+// excluded directory, such as a test fixture's, is not sent: only a
+// file-name pattern lets the dependency check past the exclusions.
 func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 	for _, mode := range []string{"static", "both"} {
 		t.Run(mode, func(t *testing.T) {
@@ -766,14 +768,16 @@ func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 				t.Setenv(name, "")
 			}
 			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
-			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"Cargo.lock\", \"records/**\"]\n")
+			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"Cargo.lock\", \"records/**\", \"fixtures/**\"]\n")
 			writeFile(t, repo, "Cargo.lock", "version = 3\n")
+			writeFile(t, repo, "fixtures/rule/Cargo.lock", "version = 3\n")
 			runGit(t, repo, "add", "-A")
 			runGit(t, repo, "commit", "-qm", "config")
 			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
 			runGit(t, repo, "update-ref", "refs/remotes/origin/main", base)
 			writeFile(t, repo, "Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\n")
 			writeFile(t, repo, "records/a.json", "{}\n")
+			writeFile(t, repo, "fixtures/rule/Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\n")
 			if mode == "both" {
 				// The fake reviewer reports findings if it reads anything.
 				t.Setenv("SLOPCOP_FAKE_ACP", "1")
@@ -804,7 +808,7 @@ func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit %d: %s\n%s", code, out, stderr)
 			}
-			if !strings.Contains(patch, "+++ b/Cargo.lock") || strings.Contains(patch, "records/a.json") {
+			if !strings.Contains(patch, "+++ b/Cargo.lock") || strings.Contains(patch, "records/a.json") || strings.Contains(patch, "fixtures/") {
 				t.Fatalf("patch sent = %q; want Cargo.lock alone", patch)
 			}
 			var doc struct {

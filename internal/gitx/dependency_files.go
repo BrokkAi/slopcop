@@ -35,10 +35,13 @@ var lockfileNames = map[string]bool{
 
 // IsDependencyLockfile reports whether name is a lockfile the hosted
 // dependency check reads. The hosted check is sent such a file even when
-// .bifrostignore or [check] exclude keeps it out of checks: the service
-// leaves it out of every other policy itself, and only the dependency check
-// reads it. A lockfile under node_modules is installed output, not the
-// project's, and is left to the exclusions.
+// .bifrostignore or [check] exclude keeps it out of checks by a file-name
+// pattern such as Cargo.lock or *.lock, as repositories exclude lockfiles as
+// generated files: the service leaves it out of every other policy itself,
+// and only the dependency check reads it. One kept out by its directory, as
+// under fixtures/**, stays out (see FilterCheckTree). A lockfile under
+// node_modules is installed output, not the project's, and is left to the
+// exclusions.
 func IsDependencyLockfile(name string) bool {
 	base := name[strings.LastIndexByte(name, '/')+1:]
 	if !lockfileNames[base] {

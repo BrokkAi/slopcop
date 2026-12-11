@@ -118,10 +118,12 @@ always sent. So is a changed lockfile (`package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`
 and the like, outside `node_modules/`),
 past the JSON size limit above, while the changes of the lockfiles it sends
-this way stay within 2 MiB together, even when the exclusions name it: the
-service's dependency check reads it for packages with a published security
+this way stay within 2 MiB together, even when the exclusions name it by
+its file name (`Cargo.lock`, `*.lock`): the service's dependency check reads it for packages with a published security
 advisory (today `package-lock.json`, `Cargo.lock`, `go.mod` and `go.work`; the others are sent
-ahead of the ecosystems still to come). No code rule reads an excluded one, and the local review treats
+ahead of the ecosystems still to come). A lockfile under an excluded
+directory, such as `fixtures/**`, or one a pattern with a path excludes, is
+not sent, and the dependency check reports nothing in it. No code rule reads an excluded one, and the local review treats
 it as any excluded or large file. The CLI says when it sends an excluded
 lockfile, and when one stays out over that bound, so the dependency check
 does not read it. A deleted file carries no content: the patch names the blob it

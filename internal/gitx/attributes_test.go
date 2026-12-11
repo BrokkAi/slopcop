@@ -23,7 +23,7 @@ func TestFilterCheckTreeIgnoresRepoAttributes(t *testing.T) {
 	}
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-q", "-m", "change")
-	filtered, err := FilterCheckTree(root, base, git(t, root, "rev-parse", "HEAD^{tree}"), nil)
+	filtered, err := FilterCheckTree(root, base, git(t, root, "rev-parse", "HEAD^{tree}"), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

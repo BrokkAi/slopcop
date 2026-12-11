@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -243,6 +244,66 @@ func TestExcludedPathsReadsTheExclusionsFromTheTree(t *testing.T) {
 	// the disk does not tell them apart.
 	if want := map[string]bool{"data/a.json": true, "src/scratch.tmp": true}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("excluded = %v; want %v", got, want)
+	}
+}
+
+func TestGitGlobMatchesAsGitDoes(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, name string
+		want          bool
+	}{
+		{"[!a]*.lock", "Cargo.lock", true},
+		{"[^C]*.lock", "Cargo.lock", false},
+		{"[[:upper:]]*.lock", "Cargo.lock", true},
+		{"[[:upper:]]*.lock", "yarn.lock", false},
+		{"[![:digit:]]om.xml", "pom.xml", true},
+		{"[]x]", "]", true},
+		{"[[:punct:]]x", "]x", true},
+		{"\\*.lock", "*.lock", true},
+		{"[C-]*.lock", "Cargo.lock", true},
+		{"[-C]*.lock", "-x.lock", true},
+		{"[!-]*.lock", "Cargo.lock", true},
+		{"[a-c]*.lock", "Cargo.lock", false},
+	} {
+		matched, err := path.Match(gitGlob(tc.pattern), tc.name)
+		if err != nil || matched != tc.want {
+			t.Errorf("%q (as %q) on %q = %v, %v; want %v", tc.pattern, gitGlob(tc.pattern), tc.name, matched, err, tc.want)
+		}
+	}
+}
+
+// A lockfile a file-name pattern excludes still reaches the dependency
+// check; one under an excluded directory, by [check] exclude or a
+// .bifrostignore, or excluded by a path, does not.
+func TestExcludedPastNameSetsAsideOnlyFileNamePatterns(t *testing.T) {
+	root, _ := repository(t, map[string]int{"src/main.go": 10})
+	writeText(t, root, ".slopcop/config.toml", "[check]\nexclude = [\"fixtures/**\", \"Cargo.lock\", \"*.lock\", \"[!a]*.mod\", \"pom.xml\", \"tools/go.mod\", \"build\"]\n")
+	writeText(t, root, "vendor/.bifrostignore", "*\n")
+	git(t, root, "add", "-A")
+	tree := git(t, root, "write-tree")
+	paths := []string{
+		"Cargo.lock", "web/yarn.lock", "app/pom.xml", "go.mod",
+		"fixtures/pom.xml", "fixtures/policy/rule/near-miss/pom.xml", "fixtures/Cargo.lock",
+		"vendor/lib/Cargo.lock", "tools/go.mod", "build/package-lock.json",
+	}
+	got, err := ExcludedPastName(context.Background(), root, tree, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{
+		"fixtures/pom.xml": true, "fixtures/policy/rule/near-miss/pom.xml": true, "fixtures/Cargo.lock": true,
+		"vendor/lib/Cargo.lock": true, "tools/go.mod": true, "build/package-lock.json": true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("excluded past name = %v; want %v", got, want)
+	}
+	// Every path is excluded all the same.
+	all, err := ExcludedPaths(context.Background(), root, tree, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != len(paths) {
+		t.Fatalf("excluded = %v; want all of %q", all, paths)
 	}
 }
 
