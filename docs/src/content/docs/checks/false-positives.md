@@ -359,9 +359,9 @@ still applies first; `[check]` only removes more.
   not reported as missing it. A list too long for the prompt is cut, and the
   reviewers are then told that a path it does not name may be left out too.
 - A lockfile excluded by its file name is the exception to `exclude`: the
-  dependency check still reads a changed `package-lock.json`, `Cargo.lock` or
-  `go.mod` that a pattern such as `Cargo.lock` or `*.lock` matches (more
-  ecosystems to come) and reports packages with a published security advisory, so excluding
+  dependency check still reads a changed lockfile, such as `package-lock.json`,
+  `Cargo.lock`, `go.mod` or a pip `requirements.txt`, that a pattern such as
+  `Cargo.lock`, `*.lock` or `requirements*.txt` matches and reports packages with a published security advisory, so excluding
   lockfiles as generated code does not hide those. A lockfile or build file
   under an excluded directory, such as a test fixture's `pom.xml` under
   `fixtures/**`, gets no dependency finding. The CLI sends a lockfile

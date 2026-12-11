@@ -768,9 +768,11 @@ func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 				t.Setenv(name, "")
 			}
 			repo := newRepo(t, "https://github.com/BrokkAi/slopcop.git")
-			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"Cargo.lock\", \"records/**\", \"fixtures/**\"]\n")
+			writeFile(t, repo, ".slopcop/config.toml", "[check]\nexclude = [\"Cargo.lock\", \"requirements*.txt\", \"records/**\", \"fixtures/**\"]\n")
 			writeFile(t, repo, "Cargo.lock", "version = 3\n")
+			writeFile(t, repo, "requirements-dev.txt", "pytest==8.0.0\n")
 			writeFile(t, repo, "fixtures/rule/Cargo.lock", "version = 3\n")
+			writeFile(t, repo, "fixtures/rule/requirements.txt", "requests==2.0.0\n")
 			runGit(t, repo, "add", "-A")
 			runGit(t, repo, "commit", "-qm", "config")
 			base := strings.TrimSpace(runGit(t, repo, "rev-parse", "HEAD"))
@@ -778,6 +780,8 @@ func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 			writeFile(t, repo, "Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\n")
 			writeFile(t, repo, "records/a.json", "{}\n")
 			writeFile(t, repo, "fixtures/rule/Cargo.lock", "version = 3\n\n[[package]]\nname = \"smallvec\"\nversion = \"1.6.0\"\n")
+			writeFile(t, repo, "requirements-dev.txt", "pytest==8.0.0\nurllib3==1.26.0\n")
+			writeFile(t, repo, "fixtures/rule/requirements.txt", "requests==2.5.0\n")
 			if mode == "both" {
 				// The fake reviewer reports findings if it reads anything.
 				t.Setenv("SLOPCOP_FAKE_ACP", "1")
@@ -808,8 +812,8 @@ func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("exit %d: %s\n%s", code, out, stderr)
 			}
-			if !strings.Contains(patch, "+++ b/Cargo.lock") || strings.Contains(patch, "records/a.json") || strings.Contains(patch, "fixtures/") {
-				t.Fatalf("patch sent = %q; want Cargo.lock alone", patch)
+			if !strings.Contains(patch, "+++ b/Cargo.lock") || !strings.Contains(patch, "+++ b/requirements-dev.txt") || strings.Contains(patch, "records/a.json") || strings.Contains(patch, "fixtures/") {
+				t.Fatalf("patch sent = %q; want Cargo.lock and requirements-dev.txt alone", patch)
 			}
 			var doc struct {
 				Status   string `json:"status"`
@@ -821,7 +825,7 @@ func TestExcludedLockfileIsSentForTheDependencyCheck(t *testing.T) {
 			if doc.Status != "clean" || !doc.Approved {
 				t.Fatalf("report=%s\n%s", out, stderr)
 			}
-			if strings.Contains(stderr, "nothing to check") || !strings.Contains(stderr, "sent 1 changed lockfile(s)") || !strings.Contains(stderr, "(Cargo.lock) for the dependency check only") {
+			if strings.Contains(stderr, "nothing to check") || !strings.Contains(stderr, "sent 2 changed lockfile(s)") || !strings.Contains(stderr, "(Cargo.lock, requirements-dev.txt) for the dependency check only") {
 				t.Fatalf("stderr=%s", stderr)
 			}
 		})
