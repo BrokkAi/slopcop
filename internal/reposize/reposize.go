@@ -313,8 +313,8 @@ var posixClasses = map[string]string{
 }
 
 // gitGlob is the gitignore glob pattern written as path.Match reads it: a
-// class negated by "[!" as "[^", a "]" first in a class escaped, and each
-// POSIX class as its ranges.
+// class negated by "[!" as "[^", a "]" first in a class or a "-" first or
+// last escaped, and each POSIX class as its ranges.
 func gitGlob(pattern string) string {
 	var out strings.Builder
 	inClass := false
@@ -347,6 +347,9 @@ func gitGlob(pattern string) string {
 		case inClass && c == ']':
 			inClass = false
 			out.WriteByte(c)
+		case inClass && c == '-' && (i+1 >= len(pattern) || pattern[i+1] == ']' || strings.HasSuffix(out.String(), "[") || strings.HasSuffix(out.String(), "[^")):
+			// A hyphen first or last in a class is literal.
+			out.WriteString("\\-")
 		default:
 			out.WriteByte(c)
 		}

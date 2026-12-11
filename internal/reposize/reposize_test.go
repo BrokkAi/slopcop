@@ -260,6 +260,10 @@ func TestGitGlobMatchesAsGitDoes(t *testing.T) {
 		{"[]x]", "]", true},
 		{"[[:punct:]]x", "]x", true},
 		{"\\*.lock", "*.lock", true},
+		{"[C-]*.lock", "Cargo.lock", true},
+		{"[-C]*.lock", "-x.lock", true},
+		{"[!-]*.lock", "Cargo.lock", true},
+		{"[a-c]*.lock", "Cargo.lock", false},
 	} {
 		matched, err := path.Match(gitGlob(tc.pattern), tc.name)
 		if err != nil || matched != tc.want {
