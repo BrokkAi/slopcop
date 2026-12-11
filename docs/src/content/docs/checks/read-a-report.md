@@ -181,6 +181,11 @@ result covers.
   `mapping` or `login`), and `change`, the step that checks the repository in
   another workspace instead. See
   [A workspace per repository](/account/workspaces/#a-workspace-per-repository).
+- **`pullRequestChecksTurnedOn`**: this check turned on the repository's
+  pull request checks, as the workspace's default does at an owner's or
+  manager's first check of a repository. It names the workspace and the
+  repository, and `turnOff` says how to turn them off again. See
+  [The first check](/checks/pull-requests/#the-first-check).
 - **`reusedFrom`**: `name` and `startedAt` of the workspace member whose
   identical check (same change, base commit and rules) answered this one,
   when another member started it within the hour. A reused check is not

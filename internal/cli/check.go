@@ -106,6 +106,9 @@ type staticOutcome struct {
 	status string
 	// addedTo is the workspace the check added the repository to.
 	addedTo *report.AddedWorkspace
+	// pullRequestsTurnedOn is set when the check turned the repository's
+	// pull request checks on.
+	pullRequestsTurnedOn *report.PullRequestChecksTurnedOn
 	// sizeBreakdown is the base tree's largest paths, for a repository the
 	// service said is near or over its checkout size limit.
 	sizeBreakdown *reposize.Breakdown
@@ -632,6 +635,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	reportOptions.AdvisoryFindings = advisory
 	if static.response != nil {
 		reportOptions.AddedTo = static.addedTo
+		reportOptions.PullRequestChecksTurnedOn = static.pullRequestsTurnedOn
 	}
 	render := func(w io.Writer, format string) error {
 		switch {
@@ -1002,10 +1006,9 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 	}
 	// Before the add, this workspace's listing said nothing of the
 	// repository, and no other workspace of the account may have it. Now it
-	// does, so ask again which workspace checks its pull requests.
-	if response.RepositoryAdded && !prepared.pullRequestsWarned {
-		warnPullRequestChecksAfterAdd(cmd, client, prepared.repoRoot)
-	}
+	// does, so ask again which workspace checks its pull requests, and say
+	// when this check turned them on.
+	turnedOn := noticePullRequestsAfterCheck(cmd, client, prepared, response, addedTo)
 	if !response.KnownStatus() {
 		fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: the service answered status %q, which this version of slopcop does not know, so the check fails. Update slopcop.\n", response.Status)
 	} else {
@@ -1024,7 +1027,7 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 	if response.KnownStatus() && hasNewFindings(response) {
 		response.Status = service.StatusFindings
 	}
-	return staticOutcome{response: &response, exit: exit, status: response.Status, sizeBreakdown: breakdown, addedTo: addedTo}
+	return staticOutcome{response: &response, exit: exit, status: response.Status, sizeBreakdown: breakdown, addedTo: addedTo, pullRequestsTurnedOn: turnedOn}
 }
 
 // noChecksLeftOutcome is the static half of a check the service refused

@@ -298,3 +298,96 @@ func TestTheCheckThatAddsARepositoryAsksAgainOnceItIsAdded(t *testing.T) {
 		t.Errorf("exit = %d, stderr = %q", code, stderr)
 	}
 }
+
+// turnedOnNotice is the start of what a check says when it turned the
+// repository's pull request checks on.
+const turnedOnNotice = "slopcop: this check turned on pull request checks for Acme/widgets in "
+
+// turnedOnReport reads pullRequestChecksTurnedOn from a json report.
+func turnedOnReport(t *testing.T, stdout string) map[string]any {
+	t.Helper()
+	var decoded map[string]any
+	if err := json.Unmarshal([]byte(stdout), &decoded); err != nil {
+		t.Fatalf("report is not json: %v\n%s", err, stdout)
+	}
+	turned, _ := decoded["pullRequestChecksTurnedOn"].(map[string]any)
+	return turned
+}
+
+func TestTheFirstCheckSaysOnceThatItTurnedPullRequestChecksOn(t *testing.T) {
+	isolateUserConfig(t)
+	realRepositoryCheck(t)
+	repo := newRepo(t, "https://github.com/Acme/widgets.git")
+	// The GitHub connection already added the repository, so the check does
+	// not add it: only the service's answer can say it turned checks on.
+	svc := &mapService{
+		repositories:      map[string][]string{teamID: {"Acme/widgets"}},
+		pullRequestsOn:    []string{},
+		firstCheckDefault: true,
+		sayTurnedOn:       true,
+	}
+	server := svc.start(t, "")
+
+	code, stdout, stderr := runCLI(t, "check", "--root", repo, "-w", teamID, "--format", "json", "--service", server.URL)
+	want := turnedOnNotice + "\"Acme team\", as that workspace's default does at an owner's or manager's first check of a repository. Unless another workspace turned them on first, pull requests to it on GitHub now get a SlopCop check from that workspace, each counted as a check, except ones a bot opens while the workspace leaves those out. " + pullRequestChecksTurnOff + "\n"
+	if code != 0 || strings.Count(stderr, want) != 1 {
+		t.Errorf("exit = %d, stderr = %q", code, stderr)
+	}
+	turned := turnedOnReport(t, stdout)
+	if turned["workspaceId"] != teamID || turned["workspaceName"] != "Acme team" || turned["repository"] != "Acme/widgets" || turned["turnOff"] != pullRequestChecksTurnOff {
+		t.Errorf("pullRequestChecksTurnedOn = %v", turned)
+	}
+
+	// The default applies once per repository, so the next check says nothing.
+	code, stdout, stderr = runCLI(t, "check", "--root", repo, "-w", teamID, "--format", "json", "--service", server.URL)
+	if code != 0 || strings.Contains(stderr, turnedOnNotice) || turnedOnReport(t, stdout) != nil {
+		t.Errorf("second check: exit = %d, stderr = %q, stdout = %s", code, stderr, stdout)
+	}
+}
+
+func TestTheCheckThatAddsARepositorySaysItTurnedPullRequestChecksOnWhenTheServiceDoesNotSay(t *testing.T) {
+	isolateUserConfig(t)
+	realRepositoryCheck(t)
+	repo := newRepo(t, "https://github.com/Acme/widgets.git")
+	// A service without pullRequestChecksTurnedOn: the check adds the
+	// repository, and the listing after it says the setting is now on.
+	svc := &mapService{repositories: map[string][]string{}, pullRequestsOn: []string{}, firstCheckDefault: true}
+	server := svc.start(t, "")
+
+	code, stdout, stderr := runCLI(t, "check", "--root", repo, "-w", teamID, "--format", "json", "--service", server.URL)
+	if code != 0 || !strings.Contains(stderr, "slopcop: added Acme/widgets") || strings.Count(stderr, turnedOnNotice+"\"Acme team\"") != 1 {
+		t.Errorf("exit = %d, stderr = %q", code, stderr)
+	}
+	if turned := turnedOnReport(t, stdout); turned["workspaceId"] != teamID {
+		t.Errorf("pullRequestChecksTurnedOn = %v", turned)
+	}
+
+	// The repository is added now and its setting stays on, but this check
+	// did not turn it on.
+	code, stdout, stderr = runCLI(t, "check", "--root", repo, "-w", teamID, "--format", "json", "--service", server.URL)
+	if code != 0 || strings.Contains(stderr, turnedOnNotice) || turnedOnReport(t, stdout) != nil {
+		t.Errorf("second check: exit = %d, stderr = %q, stdout = %s", code, stderr, stdout)
+	}
+}
+
+func TestACheckThatTurnsNoPullRequestChecksOnSaysNothingOfThem(t *testing.T) {
+	isolateUserConfig(t)
+	realRepositoryCheck(t)
+	repo := newRepo(t, "https://github.com/Acme/widgets.git")
+	for name, svc := range map[string]*mapService{
+		// The workspace's default is off: the check adds the repository and
+		// its setting stays off.
+		"default off, added":     {repositories: map[string][]string{}, pullRequestsOn: []string{}},
+		"default off, says so":   {repositories: map[string][]string{teamID: {"Acme/widgets"}}, pullRequestsOn: []string{}, sayTurnedOn: true},
+		"already on, not listed": {repositories: map[string][]string{teamID: {"Acme/widgets"}}, pullRequestsOn: []string{teamID}},
+		// The service says it turned nothing on, which the listing after the
+		// add does not overrule.
+		"says no, added": {repositories: map[string][]string{}, pullRequestsOn: []string{teamID}, sayTurnedOn: true},
+	} {
+		server := svc.start(t, "")
+		code, stdout, stderr := runCLI(t, "check", "--root", repo, "-w", teamID, "--format", "json", "--service", server.URL)
+		if code != 0 || strings.Contains(stderr, turnedOnNotice) || turnedOnReport(t, stdout) != nil {
+			t.Errorf("%s: exit = %d, stderr = %q, stdout = %s", name, code, stderr, stdout)
+		}
+	}
+}

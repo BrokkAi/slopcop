@@ -63,10 +63,25 @@ type AddedWorkspace struct {
 	Change string `json:"change"`
 }
 
+// PullRequestChecksTurnedOn is a check that turned on the workspace's Check
+// pull requests setting for the repository, as the workspace's default does
+// at an owner's or manager's first check of it, so an agent can tell the user
+// that the repository's pull requests are now checked, and how to stop that.
+type PullRequestChecksTurnedOn struct {
+	WorkspaceID   string `json:"workspaceId,omitempty"`
+	WorkspaceName string `json:"workspaceName,omitempty"`
+	Repository    string `json:"repository"`
+	// TurnOff says how to turn them off again, and how to stop the default.
+	TurnOff string `json:"turnOff"`
+}
+
 type Options struct {
 	// AddedTo is the workspace a check added the repository to, when it
 	// added one.
 	AddedTo *AddedWorkspace
+	// PullRequestChecksTurnedOn is set when the check turned the
+	// repository's pull request checks on.
+	PullRequestChecksTurnedOn *PullRequestChecksTurnedOn
 	// OmittedFiles lists files left out of both hosted upload and local review
 	// because of their size or the repository's exclusions, and the excluded
 	// files [review] non_code, [review] include or --include had the local
@@ -1348,6 +1363,9 @@ type jsonReport struct {
 	// AddedToWorkspace names the workspace the repository was added to. It
 	// is set only with RepositoryAdded.
 	AddedToWorkspace *AddedWorkspace `json:"addedToWorkspace,omitempty"`
+	// PullRequestChecksTurnedOn is set only when the check turned the
+	// workspace's Check pull requests setting on for the repository.
+	PullRequestChecksTurnedOn *PullRequestChecksTurnedOn `json:"pullRequestChecksTurnedOn,omitempty"`
 	// ReusedFrom is the service's: the workspace member whose identical
 	// check answered this one, set only when another login started it.
 	ReusedFrom *service.ReusedFrom `json:"reusedFrom,omitempty"`
@@ -1405,48 +1423,49 @@ func LowCreditsLine(credits *service.Credits) string {
 func writeJSON(w io.Writer, response service.Response, options Options) error {
 	inconclusive := inconclusiveChecks(response)
 	return encode(w, jsonReport{
-		OmittedFiles:         options.OmittedFiles,
-		BinaryFiles:          options.BinaryFiles,
-		CheckID:              response.CheckID,
-		Status:               status(response.Status, options),
-		Checks:               response.Checks,
-		Setup:                response.Setup,
-		PullRequestOverlap:   response.PullRequestOverlap,
-		Approved:             options.Approved,
-		StaticStatus:         options.StaticStatus,
-		ExitReason:           options.ExitReason,
-		AdvisoryFindings:     options.AdvisoryFindings,
-		Review:               reviewValue(options.Review),
-		ReviewSkipped:        options.ReviewSkipped,
-		BaseCommit:           response.BaseCommit,
-		Certainty:            options.Certainty,
-		Workspace:            options.Workspace,
-		Service:              options.Service,
-		Summary:              summaryValue(response.Summary, options.Review),
-		Findings:             listed(response, options),
-		Incomplete:           response.Incomplete,
-		IncompleteUnlisted:   incompleteUnlisted(response),
-		IncompleteReasons:    incompleteReasons(response.Incomplete),
-		RunFailures:          response.RunFailures,
-		Inconclusive:         inconclusive,
-		InconclusiveUnlisted: inconclusiveUnlisted(response, inconclusive),
-		InconclusiveReasons:  inconclusiveReasons(inconclusive),
-		ChangeCovered:        changeCovered(response, options),
-		Failure:              response.Failure,
-		RepositoryAdded:      response.RepositoryAdded,
-		AddedToWorkspace:     options.AddedTo,
-		ReusedFrom:           response.ReusedFrom,
-		InlineSuppressed:     response.InlineSuppressed,
-		DirectiveWarnings:    response.DirectiveWarnings,
-		EmptyChange:          options.EmptyChange,
-		SkillUpdated:         options.SkillUpdated,
-		Exclusions:           response.Exclusions,
-		RepositoryFailOn:     response.RepositoryFailOn,
-		RepositorySize:       response.RepositorySize,
-		SizeBreakdown:        options.SizeBreakdown,
-		LargeFiles:           options.LargeFiles,
-		OrgRules:             response.OrgRules,
-		Credits:              response.Credits,
+		OmittedFiles:              options.OmittedFiles,
+		BinaryFiles:               options.BinaryFiles,
+		CheckID:                   response.CheckID,
+		Status:                    status(response.Status, options),
+		Checks:                    response.Checks,
+		Setup:                     response.Setup,
+		PullRequestOverlap:        response.PullRequestOverlap,
+		Approved:                  options.Approved,
+		StaticStatus:              options.StaticStatus,
+		ExitReason:                options.ExitReason,
+		AdvisoryFindings:          options.AdvisoryFindings,
+		Review:                    reviewValue(options.Review),
+		ReviewSkipped:             options.ReviewSkipped,
+		BaseCommit:                response.BaseCommit,
+		Certainty:                 options.Certainty,
+		Workspace:                 options.Workspace,
+		Service:                   options.Service,
+		Summary:                   summaryValue(response.Summary, options.Review),
+		Findings:                  listed(response, options),
+		Incomplete:                response.Incomplete,
+		IncompleteUnlisted:        incompleteUnlisted(response),
+		IncompleteReasons:         incompleteReasons(response.Incomplete),
+		RunFailures:               response.RunFailures,
+		Inconclusive:              inconclusive,
+		InconclusiveUnlisted:      inconclusiveUnlisted(response, inconclusive),
+		InconclusiveReasons:       inconclusiveReasons(inconclusive),
+		ChangeCovered:             changeCovered(response, options),
+		Failure:                   response.Failure,
+		RepositoryAdded:           response.RepositoryAdded,
+		AddedToWorkspace:          options.AddedTo,
+		PullRequestChecksTurnedOn: options.PullRequestChecksTurnedOn,
+		ReusedFrom:                response.ReusedFrom,
+		InlineSuppressed:          response.InlineSuppressed,
+		DirectiveWarnings:         response.DirectiveWarnings,
+		EmptyChange:               options.EmptyChange,
+		SkillUpdated:              options.SkillUpdated,
+		Exclusions:                response.Exclusions,
+		RepositoryFailOn:          response.RepositoryFailOn,
+		RepositorySize:            response.RepositorySize,
+		SizeBreakdown:             options.SizeBreakdown,
+		LargeFiles:                options.LargeFiles,
+		OrgRules:                  response.OrgRules,
+		Credits:                   response.Credits,
 	}, "json report")
 }
 

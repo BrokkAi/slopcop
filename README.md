@@ -516,7 +516,9 @@ refuse when stdin is not a terminal. `--workspace` and `$SLOPCOP_WORKSPACE`
 still win for one command, and `slopcop status` prints the workspace a
 checkout gets and a `Chosen by` line saying why. Pull request checks do not
 follow the mapping: each workspace turns them on for a repository in the web
-app, `status` names the one that checks them on its `PR checks` line, and
+app, or at an owner's or manager's first check of it while the workspace's
+default is on (the check says so, and `json` carries
+`pullRequestChecksTurnedOn`), `status` names the one that checks them on its `PR checks` line, and
 `check` and `ignore` warn when it is not the workspace they ran in, since
 ignores made in one do not apply to the other. `workspace move <name|id>`
 moves them: it turns **Check pull requests** on in that workspace and off in

@@ -90,8 +90,9 @@ still runs.
 [Pull request checks](/checks/pull-requests/) do not follow any of this. A
 mapping, `--workspace` and the login's workspace choose where the checks this
 machine sends run. A pull request is checked by a workspace that has **Check
-pull requests** on for the repository in the web app, and when more than one
-has, by [the first to have turned it on](/checks/pull-requests/#more-than-one-workspace).
+pull requests** on for the repository, turned on in the web app or by an
+owner's or manager's [first check](/checks/pull-requests/#the-first-check)
+of the repository in that workspace, and when more than one has, by [the first to have turned it on](/checks/pull-requests/#more-than-one-workspace).
 So a repository can check locally in your team workspace while its pull
 requests are checked, and billed, in your personal one.
 

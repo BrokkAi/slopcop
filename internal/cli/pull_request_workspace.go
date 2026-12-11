@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/BrokkAi/slopcop/internal/report"
 	"github.com/BrokkAi/slopcop/internal/service"
 )
 
@@ -185,15 +186,75 @@ func warnPullRequestChecksElsewhere(cmd *cobra.Command, client *service.Client, 
 	return true
 }
 
-// warnPullRequestChecksAfterAdd is warnPullRequestChecksElsewhere after a
-// check added the repository, listed again within the same bound: the check
-// has already answered, so a slow listing is dropped.
-func warnPullRequestChecksAfterAdd(cmd *cobra.Command, client *service.Client, repoRoot string) {
-	ctx, cancel := context.WithTimeout(cmd.Context(), pullRequestLookupTimeout)
-	defer cancel()
-	if repository, err := checkRepository(ctx, client, repoRoot); err == nil {
-		warnPullRequestChecksElsewhere(cmd, client, repository)
+// pullRequestChecksTurnOff is how a person turns a repository's pull request
+// checks off again, and stops the workspace's default from turning them on
+// for the next repository. Both are in the web app: the CLI has no command
+// for either.
+const pullRequestChecksTurnOff = "To turn them off, a workspace owner or manager unticks Check pull requests in the repository's Settings in the web app; to stop a first check turning them on for other repositories, the workspace owner turns off \"Turn checks on when a repository is first checked\" in the workspace's Pull requests settings."
+
+// noticePullRequestsAfterCheck runs after a check the service answered. A
+// check that added the repository lists it again, within the lookup bound,
+// since before the add this workspace's listing said nothing of it: that
+// listing says which workspace checks its pull requests, and whether this
+// one's setting is on now. When the check turned the repository's pull
+// request checks on, it says so once on stderr and returns the same for the
+// report.
+//
+// The service turns them on at an owner's or manager's first check of a
+// repository whose checks nobody has decided, while the workspace's default
+// is on, and says so in pullRequestChecksTurnedOn. A service that does not
+// say is read from the listing, which only a check that added the repository
+// makes. The service says it added the repository only when the workspace did
+// not have it, and nobody can turn on the setting of a repository the
+// workspace does not have: a repository the GitHub connection added is one it
+// already has, so its check adds nothing and the listing is not read. A
+// setting on right after the add is the one the check turned on, whether the
+// service applied the first-check default or, before it, turned on checks for
+// every repository a check added. Every later check of it says nothing, since
+// the service turns them on once per repository and adds a repository once.
+func noticePullRequestsAfterCheck(cmd *cobra.Command, client *service.Client, prepared *preparedCheck, response service.Response, addedTo *report.AddedWorkspace) *report.PullRequestChecksTurnedOn {
+	turnedOn := response.PullRequestChecksTurnedOn != nil && *response.PullRequestChecksTurnedOn
+	if response.RepositoryAdded {
+		ctx, cancel := context.WithTimeout(cmd.Context(), pullRequestLookupTimeout)
+		repository, err := checkRepository(ctx, client, prepared.repoRoot)
+		cancel()
+		if err == nil {
+			if !prepared.pullRequestsWarned {
+				warnPullRequestChecksElsewhere(cmd, client, repository)
+			}
+			if response.PullRequestChecksTurnedOn == nil {
+				turnedOn = repository.PullRequestChecksEnabled != nil && *repository.PullRequestChecksEnabled
+			}
+		}
 	}
+	if !turnedOn {
+		return nil
+	}
+	turned := &report.PullRequestChecksTurnedOn{
+		WorkspaceID: firstWorkspaceID(response.WorkspaceID, prepared.workspaceID),
+		Repository:  repositoryName(prepared.request.RepoURL),
+		TurnOff:     pullRequestChecksTurnOff,
+	}
+	if addedTo != nil && addedTo.Name != "" && (turned.WorkspaceID == "" || strings.EqualFold(addedTo.ID, turned.WorkspaceID)) {
+		turned.WorkspaceID, turned.WorkspaceName = addedTo.ID, addedTo.Name
+	} else {
+		ctx, cancel := context.WithTimeout(cmd.Context(), pullRequestLookupTimeout)
+		if whoami, err := client.Whoami(ctx); err == nil {
+			if turned.WorkspaceID == "" {
+				turned.WorkspaceID = whoami.Workspace.ID
+			}
+			for _, workspace := range whoami.Workspaces {
+				if strings.EqualFold(workspace.ID, turned.WorkspaceID) {
+					turned.WorkspaceName = workspace.Name
+				}
+			}
+		}
+		cancel()
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(),
+		"slopcop: this check turned on pull request checks for %s in %s, as that workspace's default does at an owner's or manager's first check of a repository. Unless another workspace turned them on first, pull requests to it on GitHub now get a SlopCop check from that workspace, each counted as a check, except ones a bot opens while the workspace leaves those out. %s\n",
+		turned.Repository, workspaceName(turned.WorkspaceName, turned.WorkspaceName != ""), pullRequestChecksTurnOff)
+	return turned
 }
 
 // ignoreElsewhereNotice is warnIgnoreElsewhere, a variable so tests of
