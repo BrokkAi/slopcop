@@ -34,8 +34,10 @@ repository's pull request checks on GitHub, when the workspace's default says
 so: it says `this check turned on pull request checks for owner/name` on
 stderr, and `json` carries `pullRequestChecksTurnedOn` (`workspaceId`,
 `workspaceName`, `repository`, `turnOff`). Tell the user, in your summary,
-that its pull requests are now checked in that workspace and how to turn that
-off (`turnOff`); you cannot change the setting for them. Local review in `ai`
+that the setting is now on in that workspace, so its pull requests are
+checked there unless another workspace turned them on first (`slopcop status`
+names the one that runs them on its `PR checks` line), and how to turn the
+setting off (`turnOff`); you cannot change it for them. Local review in `ai`
 mode does not need the repository in the workspace. `slopcop status` says
 whether this checkout is added and active.
 

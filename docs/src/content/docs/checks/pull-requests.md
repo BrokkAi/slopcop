@@ -68,7 +68,7 @@ report carries it as
 [`pullRequestChecksTurnedOn`](/checks/output-formats/#json):
 
 ```text
-slopcop: this check turned on pull request checks for acme/widgets in "Acme", as that workspace's default does at an owner's or manager's first check of a repository: from now on its pull requests on GitHub get a SlopCop check, each counted as a check. To turn them off, ...
+slopcop: this check turned on pull request checks for acme/widgets in "Acme", as that workspace's default does at an owner's or manager's first check of a repository. Unless another workspace turned them on first, pull requests to it on GitHub now get a SlopCop check from that workspace, ... To turn them off, ...
 ```
 
 To turn one repository's checks off again, untick **Check pull requests** in

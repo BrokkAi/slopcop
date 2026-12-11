@@ -252,7 +252,7 @@ func noticePullRequestsAfterCheck(cmd *cobra.Command, client *service.Client, pr
 		cancel()
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(),
-		"slopcop: this check turned on pull request checks for %s in %s, as that workspace's default does at an owner's or manager's first check of a repository: from now on its pull requests on GitHub get a SlopCop check, each counted as a check. %s\n",
+		"slopcop: this check turned on pull request checks for %s in %s, as that workspace's default does at an owner's or manager's first check of a repository. Unless another workspace turned them on first, pull requests to it on GitHub now get a SlopCop check from that workspace, each counted as a check, except ones a bot opens while the workspace leaves those out. %s\n",
 		turned.Repository, workspaceName(turned.WorkspaceName, turned.WorkspaceName != ""), pullRequestChecksTurnOff)
 	return turned
 }
