@@ -118,8 +118,9 @@ always sent. So is a changed lockfile (`package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`,
 `uv.lock`, `poetry.lock`, `pdm.lock` and the like, and a pip requirements
 file: a `.txt` whose name holds `requirements`, or any `.txt` directly in a
-`requirements/` directory, but not a constraints file; outside
-`node_modules/` and Python environments such as `.venv/`),
+`requirements/` directory, but not a constraints file; none under
+`node_modules/`, and no Python lockfile or requirements file under a Python
+environment such as `.venv/`),
 past the JSON size limit above, while the changes of the lockfiles it sends
 this way stay within 2 MiB together, even when the exclusions name it by
 its file name (`Cargo.lock`, `*.lock`): the service's dependency check reads it for packages with a published security
