@@ -295,6 +295,25 @@ func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (m
 	return excluded, nil
 }
 
+// gitClassNegation is the gitignore glob pattern with each class negated by
+// "[!" written "[^", as path.Match reads a negated class.
+func gitClassNegation(pattern string) string {
+	var out strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		switch {
+		case pattern[i] == '\\' && i+1 < len(pattern):
+			out.WriteString(pattern[i : i+2])
+			i++
+		case pattern[i] == '[' && i+1 < len(pattern) && pattern[i+1] == '!':
+			out.WriteString("[^")
+			i++
+		default:
+			out.WriteByte(pattern[i])
+		}
+	}
+	return out.String()
+}
+
 // withoutNamePatterns is the gitignore lines less the ones that name the
 // file name base: no slash, no leading "!", not only "*", and a glob
 // matching base.
@@ -303,7 +322,7 @@ func withoutNamePatterns(lines []string, base string) []string {
 	for _, line := range lines {
 		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
 		if pattern != "" && !strings.HasPrefix(pattern, "#") && !strings.HasPrefix(pattern, "!") && !strings.Contains(pattern, "/") && strings.Trim(pattern, "*") != "" {
-			if matched, err := path.Match(pattern, base); err == nil && matched {
+			if matched, err := path.Match(gitClassNegation(pattern), base); err == nil && matched {
 				continue
 			}
 		}

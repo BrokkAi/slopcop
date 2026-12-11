@@ -251,12 +251,12 @@ func TestExcludedPathsReadsTheExclusionsFromTheTree(t *testing.T) {
 // .bifrostignore, or excluded by a path, does not.
 func TestExcludedPastNameSetsAsideOnlyFileNamePatterns(t *testing.T) {
 	root, _ := repository(t, map[string]int{"src/main.go": 10})
-	writeText(t, root, ".slopcop/config.toml", "[check]\nexclude = [\"fixtures/**\", \"Cargo.lock\", \"*.lock\", \"pom.xml\", \"tools/go.mod\", \"build\"]\n")
+	writeText(t, root, ".slopcop/config.toml", "[check]\nexclude = [\"fixtures/**\", \"Cargo.lock\", \"*.lock\", \"[!a]*.mod\", \"pom.xml\", \"tools/go.mod\", \"build\"]\n")
 	writeText(t, root, "vendor/.bifrostignore", "*\n")
 	git(t, root, "add", "-A")
 	tree := git(t, root, "write-tree")
 	paths := []string{
-		"Cargo.lock", "web/yarn.lock", "app/pom.xml",
+		"Cargo.lock", "web/yarn.lock", "app/pom.xml", "go.mod",
 		"fixtures/pom.xml", "fixtures/policy/rule/near-miss/pom.xml", "fixtures/Cargo.lock",
 		"vendor/lib/Cargo.lock", "tools/go.mod", "build/package-lock.json",
 	}
