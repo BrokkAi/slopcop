@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -260,31 +261,63 @@ func ExcludedPaths(ctx context.Context, root, tree string, paths []string) (map[
 	return excluded, nil
 }
 
-// ExcludedPastName is the set of paths, among those given, that ExcludedPaths
-// would still report once every pattern naming the path's own file name is
-// set aside: a pattern with no slash, not a negation, that matches the file
-// name, such as Cargo.lock or *.lock, but not one of nothing but "*", which
-// names every file, as a .bifrostignore of a directory does. A path it reports is kept out by its
-// directory, as under fixtures/**, or by a pattern with a path. The
-// dependency check reads an excluded lockfile only when this does not report
-// it, as the service decides.
+// ExcludedPastName is the set of paths, among those given, that the
+// exclusions keep out by more than their file name: the ones under a
+// directory ExcludedPaths keeps out, and the ones it would still report once
+// every pattern naming the path's own file name is set aside. A name pattern
+// has no slash, is not a negation, and matches the file name, such as
+// Cargo.lock or *.lock, but is not one of nothing but "*", which names every
+// file, as a .bifrostignore of a directory does. A path it reports is kept
+// out by its directory, as under fixtures/** or sample.lock/ for *.lock, or
+// by a pattern with a path. The dependency check reads an excluded lockfile
+// only when this does not report it, as the service decides.
 func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (map[string]bool, error) {
 	config, ignoreFiles, err := treeExclusionFiles(ctx, root, tree)
 	if err != nil {
 		return nil, err
 	}
 	exclude := strictExclude(config)
-	byName := map[string][]string{}
+	// A path under a directory the whole exclusions keep out is kept out by
+	// its directory: Git never brings back anything under an excluded
+	// directory. Each directory is asked as such, with its trailing slash,
+	// so a directory negation such as !sample.lock/ counts.
+	var directories []string
+	seen := map[string]bool{}
 	for _, name := range paths {
-		byName[path.Base(name)] = append(byName[path.Base(name)], name)
+		for i := strings.IndexByte(name, '/'); i >= 0; i = nextSlash(name, i) {
+			if directory := name[:i+1]; !seen[directory] {
+				seen[directory] = true
+				directories = append(directories, directory)
+			}
+		}
+	}
+	excludedDirectories := map[string]bool{}
+	if len(directories) > 0 {
+		if excludedDirectories, err = excludedPaths(ctx, directories, exclude, ignoreFiles); err != nil {
+			return nil, err
+		}
 	}
 	excluded := map[string]bool{}
-	for base, named := range byName {
+	byName := map[string][]string{}
+	for _, name := range paths {
+		underExcluded := false
+		for i := strings.IndexByte(name, '/'); i >= 0; i = nextSlash(name, i) {
+			underExcluded = underExcluded || excludedDirectories[name[:i+1]]
+		}
+		if underExcluded {
+			excluded[name] = true
+			continue
+		}
+		byName[path.Base(name)] = append(byName[path.Base(name)], name)
+	}
+	// The rest are judged with the patterns naming their file name set
+	// aside.
+	for _, base := range slices.Sorted(maps.Keys(byName)) {
 		files := make(map[string][]byte, len(ignoreFiles))
 		for dir, content := range ignoreFiles {
 			files[dir] = []byte(strings.Join(withoutNamePatterns(strings.Split(string(content), "\n"), base), "\n") + "\n")
 		}
-		found, err := excludedPaths(ctx, named, withoutNamePatterns(exclude, base), files)
+		found, err := excludedPaths(ctx, byName[base], withoutNamePatterns(exclude, base), files)
 		if err != nil {
 			return nil, err
 		}
@@ -293,6 +326,14 @@ func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (m
 		}
 	}
 	return excluded, nil
+}
+
+// nextSlash is the index of the next "/" in name after index i, or -1.
+func nextSlash(name string, i int) int {
+	if next := strings.IndexByte(name[i+1:], '/'); next >= 0 {
+		return i + 1 + next
+	}
+	return -1
 }
 
 // posixClasses are the ASCII ranges of the POSIX character classes Git's
@@ -358,20 +399,26 @@ func gitGlob(pattern string) string {
 }
 
 // withoutNamePatterns is the gitignore lines less the ones that name the
-// file name base: no slash, no leading "!", not only "*", and a glob
-// matching base.
+// file name base ([namesFile]).
 func withoutNamePatterns(lines []string, base string) []string {
 	var kept []string
 	for _, line := range lines {
-		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
-		if pattern != "" && !strings.HasPrefix(pattern, "#") && !strings.HasPrefix(pattern, "!") && !strings.Contains(pattern, "/") && strings.Trim(pattern, "*") != "" {
-			if matched, err := path.Match(gitGlob(pattern), base); err == nil && matched {
-				continue
-			}
+		if !namesFile(line, base) {
+			kept = append(kept, line)
 		}
-		kept = append(kept, line)
 	}
 	return kept
+}
+
+// namesFile reports whether the gitignore line names files by their name
+// and matches name.
+func namesFile(line, name string) bool {
+	pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
+	if pattern == "" || strings.HasPrefix(pattern, "#") || strings.HasPrefix(pattern, "!") || strings.Contains(pattern, "/") || strings.Trim(pattern, "*") == "" {
+		return false
+	}
+	matched, err := path.Match(gitGlob(pattern), name)
+	return err == nil && matched
 }
 
 // ConfigExcludedPaths is the subset of ExcludedPaths that the [check]

@@ -115,13 +115,18 @@ the analysis reads, such as a `Cargo.toml` or `package.json`, out of
 `[check] exclude`. The selected `.slopcop/policies`
 rules, `.slopcop/config.toml` and the `.bifrostignore` files themselves are
 always sent. So is a changed lockfile (`package-lock.json`,
-`npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`
-and the like, outside `node_modules/`),
+`npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `Cargo.lock`,
+`uv.lock`, `poetry.lock`, `pdm.lock` and the like, and a pip requirements
+file: a `.txt` whose name holds `requirements`, or any `.txt` directly in a
+`requirements/` directory, but not a constraints file; none under
+`node_modules/`, and no Python lockfile or requirements file under a Python
+environment such as `.venv/`),
 past the JSON size limit above, while the changes of the lockfiles it sends
 this way stay within 2 MiB together, even when the exclusions name it by
 its file name (`Cargo.lock`, `*.lock`): the service's dependency check reads it for packages with a published security
-advisory (today `package-lock.json`, `Cargo.lock`, `go.mod` and `go.work`; the others are sent
-ahead of the ecosystems still to come). A lockfile under an excluded
+advisory (npm, Yarn, pnpm, Bun, Cargo, Go, Python, RubyGems, Composer, Gradle
+and NuGet lockfiles today; the others are sent ahead of the ecosystems still
+to come). A lockfile under an excluded
 directory, such as `fixtures/**`, or one a pattern with a path excludes, is
 not sent, and the dependency check reports nothing in it. No code rule reads an excluded one, and the local review treats
 it as any excluded or large file. The CLI says when it sends an excluded

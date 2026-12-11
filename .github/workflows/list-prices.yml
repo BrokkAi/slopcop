@@ -67,6 +67,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
+          # The newest patch release, not the runner's cached one, so a
+          # standard-library fix ships and govulncheck sees it.
+          check-latest: true
           cache: true
       # A proposal is a pull request from this repository's own branch: a
       # fork can name a branch the same, and its file counts for nothing.
