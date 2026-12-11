@@ -48,8 +48,9 @@ var lockfileNames = map[string]bool{
 // A pip requirements file counts too, as the service's Python inventory
 // reads it: a .txt whose name holds "requirements", or any .txt directly in
 // a requirements/ directory, but never one whose name holds "constraint" in
-// any case (pip -c only bounds what other files ask for), and never under a
-// Python environment or install directory (pythonSkippedDirs).
+// any case (pip -c only bounds what other files ask for). Neither it nor a
+// Python lockfile counts under a Python environment or install directory
+// (pythonSkippedDirs).
 func IsDependencyLockfile(name string) bool {
 	slash := strings.LastIndexByte(name, '/')
 	base := name[slash+1:]
@@ -57,20 +58,28 @@ func IsDependencyLockfile(name string) bool {
 	if slices.Contains(dirs, "node_modules") {
 		return false
 	}
+	inPythonEnvironment := slices.ContainsFunc(dirs, func(dir string) bool { return pythonSkippedDirs[dir] })
 	if lockfileNames[base] {
-		return true
+		return !pythonLockfiles[base] || !inPythonEnvironment
 	}
-	if !strings.HasSuffix(base, ".txt") || strings.Contains(strings.ToLower(base), "constraint") {
-		return false
-	}
-	if slices.ContainsFunc(dirs, func(dir string) bool { return pythonSkippedDirs[dir] }) {
+	if !strings.HasSuffix(base, ".txt") || strings.Contains(strings.ToLower(base), "constraint") || inPythonEnvironment {
 		return false
 	}
 	return strings.Contains(base, "requirements") || (slash >= 0 && dirs[len(dirs)-1] == "requirements")
 }
 
+// pythonLockfiles are the lockfiles the service's Python inventory reads,
+// which it never reads in a pythonSkippedDirs directory.
+var pythonLockfiles = map[string]bool{
+	"uv.lock":      true,
+	"poetry.lock":  true,
+	"pdm.lock":     true,
+	"Pipfile.lock": true,
+}
+
 // pythonSkippedDirs are the directories the service's Python inventory never
-// reads a requirements file in: installed packages and virtual environments.
+// reads a Python lockfile or requirements file in: installed packages and
+// virtual environments.
 var pythonSkippedDirs = map[string]bool{
 	"site-packages":  true,
 	"node_modules":   true,

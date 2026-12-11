@@ -777,6 +777,9 @@ func TestIsDependencyLockfile(t *testing.T) {
 		".venv/lib/requirements.txt":         false,
 		"x/site-packages/a/requirements.txt": false,
 		"node_modules/x/requirements.txt":    false,
+		".venv/poetry.lock":                  false,
+		"x/.tox/py/uv.lock":                  false,
+		".venv/Cargo.lock":                   true,
 	} {
 		if got := IsDependencyLockfile(name); got != want {
 			t.Errorf("IsDependencyLockfile(%q) = %v; want %v", name, got, want)
