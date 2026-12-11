@@ -25,6 +25,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
+          # The newest patch release, not the runner's cached one, so a
+          # standard-library fix ships and govulncheck sees it.
+          check-latest: true
           cache: true
       # bash keeps one recipe working on all three runners, where `make` and a
       # POSIX shell are not a given.
@@ -78,6 +81,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
+          # The newest patch release, not the runner's cached one, so a
+          # standard-library fix ships and govulncheck sees it.
+          check-latest: true
           cache: true
       - name: Check the release config
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
@@ -117,6 +123,9 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.x'
+          # The newest patch release, not the runner's cached one, so a
+          # standard-library fix ships and govulncheck sees it.
+          check-latest: true
           cache: true
       # The wheels are packed from the same GoReleaser build the release uses,
       # so a target whose wheel cannot be packed, resolved, or installed fails
