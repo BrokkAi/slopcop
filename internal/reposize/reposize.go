@@ -260,6 +260,58 @@ func ExcludedPaths(ctx context.Context, root, tree string, paths []string) (map[
 	return excluded, nil
 }
 
+// ExcludedPastName is the set of paths, among those given, that ExcludedPaths
+// would still report once every pattern naming the path's own file name is
+// set aside: a pattern with no slash, not a negation, that matches the file
+// name, such as Cargo.lock or *.lock, but not one of nothing but "*", which
+// names every file, as a .bifrostignore of a directory does. A path it reports is kept out by its
+// directory, as under fixtures/**, or by a pattern with a path. The
+// dependency check reads an excluded lockfile only when this does not report
+// it, as the service decides.
+func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (map[string]bool, error) {
+	config, ignoreFiles, err := treeExclusionFiles(ctx, root, tree)
+	if err != nil {
+		return nil, err
+	}
+	exclude := strictExclude(config)
+	byName := map[string][]string{}
+	for _, name := range paths {
+		byName[path.Base(name)] = append(byName[path.Base(name)], name)
+	}
+	excluded := map[string]bool{}
+	for base, named := range byName {
+		files := make(map[string][]byte, len(ignoreFiles))
+		for dir, content := range ignoreFiles {
+			files[dir] = []byte(strings.Join(withoutNamePatterns(strings.Split(string(content), "\n"), base), "\n") + "\n")
+		}
+		found, err := excludedPaths(ctx, named, withoutNamePatterns(exclude, base), files)
+		if err != nil {
+			return nil, err
+		}
+		for name := range found {
+			excluded[name] = true
+		}
+	}
+	return excluded, nil
+}
+
+// withoutNamePatterns is the gitignore lines less the ones that name the
+// file name base: no slash, no leading "!", not only "*", and a glob
+// matching base.
+func withoutNamePatterns(lines []string, base string) []string {
+	var kept []string
+	for _, line := range lines {
+		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
+		if pattern != "" && !strings.HasPrefix(pattern, "#") && !strings.HasPrefix(pattern, "!") && !strings.Contains(pattern, "/") && strings.Trim(pattern, "*") != "" {
+			if matched, err := path.Match(pattern, base); err == nil && matched {
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	return kept
+}
+
 // ConfigExcludedPaths is the subset of ExcludedPaths that the [check]
 // exclude list of .slopcop/config.toml in tree keeps out on its own, so a
 // caller can name which file excluded a path: one ExcludedPaths returns but

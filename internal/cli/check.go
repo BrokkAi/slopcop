@@ -1528,6 +1528,11 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	}
 	patchTree, reviewTree := snapshot.PatchTree, snapshot.Tree
 	exclude := excludeOutsideSelection(repoRoot, snapshot.PatchTree, selection.Files)
+	// An excluded lockfile reaches the dependency check only when a file-name
+	// pattern alone excludes it, as the service decides.
+	pastName := func(paths []string) (map[string]bool, error) {
+		return reposize.ExcludedPastName(context.Background(), repoRoot, snapshot.PatchTree, paths)
+	}
 	// The repository's [review] table is read from the tree the service
 	// receives, as its exclusions are. Only a check that reviews needs it: a
 	// static-only check, and the Stop hook (no mode), which says nothing of
@@ -1563,7 +1568,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 	// leaves them out, as a service from before include needs.
 	var withInclude includedUpload
 	{
-		filtered, err := gitx.FilterCheckTree(repoRoot, base, patchTree, exclude, opts.include...)
+		filtered, err := gitx.FilterCheckTree(repoRoot, base, patchTree, exclude, pastName, opts.include...)
 		if err != nil {
 			return prepared, err
 		}
@@ -1575,7 +1580,7 @@ func prepareCheck(opts *checkOptions, cfg config.Config, serviceFlag, version, f
 			if err != nil {
 				return prepared, err
 			}
-			hosted, err := gitx.FilterCheckTree(repoRoot, base, snapshot.PatchTree, includeOverExclude(exclude, opts.include, nil), patterns...)
+			hosted, err := gitx.FilterCheckTree(repoRoot, base, snapshot.PatchTree, includeOverExclude(exclude, opts.include, nil), pastName, patterns...)
 			if err != nil {
 				return prepared, err
 			}

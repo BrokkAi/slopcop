@@ -77,9 +77,14 @@ type rawTreeChange struct {
 // caller's index and worktree are never changed, and tree itself remains the
 // original captured snapshot. An excluded dependency lockfile is the one
 // exception: when its patch is within MaxCheckLockfilePatchBytes it stays in
-// the tree, past the size filter too, listed in Dependencies.
-func FilterCheckTree(root, base, tree string, exclude Excluder, include ...string) (FilteredTree, error) {
-	return filterTree(root, base, tree, exclude, false, include, nil, nil)
+// the tree, past the size filter too, listed in Dependencies, unless
+// pastName reports it. pastName, given the excluded lockfiles, reports the
+// ones the exclusions keep out by more than a file-name pattern such as
+// Cargo.lock or *.lock: under an excluded directory such as fixtures/**, or
+// by a pattern with a path. Those stay out as excluded, so a fixture's
+// lockfile yields no dependency finding. Nil reports none.
+func FilterCheckTree(root, base, tree string, exclude, pastName Excluder, include ...string) (FilteredTree, error) {
+	return filterTree(root, base, tree, exclude, pastName, false, include, nil, nil)
 }
 
 // FilterReviewTree is FilterCheckTree for the local review: include also
@@ -90,10 +95,10 @@ func FilterCheckTree(root, base, tree string, exclude Excluder, include ...strin
 // paths treated as reviewInclude treats the ones it matches, named exactly:
 // the files the repository's [review] non_code matched.
 func FilterReviewTree(root, base, tree string, exclude Excluder, include, reviewInclude []string, reviewPaths ...string) (FilteredTree, error) {
-	return filterTree(root, base, tree, exclude, true, include, reviewInclude, reviewPaths)
+	return filterTree(root, base, tree, exclude, nil, true, include, reviewInclude, reviewPaths)
 }
 
-func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool, include, reviewInclude, reviewPaths []string) (FilteredTree, error) {
+func filterTree(root, base, tree string, exclude, pastName Excluder, includeExcluded bool, include, reviewInclude, reviewPaths []string) (FilteredTree, error) {
 	includedPaths, err := resolveIncludedPaths(root, base, tree, include)
 	if err != nil {
 		return FilteredTree{}, err
@@ -174,7 +179,9 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 	// The hosted check keeps an excluded lockfile, and one over the data size
 	// filter, for its dependency check while their patches together stay
 	// within MaxCheckLockfilePatchBytes, in path order; the service keeps an
-	// excluded one away from its other policies itself.
+	// excluded one away from its other policies itself. An excluded lockfile
+	// pastName reports, such as one under fixtures/**, stays out: the
+	// dependency check honours the exclusions but for a file-name pattern.
 	// A lockfile in a file/directory transition follows the transition.
 	dependencies := map[string]bool{}
 	var unsent []string
@@ -186,10 +193,24 @@ func filterTree(root, base, tree string, exclude Excluder, includeExcluded bool,
 				inTransition[name] = true
 			}
 		}
+		pastNamed := map[string]bool{}
+		if pastName != nil {
+			var lockfiles []string
+			for i := range changes {
+				if name := changes[i].path; excluded[name] && IsDependencyLockfile(name) {
+					lockfiles = append(lockfiles, name)
+				}
+			}
+			if len(lockfiles) > 0 {
+				if pastNamed, err = pastName(lockfiles); err != nil {
+					return FilteredTree{}, err
+				}
+			}
+		}
 		for i := range changes {
 			name := changes[i].path
 			large := maxInt64(changes[i].oldBytes, changes[i].newBytes) > MaxCheckDataBytes
-			if (!excluded[name] && !large) || inTransition[name] || !IsDependencyLockfile(name) {
+			if (!excluded[name] && !large) || inTransition[name] || !IsDependencyLockfile(name) || (excluded[name] && pastNamed[name]) {
 				continue
 			}
 			size, err := pathPatchBytes(root, base, tree, name)
