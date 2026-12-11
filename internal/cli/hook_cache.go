@@ -77,7 +77,8 @@ type hookState struct {
 	// credits are running low, which is said once in a session.
 	CreditsWarned bool `json:"creditsWarned,omitempty"`
 	// added is what to say, in this turn only, about a repository the
-	// hook's check just added to a workspace.
+	// hook's check just added to a workspace, or whose pull request checks
+	// it turned on.
 	added string
 	// lowCredits is what to say, in this turn only, about a balance
 	// running low.

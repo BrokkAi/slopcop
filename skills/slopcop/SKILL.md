@@ -28,7 +28,14 @@ repository was added to, that this workspace now checks and bills it, and
 that they can move it: `slopcop workspace map <name>` in the checkout at a
 terminal checks it in another of their workspaces from then on, and the
 owner removes it from this one with `slopcop repo disable`. You cannot run
-either for them, and do not pass `--workspace` to move it yourself. Local review in `ai`
+either for them, and do not pass `--workspace` to move it yourself.
+A first check by a workspace owner or manager can also turn on the
+repository's pull request checks on GitHub, when the workspace's default says
+so: it says `this check turned on pull request checks for owner/name` on
+stderr, and `json` carries `pullRequestChecksTurnedOn` (`workspaceId`,
+`workspaceName`, `repository`, `turnOff`). Tell the user, in your summary,
+that its pull requests are now checked in that workspace and how to turn that
+off (`turnOff`); you cannot change the setting for them. Local review in `ai`
 mode does not need the repository in the workspace. `slopcop status` says
 whether this checkout is added and active.
 
@@ -110,8 +117,9 @@ more than one stored, `whoami` also lists them and marks the default.
 `slopcop status` shows the same for this checkout: the repository `origin`
 names, whether the workspace has it and whether it is active. Its `Also in`
 line (`otherWorkspaces` in json) names the account's other workspaces that
-have the repository. Pull request checks are turned on per workspace in the
-web app and do not follow `--workspace` or a mapping; its `PR checks` line
+have the repository. Pull request checks are turned on per workspace, in the
+web app or by an owner's or manager's first check while the workspace's
+default is on, and do not follow `--workspace` or a mapping; its `PR checks` line
 names the workspace that runs them. When `check` or `ignore` warns that pull
 requests are checked in another workspace, an ignore here does not reach the
 pull request: tell the user, and use the `-w` the warning names to check and

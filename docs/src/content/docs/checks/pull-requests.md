@@ -22,6 +22,10 @@ those two describe GitHub.
 
 ## Turn it on
 
+Connecting GitHub turns nothing on. The SlopCop GitHub App and the
+workspace's connection to it let SlopCop reach a repository; its pull requests
+are checked only once someone chooses it.
+
 1. Install the [SlopCop GitHub App](https://github.com/apps/slop-cop) on the
    account or organization that owns the repository, and connect the
    workspace to it from the workspace's settings in the web app. See
@@ -30,12 +34,63 @@ those two describe GitHub.
 2. Accept the App's **Checks** permission. GitHub asks the App's owner once,
    on the installation's settings page. Until then the installation's pull
    requests get no check and nothing else changes; nobody signs in again.
-3. In the web app, open the repository's **Settings** and turn on **Check
-   pull requests**. A workspace owner or manager can change it; a member sees
-   whether it is on.
+3. Turn checks on for the repository, in one of these ways:
+   - In the web app, open the repository's **Settings** and turn on **Check
+     pull requests**. A workspace owner or manager can change it; a member
+     sees whether it is on.
+   - In the workspace's **Pull requests** settings, which list every
+     repository the connection reaches with its own switch. The workspace
+     owner can also turn checks on for all of them at once; SlopCop first
+     says how many repositories that is and about how many checks a month
+     their pull requests come to.
+   - Run `slopcop check` in a checkout of the repository, as a workspace
+     owner or manager. See [The first check](#the-first-check).
 
 The next push to a pull request is checked. Pull requests opened before that
 are checked on their next push, or when someone re-runs the check.
+
+### The first check
+
+While the workspace's **Turn checks on when a repository is first checked**
+setting is on, an owner's or manager's first `slopcop check` of a GitHub
+repository the workspace's connection reaches turns **Check pull requests** on
+for it, as if they had turned it on in the repository's settings. The setting
+is on in a new workspace. A check an agent's [Stop hook](/agents/stop-hook/)
+runs, or one through SlopCop's [hosted MCP server](/agents/app-builders/),
+counts the same way. A member's check, and a pull request's own check, never
+do.
+
+It happens once per repository. A repository whose checks someone has turned
+off stays off however often it is checked, and so does every repository a
+workspace already had before the setting existed. The check that turns them on
+says so on stderr, naming the repository and the workspace, and its `json`
+report carries it as
+[`pullRequestChecksTurnedOn`](/checks/output-formats/#json):
+
+```text
+slopcop: this check turned on pull request checks for acme/widgets in "Acme", as that workspace's default does at an owner's or manager's first check of a repository: from now on its pull requests on GitHub get a SlopCop check, each counted as a check. To turn them off, ...
+```
+
+To turn one repository's checks off again, untick **Check pull requests** in
+its **Settings**. To stop first checks turning them on, the workspace owner
+turns off **Turn checks on when a repository is first checked** in the
+workspace's **Pull requests** settings. Checks already on stay on.
+
+### Pull requests opened by bots
+
+In a new workspace, a pull request opened by an account GitHub marks as a bot,
+such as Dependabot or Renovate, is not checked. Its **SlopCop** check is
+neutral, "Not checked: a bot opened this pull request", so nothing is charged
+and a required check does not block its merge. To check them too, the
+workspace owner turns on **Check pull requests opened by bots** in the
+workspace's **Pull requests** settings; **Re-run** on such a check then checks
+it.
+
+GitHub's account type decides, not the account's name. Coding agents that
+open pull requests for someone, such as Copilot or Claude, are always checked.
+A workspace made before this setting existed keeps checking bots' pull
+requests. GitLab and Bitbucket do not say whether a merge or pull request's
+author is a bot, so there every one is checked.
 
 ## What a pull request shows
 
@@ -114,6 +169,7 @@ contributors without asking.
 | Check says | What to do |
 | --- | --- |
 | From outside the repository | A fork by someone who is not an owner, member, or collaborator. |
+| A bot opened this pull request | The workspace leaves bots' pull requests unchecked, as a new one does. The workspace owner turns on **Check pull requests opened by bots**; see [Pull requests opened by bots](#pull-requests-opened-by-bots). |
 | The change is too large | A check takes at most 4 MiB and 2,000 files, and GitHub must produce the diff. Split the pull request, or run `slopcop check` on part of it. |
 | The change cannot be checked | The diff touches a path a check refuses, such as one outside the repository. |
 | GitHub did not return the change | Push again or re-run the check. |

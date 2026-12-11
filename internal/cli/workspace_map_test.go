@@ -31,6 +31,15 @@ type mapService struct {
 	// then sends each workspace's own setting, and the first of them as
 	// pullRequestChecks, and the setting can be changed.
 	pullRequestsOn []string
+	// firstCheckDefault is the workspaces' default that a first check of a
+	// repository whose pull request checks nobody has decided turns them on,
+	// adding the workspace to pullRequestsOn. It applies once per workspace.
+	firstCheckDefault bool
+	// decided are the workspaces whose pull request checks have been decided.
+	decided map[string]bool
+	// sayTurnedOn sends pullRequestChecksTurnedOn in the check's answer;
+	// without it the answer leaves it out, as an older service does.
+	sayTurnedOn bool
 	// undelivered says no workspace in pullRequestsOn can deliver the pull
 	// requests, so none checks them.
 	undelivered bool
@@ -130,10 +139,25 @@ func (s *mapService) start(t *testing.T, repo string) *httptest.Server {
 				repoURL, _ := body["repoUrl"].(string)
 				s.repositories[workspace] = append(s.repositories[workspace], repositoryName(repoURL))
 			}
-			_ = json.NewEncoder(w).Encode(service.Response{
+			turnedOn := false
+			if s.firstCheckDefault && !s.decided[workspace] {
+				if s.decided == nil {
+					s.decided = map[string]bool{}
+				}
+				s.decided[workspace] = true
+				if !slices.Contains(s.pullRequestsOn, workspace) {
+					s.pullRequestsOn = append(s.pullRequestsOn, workspace)
+					turnedOn = true
+				}
+			}
+			answer := service.Response{
 				Status: service.StatusClean, BaseCommit: base, Applied: true,
 				Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, RepositoryAdded: added,
-			})
+			}
+			if s.sayTurnedOn {
+				answer.PullRequestChecksTurnedOn = &turnedOn
+			}
+			_ = json.NewEncoder(w).Encode(answer)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -731,5 +755,29 @@ func TestWorkspaceMapSaysPullRequestChecksAreUnaffected(t *testing.T) {
 	code, _, stderr = runCLI(t, "workspace", "map", "Acme team", "--root", gitlab, "--service", server.URL)
 	if code != 0 || strings.Contains(stderr, "pull request checks") {
 		t.Errorf("gitlab: exit = %d, stderr = %q", code, stderr)
+	}
+}
+
+func TestTheHookSaysOnceThatItTurnedPullRequestChecksOn(t *testing.T) {
+	isolateHook(t)
+	repo := newRepo(t, "https://github.com/Acme/widgets.git")
+	writeFile(t, repo, "demo.go", "package demo\n")
+	writeSessionEdits(t, repo, "demo.go")
+	svc := &mapService{
+		repositories:      map[string][]string{personalID: {"Acme/widgets"}},
+		pullRequestsOn:    []string{},
+		firstCheckDefault: true,
+		sayTurnedOn:       true,
+	}
+	server := svc.start(t, "")
+
+	output := runTestHook(t, server.URL, stopPayload(repo, false))
+	want := "slopcop: the automatic check turned on pull request checks for Acme/widgets"
+	if !strings.Contains(output.SystemMessage, want) || !strings.Contains(output.SystemMessage, "Turn checks on when a repository is first checked") {
+		t.Errorf("system message = %q", output.SystemMessage)
+	}
+	writeFile(t, repo, "demo.go", "package demo // again\n")
+	if output := runTestHook(t, server.URL, stopPayload(repo, false)); strings.Contains(output.SystemMessage, want) {
+		t.Errorf("second output = %+v, want it said once", output)
 	}
 }

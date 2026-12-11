@@ -265,6 +265,12 @@ type Response struct {
 	// added the repository to the workspace. A service from before it omits
 	// it.
 	RepositoryAdded bool `json:"repositoryAdded,omitempty"`
+	// PullRequestChecksTurnedOn says whether this check turned the
+	// workspace's Check pull requests setting on for the repository, as the
+	// workspace's default does at an owner's or manager's first check of a
+	// repository whose pull request checks nobody has decided. It is nil
+	// from a service that does not say.
+	PullRequestChecksTurnedOn *bool `json:"pullRequestChecksTurnedOn,omitempty"`
 	// ReusedFrom names the workspace member whose identical check answered
 	// this one, when another login in the workspace started it. The service
 	// did not charge for it. The caller's own check, and a service from
