@@ -204,8 +204,13 @@ const pullRequestChecksTurnOff = "To turn them off, a workspace owner or manager
 // repository whose checks nobody has decided, while the workspace's default
 // is on, and says so in pullRequestChecksTurnedOn. A service that does not
 // say is read from the listing, which only a check that added the repository
-// makes: the repository was new to the workspace, so a setting on right after
-// is the one the check turned on. Every later check of it says nothing, since
+// makes. The service says it added the repository only when the workspace did
+// not have it, and nobody can turn on the setting of a repository the
+// workspace does not have: a repository the GitHub connection added is one it
+// already has, so its check adds nothing and the listing is not read. A
+// setting on right after the add is the one the check turned on, whether the
+// service applied the first-check default or, before it, turned on checks for
+// every repository a check added. Every later check of it says nothing, since
 // the service turns them on once per repository and adds a repository once.
 func noticePullRequestsAfterCheck(cmd *cobra.Command, client *service.Client, prepared *preparedCheck, response service.Response, addedTo *report.AddedWorkspace) *report.PullRequestChecksTurnedOn {
 	turnedOn := response.PullRequestChecksTurnedOn != nil && *response.PullRequestChecksTurnedOn

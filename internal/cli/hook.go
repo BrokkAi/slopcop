@@ -382,8 +382,9 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 		// The service turns them on once per repository, so this is said
 		// once. Only a service that says so is heard: the hook does not list
 		// the repository again after the check.
-		line := fmt.Sprintf("slopcop: the automatic check turned on pull request checks for %s, as the workspace's default does at an owner's or manager's first check of a repository: its pull requests on GitHub now get a SlopCop check, each counted as a check. %s",
-			repositoryName(prepared.request.RepoURL), pullRequestChecksTurnOff)
+		workspace := addedWorkspace(ctx, prepared.client, prepared.request.RepoURL, prepared.choice)
+		line := fmt.Sprintf("slopcop: the automatic check turned on pull request checks for %s in %s, as that workspace's default does at an owner's or manager's first check of a repository: its pull requests on GitHub now get a SlopCop check, each counted as a check. %s",
+			repositoryName(prepared.request.RepoURL), workspaceName(workspace.Name, workspace.Name != ""), pullRequestChecksTurnOff)
 		state.added = strings.TrimSpace(state.added + "\n" + line)
 	}
 	if line := report.LowCreditsLine(response.Credits); line != "" && !state.CreditsWarned {

@@ -772,7 +772,7 @@ func TestTheHookSaysOnceThatItTurnedPullRequestChecksOn(t *testing.T) {
 	server := svc.start(t, "")
 
 	output := runTestHook(t, server.URL, stopPayload(repo, false))
-	want := "slopcop: the automatic check turned on pull request checks for Acme/widgets"
+	want := "slopcop: the automatic check turned on pull request checks for Acme/widgets in \"Dave\""
 	if !strings.Contains(output.SystemMessage, want) || !strings.Contains(output.SystemMessage, "Turn checks on when a repository is first checked") {
 		t.Errorf("system message = %q", output.SystemMessage)
 	}
