@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -24,6 +25,7 @@ var lockfileNames = map[string]bool{
 	"Cargo.lock":          true,
 	"poetry.lock":         true,
 	"uv.lock":             true,
+	"pdm.lock":            true,
 	"Pipfile.lock":        true,
 	"gradle.lockfile":     true,
 	"packages.lock.json":  true,
@@ -34,7 +36,7 @@ var lockfileNames = map[string]bool{
 }
 
 // IsDependencyLockfile reports whether name is a lockfile the hosted
-// dependency check reads. The hosted check is sent such a file even when
+// dependency check reads, by file name or as a pip requirements file. The hosted check is sent such a file even when
 // .bifrostignore or [check] exclude keeps it out of checks by a file-name
 // pattern such as Cargo.lock or *.lock, as repositories exclude lockfiles as
 // generated files: the service leaves it out of every other policy itself,
@@ -42,12 +44,40 @@ var lockfileNames = map[string]bool{
 // under fixtures/**, stays out (see FilterCheckTree). A lockfile under
 // node_modules is installed output, not the project's, and is left to the
 // exclusions.
+//
+// A pip requirements file counts too, as the service's Python inventory
+// reads it: a .txt whose name holds "requirements", or any .txt directly in
+// a requirements/ directory, but never one whose name holds "constraint" in
+// any case (pip -c only bounds what other files ask for), and never under a
+// Python environment or install directory (pythonSkippedDirs).
 func IsDependencyLockfile(name string) bool {
-	base := name[strings.LastIndexByte(name, '/')+1:]
-	if !lockfileNames[base] {
+	slash := strings.LastIndexByte(name, '/')
+	base := name[slash+1:]
+	dirs := strings.Split(name[:max(slash, 0)], "/")
+	if slices.Contains(dirs, "node_modules") {
 		return false
 	}
-	return !strings.HasPrefix(name, "node_modules/") && !strings.Contains(name, "/node_modules/")
+	if lockfileNames[base] {
+		return true
+	}
+	if !strings.HasSuffix(base, ".txt") || strings.Contains(strings.ToLower(base), "constraint") {
+		return false
+	}
+	if slices.ContainsFunc(dirs, func(dir string) bool { return pythonSkippedDirs[dir] }) {
+		return false
+	}
+	return strings.Contains(base, "requirements") || (slash >= 0 && dirs[len(dirs)-1] == "requirements")
+}
+
+// pythonSkippedDirs are the directories the service's Python inventory never
+// reads a requirements file in: installed packages and virtual environments.
+var pythonSkippedDirs = map[string]bool{
+	"site-packages":  true,
+	"node_modules":   true,
+	".venv":          true,
+	".tox":           true,
+	".nox":           true,
+	"__pypackages__": true,
 }
 
 // pathPatchBytes is the size of the patch between base and tree for the one
