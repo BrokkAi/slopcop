@@ -113,4 +113,6 @@ See [Data and privacy](/account/privacy/).
   Stop hook.
 - [Other agents](/agents/other-agents/): opencode, and anything with a shell.
 - [MCP reference](/agents/app-builders/): Lovable, Bolt, and other agents
-  with no shell, which check over SlopCop's hosted MCP server.
+  with no shell, which check over SlopCop's hosted MCP server. It runs the
+  hosted check only, without local review or the push gate, so an agent with a
+  shell should use the CLI.

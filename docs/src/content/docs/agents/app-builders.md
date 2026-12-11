@@ -20,6 +20,27 @@ ignores, rate limits, and [credits](/account/credits/) as `slopcop check` and
 `slopcop ignore`. Any MCP client that can call a remote server over streamable
 HTTP with a bearer token can use it the same way.
 
+## What MCP leaves out
+
+The MCP server runs the hosted static check only. It does not have what the
+CLI does on your machine:
+
+- **Local review.** Once `slopcop init` has picked reviewers, `slopcop check`
+  also runs independent [reviewers](/agents/overview/#local-review) on your own
+  model logins. Those run where the code is, so a remote server cannot start
+  them.
+- **The push gate.** In the agents it supports, such as Claude Code and Codex,
+  `slopcop init` installs a hook that holds back the agent's `git push` and
+  `gh pr create` until a check passes. Over MCP, checking every change is up to
+  the agent's instructions.
+- **The agent skill and `slopcop init`'s setup**, which teach an agent when to
+  check and how to triage.
+
+If your agent can run shell commands, as Claude Code, Codex, Cursor, Devin and
+most coding agents can, use the CLI instead: see
+[Agents overview](/agents/overview/). The MCP server's own instructions tell an
+agent the same.
+
 <!-- TODO: Lovable and Bolt end to end against the hosted endpoint is
 BrokkAi/bifrost-service#992, still open. Recheck the connector steps below
 once it lands. -->
