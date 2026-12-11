@@ -364,7 +364,8 @@ still applies first; `[check]` only removes more.
   ecosystems to come) and reports packages with a published security advisory, so excluding
   lockfiles as generated code does not hide those. A lockfile or build file
   under an excluded directory, such as a test fixture's `pom.xml` under
-  `fixtures/**`, gets no dependency finding. The CLI sends it for that
+  `fixtures/**`, gets no dependency finding. The CLI sends a lockfile
+  excluded by its file name for that
   check and lists it on stderr; no code rule reads it, and the local
   reviewers only if `[review]` or `--include` names it. Lockfile changes over
   2 MiB together are the limit: the CLI then names the lockfiles it could not

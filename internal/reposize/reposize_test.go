@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -243,6 +244,27 @@ func TestExcludedPathsReadsTheExclusionsFromTheTree(t *testing.T) {
 	// the disk does not tell them apart.
 	if want := map[string]bool{"data/a.json": true, "src/scratch.tmp": true}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("excluded = %v; want %v", got, want)
+	}
+}
+
+func TestGitGlobMatchesAsGitDoes(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, name string
+		want          bool
+	}{
+		{"[!a]*.lock", "Cargo.lock", true},
+		{"[^C]*.lock", "Cargo.lock", false},
+		{"[[:upper:]]*.lock", "Cargo.lock", true},
+		{"[[:upper:]]*.lock", "yarn.lock", false},
+		{"[![:digit:]]om.xml", "pom.xml", true},
+		{"[]x]", "]", true},
+		{"[[:punct:]]x", "]x", true},
+		{"\\*.lock", "*.lock", true},
+	} {
+		matched, err := path.Match(gitGlob(tc.pattern), tc.name)
+		if err != nil || matched != tc.want {
+			t.Errorf("%q (as %q) on %q = %v, %v; want %v", tc.pattern, gitGlob(tc.pattern), tc.name, matched, err, tc.want)
+		}
 	}
 }
 

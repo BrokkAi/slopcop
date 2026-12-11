@@ -295,20 +295,60 @@ func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (m
 	return excluded, nil
 }
 
-// gitClassNegation is the gitignore glob pattern with each class negated by
-// "[!" written "[^", as path.Match reads a negated class.
-func gitClassNegation(pattern string) string {
+// posixClasses are the ASCII ranges of the POSIX character classes Git's
+// wildmatch reads in a bracket expression, such as [[:upper:]].
+var posixClasses = map[string]string{
+	"alnum":  "0-9A-Za-z",
+	"alpha":  "A-Za-z",
+	"blank":  " \t",
+	"cntrl":  "\x00-\x1f\x7f",
+	"digit":  "0-9",
+	"graph":  "!-~",
+	"lower":  "a-z",
+	"print":  " -~",
+	"punct":  "!-/:-@[-`{-~",
+	"space":  " \t\n\v\f\r",
+	"upper":  "A-Z",
+	"xdigit": "0-9A-Fa-f",
+}
+
+// gitGlob is the gitignore glob pattern written as path.Match reads it: a
+// class negated by "[!" as "[^", a "]" first in a class escaped, and each
+// POSIX class as its ranges.
+func gitGlob(pattern string) string {
 	var out strings.Builder
+	inClass := false
 	for i := 0; i < len(pattern); i++ {
+		c := pattern[i]
 		switch {
-		case pattern[i] == '\\' && i+1 < len(pattern):
+		case c == '\\' && i+1 < len(pattern):
 			out.WriteString(pattern[i : i+2])
 			i++
-		case pattern[i] == '[' && i+1 < len(pattern) && pattern[i+1] == '!':
-			out.WriteString("[^")
-			i++
+		case !inClass && c == '[':
+			inClass = true
+			out.WriteByte('[')
+			if i+1 < len(pattern) && (pattern[i+1] == '!' || pattern[i+1] == '^') {
+				out.WriteByte('^')
+				i++
+			}
+			if i+1 < len(pattern) && pattern[i+1] == ']' {
+				out.WriteString("\\]")
+				i++
+			}
+		case inClass && c == '[' && strings.HasPrefix(pattern[i:], "[:"):
+			if end := strings.Index(pattern[i+2:], ":]"); end >= 0 {
+				if ranges, ok := posixClasses[pattern[i+2:i+2+end]]; ok {
+					out.WriteString(ranges)
+					i += end + 3
+					continue
+				}
+			}
+			out.WriteByte(c)
+		case inClass && c == ']':
+			inClass = false
+			out.WriteByte(c)
 		default:
-			out.WriteByte(pattern[i])
+			out.WriteByte(c)
 		}
 	}
 	return out.String()
@@ -322,7 +362,7 @@ func withoutNamePatterns(lines []string, base string) []string {
 	for _, line := range lines {
 		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
 		if pattern != "" && !strings.HasPrefix(pattern, "#") && !strings.HasPrefix(pattern, "!") && !strings.Contains(pattern, "/") && strings.Trim(pattern, "*") != "" {
-			if matched, err := path.Match(gitClassNegation(pattern), base); err == nil && matched {
+			if matched, err := path.Match(gitGlob(pattern), base); err == nil && matched {
 				continue
 			}
 		}
