@@ -277,7 +277,7 @@ func TestGitGlobMatchesAsGitDoes(t *testing.T) {
 // .bifrostignore, or excluded by a path, does not.
 func TestExcludedPastNameSetsAsideOnlyFileNamePatterns(t *testing.T) {
 	root, _ := repository(t, map[string]int{"src/main.go": 10})
-	writeText(t, root, ".slopcop/config.toml", "[check]\nexclude = [\"fixtures/**\", \"Cargo.lock\", \"*.lock\", \"[!a]*.mod\", \"pom.xml\", \"tools/go.mod\", \"build\"]\n")
+	writeText(t, root, ".slopcop/config.toml", "[check]\nexclude = [\"fixtures/**\", \"Cargo.lock\", \"*.lock\", \"!kept.lock/\", \"[!a]*.mod\", \"pom.xml\", \"tools/go.mod\", \"build\"]\n")
 	writeText(t, root, "vendor/.bifrostignore", "*\n")
 	// A nested pattern applies only below its directory, so it does not
 	// name the directory it is in.
@@ -289,6 +289,9 @@ func TestExcludedPastNameSetsAsideOnlyFileNamePatterns(t *testing.T) {
 		"fixtures/pom.xml", "fixtures/policy/rule/near-miss/pom.xml", "fixtures/Cargo.lock",
 		"vendor/lib/Cargo.lock", "tools/go.mod", "build/package-lock.json",
 		"sample.lock/Cargo.lock", "samples.json/package-lock.json",
+		// A directory negation brings kept.lock/ back, so the lockfile under
+		// it is excluded by its name alone.
+		"kept.lock/Cargo.lock",
 	}
 	got, err := ExcludedPastName(context.Background(), root, tree, paths)
 	if err != nil {
