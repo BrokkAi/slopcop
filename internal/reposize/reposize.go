@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -274,17 +275,38 @@ func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (m
 		return nil, err
 	}
 	exclude := strictExclude(config)
-	byName := map[string][]string{}
+	// Paths judged by the same exclusions, keyed by what those say.
+	type judged struct {
+		files    map[string][]byte
+		patterns []string
+		paths    []string
+	}
+	groups := map[string]*judged{}
+	var keys []string
 	for _, name := range paths {
-		byName[path.Base(name)] = append(byName[path.Base(name)], name)
+		dir, base := path.Split(name)
+		dir = strings.TrimSuffix(dir, "/")
+		files := make(map[string][]byte, len(ignoreFiles))
+		var key strings.Builder
+		for _, ignoreDir := range slices.Sorted(maps.Keys(ignoreFiles)) {
+			lines := withoutNamePatterns(strings.Split(string(ignoreFiles[ignoreDir]), "\n"), base, directoriesBelow(dir, ignoreDir))
+			files[ignoreDir] = []byte(strings.Join(lines, "\n") + "\n")
+			key.WriteString(ignoreDir + "\x00" + string(files[ignoreDir]) + "\x00")
+		}
+		patterns := withoutNamePatterns(exclude, base, directoriesBelow(dir, "."))
+		key.WriteString(strings.Join(patterns, "\n"))
+		group, ok := groups[key.String()]
+		if !ok {
+			group = &judged{files: files, patterns: patterns}
+			groups[key.String()] = group
+			keys = append(keys, key.String())
+		}
+		group.paths = append(group.paths, name)
 	}
 	excluded := map[string]bool{}
-	for base, named := range byName {
-		files := make(map[string][]byte, len(ignoreFiles))
-		for dir, content := range ignoreFiles {
-			files[dir] = []byte(strings.Join(withoutNamePatterns(strings.Split(string(content), "\n"), base), "\n") + "\n")
-		}
-		found, err := excludedPaths(ctx, named, withoutNamePatterns(exclude, base), files)
+	for _, key := range keys {
+		group := groups[key]
+		found, err := excludedPaths(ctx, group.paths, group.patterns, group.files)
 		if err != nil {
 			return nil, err
 		}
@@ -293,6 +315,23 @@ func ExcludedPastName(ctx context.Context, root, tree string, paths []string) (m
 		}
 	}
 	return excluded, nil
+}
+
+// directoriesBelow is the directories of dir, a path's directory, below
+// scope, the directory an ignore file applies in ("." for the root): the
+// ones its patterns can name. None when scope is not dir or above it.
+func directoriesBelow(dir, scope string) []string {
+	rest := dir
+	if scope != "." {
+		if dir != scope && !strings.HasPrefix(dir, scope+"/") {
+			return nil
+		}
+		rest = strings.TrimPrefix(strings.TrimPrefix(dir, scope), "/")
+	}
+	if rest == "" {
+		return nil
+	}
+	return strings.Split(rest, "/")
 }
 
 // posixClasses are the ASCII ranges of the POSIX character classes Git's
@@ -358,20 +397,29 @@ func gitGlob(pattern string) string {
 }
 
 // withoutNamePatterns is the gitignore lines less the ones that name the
-// file name base: no slash, no leading "!", not only "*", and a glob
-// matching base.
-func withoutNamePatterns(lines []string, base string) []string {
+// file name base and none of the directories dirs, which a pattern naming
+// one excludes by its directory: no slash, no leading "!", not only "*",
+// and a glob matching base.
+func withoutNamePatterns(lines []string, base string, dirs []string) []string {
 	var kept []string
 	for _, line := range lines {
-		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
-		if pattern != "" && !strings.HasPrefix(pattern, "#") && !strings.HasPrefix(pattern, "!") && !strings.Contains(pattern, "/") && strings.Trim(pattern, "*") != "" {
-			if matched, err := path.Match(gitGlob(pattern), base); err == nil && matched {
-				continue
-			}
+		if namesFile(line, base) && !slices.ContainsFunc(dirs, func(dir string) bool { return namesFile(line, dir) }) {
+			continue
 		}
 		kept = append(kept, line)
 	}
 	return kept
+}
+
+// namesFile reports whether the gitignore line names files by their name
+// and matches name.
+func namesFile(line, name string) bool {
+	pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
+	if pattern == "" || strings.HasPrefix(pattern, "#") || strings.HasPrefix(pattern, "!") || strings.Contains(pattern, "/") || strings.Trim(pattern, "*") == "" {
+		return false
+	}
+	matched, err := path.Match(gitGlob(pattern), name)
+	return err == nil && matched
 }
 
 // ConfigExcludedPaths is the subset of ExcludedPaths that the [check]
