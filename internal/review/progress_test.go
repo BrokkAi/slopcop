@@ -264,3 +264,18 @@ func TestStaticApprovalNotes(t *testing.T) {
 		t.Fatalf("forgetting twice: %v", err)
 	}
 }
+
+// An adapter that ends its turn with the provider's capacity error has not
+// reviewed. A review that speaks of some other capacity has.
+func TestACapacityErrorIsNotAReview(t *testing.T) {
+	for reply, want := range map[string]bool{
+		"Service unavailable: model at capacity":                              true,
+		"Selected model is at capacity. Please try a different model.":        true,
+		"The queue drops writes once it is at capacity.":                      false,
+		"- [P1] Retry when the model is at capacity - a.go:1\n  It gives up.": false,
+	} {
+		if got := connectionReply(reply); got != want {
+			t.Errorf("connectionReply(%q) = %v, want %v", reply, got, want)
+		}
+	}
+}

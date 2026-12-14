@@ -178,6 +178,7 @@ func (m *progressMeter) retryingFor(now time.Time) (time.Duration, string) {
 // returns when the reviewer's context ends.
 func (s *runner) watchProgress(m *progressMeter, start time.Time, timeout time.Duration) {
 	limit := min(NoProgressTimeout, timeout)
+	retryLimit := min(RetryingTimeout, limit)
 	ticker := time.NewTicker(progressTick)
 	defer ticker.Stop()
 	for {
@@ -191,7 +192,7 @@ func (s *runner) watchProgress(m *progressMeter, start time.Time, timeout time.D
 			s.halt(fmt.Errorf("%w: the reviewer ran %s by the wall clock, past its %s timeout (the computer may have slept)", context.DeadlineExceeded, ran.Round(time.Second), timeout))
 			return
 		}
-		if retrying, status := m.retryingFor(now); retrying >= min(RetryingTimeout, limit) {
+		if retrying, status := m.retryingFor(now); retrying >= retryLimit {
 			s.halt(noProgressError(retrying, status))
 			return
 		}

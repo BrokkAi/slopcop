@@ -348,7 +348,7 @@ func failureCause(text string) cause {
 		return causeQuota
 	case has("rate limit", "rate_limit", "too many requests", "status 429", "code 429"):
 		return causeRate
-	case has("at capacity"):
+	case has("model is at capacity", "model at capacity"):
 		return causeCapacity
 	case has(networkWords...):
 		return causeNetwork
@@ -364,13 +364,14 @@ var priorityTag = regexp.MustCompile(`\[P[0-3]\]`)
 
 // connectionReply reports whether a reply is an adapter's own connection
 // error rather than a review: it has no [Pn] finding and names a transport
-// failure. A review always tags its findings, so a finding that mentions a
+// failure or a model at capacity. A review always tags its findings, so a finding that mentions a
 // network problem is never mistaken for one.
 func connectionReply(text string) bool {
 	if text == "" || priorityTag.MatchString(text) {
 		return false
 	}
-	return failureCause(text) == causeNetwork
+	found := failureCause(text)
+	return found == causeNetwork || found == causeCapacity
 }
 
 // explainFailure turns a reviewer's final error into one that says what to do.
