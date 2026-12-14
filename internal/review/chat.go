@@ -250,7 +250,7 @@ func (s *runner) prepareChat(root, model string) error {
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
-	s.setSession(session.SessionId)
+	s.setSession(session.SessionId, root)
 	option := configOption(session.ConfigOptions, "model")
 	if option == nil || string(option.CurrentValue) != model {
 		return errors.New("the adapter did not confirm the configured model, so the reviewer does not run")

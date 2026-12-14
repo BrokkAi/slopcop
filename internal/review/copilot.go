@@ -113,7 +113,7 @@ func listCopilotModels(ctx context.Context, root string, base []string, dir stri
 		}
 		session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: workspace, McpServers: []acp.McpServer{}})
 		if err == nil {
-			s.setSession(session.SessionId)
+			s.setSession(session.SessionId, workspace)
 		}
 		err = startError(s.ctx, err)
 		s.stop()
@@ -264,7 +264,7 @@ func (s *runner) prepareCopilot(root, model string) error {
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
-	s.setSession(session.SessionId)
+	s.setSession(session.SessionId, root)
 	options := session.ConfigOptions
 	set := func(o *acp.SessionConfigOptionSelect, value string) error {
 		r, err := s.conn.SetSessionConfigOption(s.ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{SessionId: session.SessionId, ConfigId: o.Id, Value: acp.SessionConfigValueId(value)}})

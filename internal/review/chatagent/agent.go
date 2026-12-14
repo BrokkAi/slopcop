@@ -458,7 +458,12 @@ func (a *agent) runTool(ctx context.Context, session acp.SessionId, tree *snapsh
 		// An error can echo what the model sent, so it counts too.
 		result = "Error: " + err.Error()
 	}
-	if len(result) > *budget {
+	over := len(result) > *budget
+	if known && (err != nil || over) {
+		// The call was logged before it ran; say that the model saw no file.
+		_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: session, Update: acp.UpdateToolCall(acp.ToolCallId(id), acp.WithUpdateStatus(acp.ToolCallStatusFailed))})
+	}
+	if over {
 		return "", errReadLimit
 	}
 	*budget -= len(result)

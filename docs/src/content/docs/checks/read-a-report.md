@@ -289,6 +289,45 @@ The note is advice: it changes neither the status nor the exit code. Split a
 large source file by responsibility, or keep a generated one out of checks with
 `[check] exclude`. In `json` the list is `largeFiles`.
 
+## What each reviewer opened
+
+A reviewer decides for itself which files to read, so `No findings.` can come
+from one that read the whole change or from one that skipped part of it. Each
+reviewer's lines in the report say which:
+
+```text
+  1-terra gpt-6.1-terra high: clean
+    Coverage: opened 10 of 11 changed files, with 259 of the 279 changed lines
+    Not opened: internal/cli/doctor_test.go
+```
+
+A changed file counts as opened once the reviewer read its diff or the file
+itself. Slopcop tells from the reviewer's tool calls: the file a read tool was
+given, or, for a Codex reviewer, which reads with shell commands, the text a
+command printed. That has limits:
+
+- Opened does not mean read in full, or that the reviewer saw the changed lines.
+  A reviewer may read part of a long file, and its agent may cut long output.
+- A file that only turned up in a search tool's results is not opened. What a
+  command prints counts from six lines in a row, blank ones aside, or the whole
+  of a shorter file; a search that prints that much counts too.
+- Files share licenses and imports, so the lines must include one like those the
+  change wrote and be in no other changed file. The command or its output must
+  also hold the file's path from the repository root, which a command that reads
+  by a wildcard, or from a subdirectory, may not.
+- A new file that copies an unchanged one can count as opened when one command
+  prints the original and names the copy.
+
+So "not opened" means there is no record that the reviewer opened the file.
+
+Coverage is information only: it changes neither the status nor the exit code.
+When no reviewer opened a file that matters, review that file yourself. The
+human report names up to five files, and `json` lists them all in the
+reviewer's `coverage.notOpened`. A reused review shows the coverage it had
+when it ran, and one saved by a release before coverage shows none. A review
+that [reads only what changed since a clean one](/checks/exit-codes/) counts
+the files it was asked to read.
+
 ## The second pass
 
 One pass over a large change reports part of what a reviewer would. You can

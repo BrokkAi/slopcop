@@ -310,6 +310,13 @@ check has to run again. A second reply that reports something outside the
 override it if it reports nothing. A later round and a smaller change get one
 pass, and so does every review without the setting.
 
+Each reviewer's `coverage` says how much of the change it opened, as its tool
+calls show: `opened` of `files`, and the rest by name in `notOpened`. A clean
+reply covers only what the reviewer opened. When a file that matters is in
+every reviewer's `notOpened`, read its diff yourself before you call the change
+reviewed, and tell the user which files no reviewer opened. It does not affect
+the status, so do not check again only to raise it.
+
 The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
 files in a temporary copy of the change; Slopcop refuses their requests to run commands, change files, or read outside it, but a read outside the checkout that your own Claude Code settings allow is never asked about. Codex
