@@ -148,12 +148,20 @@ func diagnoseSetup(dir string) setupReport {
 	if needsTrust {
 		report.Notes = append(report.Notes, "Codex runs SlopCop's hooks only after you trust them with /hooks")
 	}
+	for _, path := range agenthooks.Unreadable() {
+		report.Notes = append(report.Notes, path+" cannot be read, so doctor cannot tell whether it holds SlopCop's hooks; `slopcop init` says what is wrong with it")
+	}
 	if repo, err := gitx.Toplevel(dir); err == nil {
 		tracked := func(path string) bool { return gitTracked(repo, path) }
-		report.Legacy = append(report.Legacy, agenthooks.LegacyRepositoryHooks(repo, tracked)...)
+		holding, unreadable := agenthooks.LegacyRepositoryHooks(repo, tracked)
+		report.Legacy = append(report.Legacy, holding...)
 		report.Legacy = append(report.Legacy, legacyRepositorySkills(repo)...)
 		if len(report.Legacy) > 0 {
 			report.Notes = append(report.Notes, "`slopcop init` in "+repo+" removes the per-repository leftovers")
+		}
+		// Not leftovers: each may hold no hook, and init cannot clean it.
+		for _, path := range unreadable {
+			report.Notes = append(report.Notes, path+" cannot be read, so it may still hold a per-repository hook; `slopcop init` in "+repo+" says what is wrong with it")
 		}
 	}
 	return report

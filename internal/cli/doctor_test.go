@@ -295,3 +295,23 @@ func TestDoctorReportsLoginAndReviewers(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorNamesFilesItCannotRead(t *testing.T) {
+	home := isolateAgentHome(t)
+	repo := gitAt(t, testInitRepo(t), "rev-parse", "--show-toplevel")
+	user := filepath.Join(home, ".claude", "settings.json")
+	legacy := filepath.Join(repo, ".claude", "settings.local.json")
+	writeTestFile(t, user, "{ not json")
+	writeTestFile(t, legacy, "{ not json")
+	report := doctorJSON(t, repo)
+	notes := strings.Join(report.Notes, "\n")
+	for _, path := range []string{user, legacy} {
+		if !strings.Contains(notes, path+" cannot be read") {
+			t.Errorf("no note names %s:\n%s", path, notes)
+		}
+	}
+	// It may hold no hook, and init cannot clean it, so it is no leftover.
+	if len(report.Legacy) != 0 || strings.Contains(notes, "leftovers") {
+		t.Errorf("unreadable file listed as a leftover: %+v", report)
+	}
+}

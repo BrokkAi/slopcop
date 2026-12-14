@@ -723,3 +723,71 @@ func TestTheCursorStopHookNeedsItsEditRecorder(t *testing.T) {
 		t.Fatalf("Find = %+v, want the Stop hook missing without afterFileEdit", p)
 	}
 }
+
+func TestLegacyRepositoryHooksNamesFilesItCannotRead(t *testing.T) {
+	root := t.TempDir()
+	claude := filepath.Join(root, ".claude", "settings.local.json")
+	codex := filepath.Join(root, ".codex", "hooks.json")
+	hook := `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"slopcop hook claude || true"}]}]}}`
+	for name, test := range map[string]struct {
+		content             string
+		holding, unreadable []string
+	}{
+		"a hook":        {hook, []string{claude}, nil},
+		"no hook":       {`{"hooks":{"Stop":[]}}`, nil, nil},
+		"empty":         {"", nil, nil},
+		"malformed":     {`{"hooks":`, nil, []string{claude}},
+		"another shape": {`{"hooks":{"Stop":{}}}`, nil, []string{claude}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			writeConfig(t, claude, test.content)
+			holding, unreadable := LegacyRepositoryHooks(root, nil)
+			if !slices.Equal(holding, test.holding) || !slices.Equal(unreadable, test.unreadable) {
+				t.Fatalf("holding %v, unreadable %v", holding, unreadable)
+			}
+			// A file is listed as unreadable exactly when the cleanup fails
+			// on it, and is then named once.
+			_, err := Repository(root, false, nil)
+			if (err != nil) != (len(test.unreadable) > 0) {
+				t.Fatalf("Repository = %v", err)
+			}
+			if err != nil && strings.Count(err.Error(), claude) != 1 {
+				t.Fatalf("the error does not name the file once: %v", err)
+			}
+		})
+	}
+
+	writeConfig(t, claude, "{")
+	skip := func(path string) bool { return path == claude }
+	if holding, unreadable := LegacyRepositoryHooks(root, skip); len(holding)+len(unreadable) != 0 {
+		t.Fatalf("a skipped file is listed: %v, %v", holding, unreadable)
+	}
+	// A directory in the file's place is there and cannot be read.
+	if err := os.MkdirAll(codex, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, unreadable := LegacyRepositoryHooks(root, skip); !slices.Equal(unreadable, []string{codex}) {
+		t.Fatalf("unreadable = %v", unreadable)
+	}
+	// A file named .codex is not Codex's directory, so it holds no settings.
+	if err := os.RemoveAll(filepath.Dir(codex)); err != nil {
+		t.Fatal(err)
+	}
+	writeConfig(t, filepath.Dir(codex), "")
+	if _, unreadable := LegacyRepositoryHooks(root, skip); len(unreadable) != 0 {
+		t.Fatalf("unreadable = %v", unreadable)
+	}
+}
+
+func TestRepositoryRemovesTheGateBesideAMalformedStopEvent(t *testing.T) {
+	root := t.TempDir()
+	claude := filepath.Join(root, ".claude", "settings.local.json")
+	writeConfig(t, claude, `{"hooks":{"Stop":{},"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"slopcop gate --hook claude"}]}]}}`)
+	result, err := Repository(root, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "hooks.Stop") || !slices.Equal(result.ChangedPaths, []string{claude}) {
+		t.Fatalf("Repository = %+v, %v", result, err)
+	}
+	if bytes.Contains(readConfig(t, claude), []byte("slopcop gate")) {
+		t.Fatal("the push gate is still registered")
+	}
+}

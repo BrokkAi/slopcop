@@ -482,3 +482,35 @@ func TestUninstallNamesASettingsFileItCannotRead(t *testing.T) {
 		t.Errorf("uninstall = %v, want an error naming the unreadable settings file\n%s", err, said)
 	}
 }
+
+// With nothing else of SlopCop's here, uninstall must still try a legacy
+// settings file it cannot read, rather than say nothing is installed.
+func TestUninstallNamesALegacySettingsFileItCannotRead(t *testing.T) {
+	isolateAgentHome(t)
+	repo := gitAt(t, testInitRepo(t), "rev-parse", "--show-toplevel")
+	t.Chdir(repo)
+	settings := filepath.Join(repo, ".claude", "settings.local.json")
+	writeTestFile(t, settings, "{ not json")
+	said, err := uninstallWith(t, uninstallOptions{yes: true, keepBinary: true}, scriptSource(""))
+	if err == nil || !strings.Contains(err.Error(), "settings.local.json") {
+		t.Errorf("uninstall = %v, want an error naming the unreadable settings file\n%s", err, said)
+	}
+	if !strings.Contains(said, "which cannot be read") || strings.Contains(said, "slopcop: uninstalled") {
+		t.Errorf("uninstall said:\n%s", said)
+	}
+}
+
+func TestRemoveHooksCleansTheCheckoutDespiteABrokenUserFile(t *testing.T) {
+	home := isolateAgentHome(t)
+	writeTestFile(t, filepath.Join(home, ".claude", "settings.json"), "{ not json")
+	repo := gitAt(t, testInitRepo(t), "rev-parse", "--show-toplevel")
+	settings := filepath.Join(repo, ".claude", "settings.local.json")
+	writeTestFile(t, settings, `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"slopcop hook claude || true"}]}]}}`)
+	code, _, stderr := runCLI(t, "init", "--remove-hooks", "--root", repo)
+	if code == 0 || !strings.Contains(stderr, "settings.json") {
+		t.Errorf("init --remove-hooks exited %d: %s", code, stderr)
+	}
+	if data, err := os.ReadFile(settings); err != nil || strings.Contains(string(data), "slopcop hook") {
+		t.Errorf("the legacy hook is still there: %s, %v", data, err)
+	}
+}

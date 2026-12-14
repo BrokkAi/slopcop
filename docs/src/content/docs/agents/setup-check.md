@@ -73,6 +73,15 @@ each checkout. Run inside a checkout, doctor lists any that remain under
 old hook the next time it runs the upgraded binary. Tracked files are never
 listed or removed.
 
+## Files doctor cannot read
+
+A settings file that is not valid JSON, or that you have no permission to read,
+may still hold a hook. Doctor names each one in a note, in the user-level
+directories, OpenCode's `plugins/slopcop.js` included, and in the checkout. It
+counts the hooks in a user-level file it cannot read as missing. `slopcop init`
+prints what is wrong with the file. SlopCop never rewrites or deletes a file it
+cannot read, so fix it by hand and run the command again.
+
 ## Coverage
 
 | Harness | What doctor checks |

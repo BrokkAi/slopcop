@@ -725,15 +725,12 @@ API key is plainly missing, and prints why the others failed with --verbose.`, A
 			for _, path := range result.ChangedPaths {
 				fmt.Fprintf(out, "slopcop: removed the user-level hook from %s\n", path)
 			}
-			if err != nil {
-				return err
-			}
+			// A user-level file it cannot clean does not keep the checkout's
+			// hooks in place.
 			if repo := legacyRepoRoot(root); repo != "" {
-				if err := cleanupLegacyRepository(repo, true, false, out); err != nil {
-					return err
-				}
+				err = errors.Join(err, cleanupLegacyRepository(repo, true, false, out))
 			}
-			return nil
+			return err
 		}
 
 		if noSkill {
