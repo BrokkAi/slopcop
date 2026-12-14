@@ -159,6 +159,11 @@ func (n *Notifier) record(now time.Time) {
 // through, judged by where it lives, or the install guide when it cannot
 // tell.
 func upgradeCommand(executable string) string {
+	if _, ok := hostEnvironment(executable); ok {
+		// No short command upgrades slopcop without the tool it was added to.
+		// slopcop update runs the one that does, or says why it cannot.
+		return "slopcop update"
+	}
 	switch ChannelOf(executable) {
 	case NPX:
 		return "npx @brokkai/slopcop@latest"
@@ -167,7 +172,7 @@ func upgradeCommand(executable string) string {
 	case NPMProject:
 		return "npm install @brokkai/slopcop@latest, in the project that depends on it"
 	case Pipx:
-		return "pipx upgrade brokk-slopcop"
+		return "pipx upgrade " + pipxName(executable)
 	case UV:
 		return "uv tool upgrade brokk-slopcop"
 	case Pip:

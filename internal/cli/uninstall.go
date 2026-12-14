@@ -120,7 +120,8 @@ func newUninstallCommand(serviceURL *string, version string) *cobra.Command {
      configuration and cache folders
   4. the slopcop binary, through the tool that installed it: npm uninstall
      --global, pipx uninstall, uv tool uninstall, or the owning Python's -m pip
-     uninstall. A binary from the install script is deleted, and the PATH line
+     uninstall. From another pipx tool's environment it is uninjected; from
+     another uv tool's, the command to run is named. A binary from the install script is deleted, and the PATH line
      the script added to your shell profile goes too when its folder is left
      empty. An npx copy is npm's cache, a project's npm dependency is the
      project's to remove, and a build that is not a release is yours, so

@@ -184,7 +184,11 @@ non-zero and says to try again later. It also exits non-zero and names the
 command, without running the tool, when the tool would install somewhere other
 than where this slopcop lives: a `pip install --target` folder or a copy run
 through `$PYTHONPATH`, or a pipx home or uv tool directory other than the one
-configured. An `npx`
+configured. A slopcop added to another tool's environment, with `pipx inject` or
+`uv tool install <tool> --with brokk-slopcop`, is upgraded without that tool:
+`pipx inject --force --include-apps <tool> brokk-slopcop==<release>`, or
+`uv pip install` in that environment. When that would undo a pin or option it was added
+with, slopcop names the command instead of running it. An `npx`
 run always fetches the latest release, so it has nothing to update.
 `slopcop update --check` only reports, for any install: it exits `0` when up
 to date and `1` when a newer release is available. Nothing updates
@@ -222,6 +226,10 @@ will remove and asks first:
 | pipx, uv | `pipx uninstall brokk-slopcop`, `uv tool uninstall brokk-slopcop` |
 | One command, shell or PowerShell installer, release archive | deletes the binary |
 | npx, or a project's npm dependency | nothing: npm clears npx's cache, and the project removes its own dependency |
+
+A slopcop added to another tool's environment is removed without that tool:
+`pipx uninject <tool> brokk-slopcop`. uv can only install that tool again
+without slopcop, so slopcop names that command and does not run it.
 
 When the shell installer's folder is left empty, the line it added to your
 shell profile to put that folder on `PATH` goes too. The PowerShell installer's

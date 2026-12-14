@@ -30,9 +30,11 @@ const (
 	// NPMProject is @brokkai/slopcop installed as a project's dependency,
 	// whose version the project pins.
 	NPMProject
-	// Pipx is a pipx install of brokk-slopcop.
+	// Pipx is a pipx install of brokk-slopcop, or a copy in the environment
+	// pipx made for another tool.
 	Pipx
-	// UV is a `uv tool` install of brokk-slopcop.
+	// UV is a `uv tool` install of brokk-slopcop, or a copy in the
+	// environment uv made for another tool.
 	UV
 	// Pip is a pip install of brokk-slopcop into some Python environment.
 	Pip
@@ -78,16 +80,16 @@ func ChannelOf(executable string) Channel {
 // pythonChannel tells the pipx, uv and pip installs of brokk-slopcop apart.
 // pipx and uv each leave a file of their own in the environment they make,
 // which names the tool wherever $PIPX_HOME or $UV_TOOL_DIR put it, and still
-// does once that variable is unset. It counts only in slopcop's own
-// environment: one slopcop was added to, as by pipx inject, is another
-// tool's. Otherwise path, which is executable in lower case with forward
-// slashes, is judged by the tools' default folders.
+// does once that variable is unset. The environment may be another tool's
+// that slopcop was added to: see hostEnvironment. Without such a file path,
+// which is executable in lower case with forward slashes, is judged by the
+// tools' default folders.
 func pythonChannel(executable, path string) Channel {
-	if env, ok := pythonEnvironment(executable); ok && strings.EqualFold(filepath.Base(env), "brokk-slopcop") {
+	if env, ok := pythonEnvironment(executable); ok {
 		switch {
-		case isFile(filepath.Join(env, "uv-receipt.toml")):
+		case isFile(filepath.Join(env, uvReceiptFile)):
 			return UV
-		case isFile(filepath.Join(env, "pipx_metadata.json")):
+		case isFile(filepath.Join(env, pipxMetadata)):
 			return Pipx
 		}
 	}
@@ -121,7 +123,9 @@ func pythonEnvironment(executable string) (string, bool) {
 // executable through the package manager that installed it, as a program and
 // its arguments. npm and pip are pinned to tag, so a registry that lags
 // cannot install an older build. A pip install is upgraded by the Python that
-// owns it, and an error says when that Python cannot be found.
+// owns it, and an error says when that Python cannot be found. A copy in
+// another pipx or uv tool's environment is upgraded without that tool, or an
+// error says how.
 func PackageUpgrade(executable, tag string) ([]string, error) {
 	parsed, ok := parse(tag)
 	if !ok {
@@ -140,9 +144,15 @@ func PackageUpgrade(executable, tag string) ([]string, error) {
 	case NPMProject:
 		return nil, fmt.Errorf("this slopcop is a dependency of the project with %s, which pins its version. Upgrade it there: npm install @brokkai/slopcop@%s", executable, release)
 	case Pipx:
-		return toolUpgrade(executable, pipxHome, []string{"pipx", "upgrade", "brokk-slopcop"})
+		if env, ok := hostEnvironment(executable); ok {
+			return hostedPipxUpgrade(env, pipSitePackages(executable), release)
+		}
+		return toolCommand(executable, pipxHome, []string{"pipx", "upgrade", pipxName(executable)}, "Upgrade", "upgrade")
 	case UV:
-		return toolUpgrade(executable, uvHome, []string{"uv", "tool", "upgrade", "brokk-slopcop"})
+		if env, ok := hostEnvironment(executable); ok {
+			return hostedUVUpgrade(env, pipSitePackages(executable), release)
+		}
+		return toolCommand(executable, uvHome, []string{"uv", "tool", "upgrade", pypiPackage}, "Upgrade", "upgrade")
 	case Pip:
 		return pipUpgrade(executable, release)
 	default:
@@ -153,7 +163,8 @@ func PackageUpgrade(executable, tag string) ([]string, error) {
 // MissingFrom names the registry that does not have release tag yet, judged
 // from what the package manager that upgrades the binary at executable wrote
 // to stderr as it failed. It is "" for any other failure. pipx and uv upgrade
-// to whatever PyPI has, so they never fail this way.
+// slopcop's own install to whatever PyPI has, so they fail this way only for
+// a copy in another tool's environment, where the release is named.
 func MissingFrom(executable, tag, stderr string) string {
 	release := strings.TrimPrefix(tag, "v")
 	switch ChannelOf(executable) {
@@ -168,6 +179,14 @@ func MissingFrom(executable, tag, stderr string) string {
 		// found no versions at all.
 		if strings.Contains(stderr, "No matching distribution found for brokk-slopcop=="+release) &&
 			!strings.Contains(stderr, "(from versions: none)") {
+			return "PyPI"
+		}
+	case Pipx, UV:
+		// uv's words or, through pipx, pip's, which either may wrap.
+		said := strings.Join(strings.Fields(stderr), " ")
+		if strings.Contains(said, "there is no version of brokk-slopcop=="+release+" ") ||
+			strings.Contains(said, "No matching distribution found for brokk-slopcop=="+release) &&
+				!strings.Contains(said, "(from versions: none)") {
 			return "PyPI"
 		}
 	}
@@ -399,12 +418,12 @@ type toolHome struct {
 	name  string   // the tool, as named in messages
 	env   string   // the variable that sets its home
 	query []string // prints the home the tool uses here
-	// home finds the home from the tool's virtual environment for
-	// brokk-slopcop, and whether the layout is the tool's.
+	// home finds the home from a virtual environment the tool made, and
+	// whether the layout is the tool's.
 	home func(venv string) (string, bool)
 }
 
-// pipxHome finds the pipx home: <home>/venvs/brokk-slopcop.
+// pipxHome finds the pipx home: <home>/venvs/<tool>.
 var pipxHome = toolHome{
 	name: "pipx", env: "PIPX_HOME", query: []string{"pipx", "environment", "--value", "PIPX_HOME"},
 	home: func(venv string) (string, bool) {
@@ -413,49 +432,73 @@ var pipxHome = toolHome{
 	},
 }
 
-// uvHome finds the uv tool directory: <dir>/brokk-slopcop.
+// uvHome finds the uv tool directory: <dir>/<tool>.
 var uvHome = toolHome{
 	name: "uv", env: "UV_TOOL_DIR", query: []string{"uv", "tool", "dir"},
 	home: func(venv string) (string, bool) { return filepath.Dir(venv), true },
 }
 
-// toolUpgrade is argv when the pipx home or uv tool directory that holds the
-// binary at executable is the one the tool uses here. When it is another,
-// argv would upgrade a different copy, so the error names the command with
-// the binary's own home set instead.
-func toolUpgrade(executable string, tool toolHome, argv []string) ([]string, error) {
-	return toolCommand(executable, tool, argv, "Upgrade", "upgrade")
-}
-
-// toolCommand is argv when the tool home that holds the binary at executable
-// is the one the tool uses here, and otherwise an error naming argv with
-// that home set. verb, capitalized and not, says what argv does.
-func toolCommand(executable string, tool toolHome, argv []string, verb, does string) ([]string, error) {
-	venv := ""
-	for dir := filepath.Dir(executable); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
-		if strings.EqualFold(filepath.Base(dir), "brokk-slopcop") {
-			venv = dir
-			break
-		}
-	}
-	home, ok := "", false
-	if venv != "" {
-		home, ok = tool.home(venv)
-	}
-	if !ok {
-		return nil, fmt.Errorf("cannot tell which %s home holds %s. %s it with %s by hand: %s", tool.name, executable, verb, tool.name, CommandLine(argv))
-	}
+// usesAnother is the home the tool uses here when that is not home, and ""
+// when it is, or when the tool cannot say and no variable does.
+func (tool toolHome) usesAnother(home string) string {
 	configured, err := probe(tool.query)
 	if err != nil || configured == "" {
 		// An older tool that cannot say: the variable, when set, is its
 		// home, and otherwise its default is taken to be.
 		configured = os.Getenv(tool.env)
 	}
-	if configured != "" && !sameDir(configured, home) {
+	if configured == "" || sameDir(configured, home) {
+		return ""
+	}
+	return configured
+}
+
+// byHand is argv as a command to paste that acts on the environment venv,
+// with the tool's home set when the tool uses another here.
+func (tool toolHome) byHand(venv string, argv []string) string {
+	if home, ok := tool.home(venv); ok && tool.usesAnother(home) != "" {
+		return envCommandLine([]string{tool.env + "=" + home}, argv, runtime.GOOS)
+	}
+	return CommandLine(argv)
+}
+
+// command is argv when the home that holds the environment venv is the one
+// the tool uses here. When it is another, argv would act on a different copy,
+// so the error names the command with venv's own home set instead. verb,
+// capitalized and not, says what argv does.
+func (tool toolHome) command(venv string, argv []string, verb, does string) ([]string, error) {
+	home, ok := tool.home(venv)
+	if !ok {
+		return nil, fmt.Errorf("cannot tell which %s home holds %s. %s it with %s by hand: %s", tool.name, venv, verb, tool.name, CommandLine(argv))
+	}
+	if configured := tool.usesAnother(home); configured != "" {
 		return nil, fmt.Errorf("this slopcop is in the %s home %s, but %s here uses %s, so it would %s another copy. %s it in its own home: %s",
 			tool.name, home, tool.name, configured, does, verb, envCommandLine([]string{tool.env + "=" + home}, argv, runtime.GOOS))
 	}
 	return argv, nil
+}
+
+// toolCommand is tool.command for the environment pipx or uv made for the
+// slopcop at executable.
+func toolCommand(executable string, tool toolHome, argv []string, verb, does string) ([]string, error) {
+	if env, ok := pythonEnvironment(executable); ok && ownsEnvironment(env) {
+		return tool.command(env, argv, verb, does)
+	}
+	for dir := filepath.Dir(executable); filepath.Dir(dir) != dir; dir = filepath.Dir(dir) {
+		if strings.EqualFold(filepath.Base(dir), pypiPackage) {
+			return tool.command(dir, argv, verb, does)
+		}
+	}
+	return nil, fmt.Errorf("cannot tell which %s home holds %s. %s it with %s by hand: %s", tool.name, executable, verb, tool.name, CommandLine(argv))
+}
+
+// pipxName is the name pipx knows slopcop's own environment by, which a
+// pipx install --suffix makes longer than the package's.
+func pipxName(executable string) string {
+	if env, ok := pythonEnvironment(executable); ok && ownsEnvironment(env) {
+		return filepath.Base(env)
+	}
+	return pypiPackage
 }
 
 // sameDir reports whether a and b are the same existing directory, however
