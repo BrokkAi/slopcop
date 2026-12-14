@@ -78,10 +78,12 @@ func ChannelOf(executable string) Channel {
 // pythonChannel tells the pipx, uv and pip installs of brokk-slopcop apart.
 // pipx and uv each leave a file of their own in the environment they make,
 // which names the tool wherever $PIPX_HOME or $UV_TOOL_DIR put it, and still
-// does once that variable is unset. Without one, path, which is executable in
-// lower case with forward slashes, is judged by the tools' default folders.
+// does once that variable is unset. It counts only in slopcop's own
+// environment: one slopcop was added to, as by pipx inject, is another
+// tool's. Otherwise path, which is executable in lower case with forward
+// slashes, is judged by the tools' default folders.
 func pythonChannel(executable, path string) Channel {
-	if env, ok := pythonEnvironment(executable); ok {
+	if env, ok := pythonEnvironment(executable); ok && strings.EqualFold(filepath.Base(env), "brokk-slopcop") {
 		switch {
 		case isFile(filepath.Join(env, "uv-receipt.toml")):
 			return UV

@@ -221,6 +221,20 @@ func TestAToolInstallInACustomDirectoryIsNotTakenForPip(t *testing.T) {
 	}
 }
 
+// Added to another tool's environment, as by pipx inject, slopcop is not the
+// package that tool's own command upgrades or uninstalls.
+func TestAnotherToolsMarkerDoesNotClaimSlopcop(t *testing.T) {
+	for _, marker := range []string{"uv-receipt.toml", "pipx_metadata.json"} {
+		venv := filepath.Join(t.TempDir(), "apps", "venvs", "othertool")
+		binary := filepath.Join(venv, "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
+		touch(t, binary)
+		touch(t, filepath.Join(venv, marker))
+		if got := ChannelOf(binary); got != Pip {
+			t.Errorf("with %s ChannelOf = %v, want Pip", marker, got)
+		}
+	}
+}
+
 // globalNpmInstall lays out a global npm install of slopcop as npm does on
 // this system, and returns the binary and the prefix.
 func globalNpmInstall(t *testing.T) (binary, prefix string) {
