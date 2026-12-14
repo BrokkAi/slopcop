@@ -116,7 +116,31 @@ func TestPushTargetsFollowCdAndGitC(t *testing.T) {
 		// After ;, the next list runs wherever the last one stopped.
 		{"make && cd " + b + "; git push", []string{a, b}},
 		{"(make) && cd " + b + "; git push", []string{a, b}},
-		{"cd " + b + " && cd sub; git push", []string{a, b, filepath.Join(b, "sub")}},
+		// A cd into a directory that exists is taken to succeed in an &&
+		// list as it is alone; where a later command failed, the shell
+		// stays where the cd left it.
+		{"cd " + b + " && true; git push", []string{b}},
+		{"cd " + b + " && true\ngh pr create --draft", []string{b}},
+		{"cd " + b + " && true && make; git push", []string{b}},
+		{"cd " + b + " && echo body > f; gh pr create --draft", []string{b}},
+		{"cd " + b + " && cat > f <<'EOF'\nbody\nEOF\ngh pr create --draft --body-file f", []string{b}},
+		{"{ cd " + b + " && true; }; git push", []string{b}},
+		{"cd " + b + " && cd sub; git push", []string{b, filepath.Join(b, "sub")}},
+		{"cd " + b + " && true || true; git push", []string{a, b}},
+		// A redirection that fails keeps its cd from running.
+		{"cd " + b + " > /no/such/file && true; git push", []string{a, b}},
+		{"cd " + b + " > /no/such/file; git push", []string{a, b}},
+		{"{ cd " + b + "; } > /no/such/file; git push", []string{a, b}},
+		{"cd " + b + " 1>&- 2>&1 && true; git push", []string{a, b}},
+		{"cd " + b + " <&/dev/null && true; git push", []string{a, b}},
+		{"cd " + b + " 2>&/dev/null && true; git push", []string{a, b}},
+		{"cd " + b + " >&/dev/null && true; git push", []string{b}},
+		{"cd " + b + " > /dev/null 2>&1 && true; git push", []string{b}},
+		{"cd " + b + " && true > /no/such/file; git push", []string{b}},
+		// Commands after a heredoc's operator are not its command's.
+		{"cat <<'EOF' && git push\nbody\nEOF", []string{a}},
+		{"cd " + b + " && cat > f <<'EOF' && gh pr create --draft --body-file f\nbody\nEOF", []string{b}},
+		{"cd " + b + " && cat > f <<'EOF' 2>/dev/null && git push\ngit push\nEOF", []string{b}},
 		{"cd " + b + "; cd sub; git push", []string{filepath.Join(b, "sub")}},
 		// Around ||, a cd may or may not have run, so both count.
 		{"cd " + b + " || git push", []string{a, b}},
@@ -132,7 +156,7 @@ func TestPushTargetsFollowCdAndGitC(t *testing.T) {
 		{"cd " + b + " && git push 2>&1 | tail -2 && gh pr create --fill", []string{b}},
 		{"cd " + b + " && make | tee log && git push", []string{b}},
 		{"cd " + b + " && make |& tee log && git push", []string{b}},
-		{"cd " + b + " && make | tee log; git push", []string{a, b}},
+		{"cd " + b + " && make | tee log; git push", []string{b}},
 		{"cd " + b + " && make | tee log || git push", []string{a, b}},
 		{"cd " + b + " & git push", []string{a}},
 		{"(cd " + b + ") && git push", []string{a}},
@@ -190,6 +214,24 @@ func TestPushTargetsFollowCdAndGitC(t *testing.T) {
 		got, unsure := pushTargets(a, tc.command)
 		if !reflect.DeepEqual(got, tc.want) || unsure != "" {
 			t.Errorf("%q: targets %v (unsure %q), want %v", tc.command, got, unsure, tc.want)
+		}
+	}
+}
+
+// TestPushTargetsKeepTheStartWhereCdMayNotEnter covers a directory that exists
+// but may not be entered: the cd fails, so the push runs where it was.
+func TestPushTargetsKeepTheStartWhereCdMayNotEnter(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("no directory is closed to this user")
+	}
+	a, b := t.TempDir(), t.TempDir()
+	if err := os.Chmod(b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(b, 0o700) })
+	for _, command := range []string{"cd " + b + "; git push", "cd " + b + " && true; git push"} {
+		if got, _ := pushTargets(a, command); !reflect.DeepEqual(got, []string{a, b}) {
+			t.Errorf("%q: targets %v, want %v", command, got, []string{a, b})
 		}
 	}
 }
@@ -258,6 +300,8 @@ func TestPushTargetsCannotReadEveryDirectory(t *testing.T) {
 		"env -u git -u push git -C " + b + " \"push\"",
 		"env -u git --chdir " + b + " git \"push\"",
 		"awk '{system($0)}' <<'EOF'; :\ngit -C " + b + " push origin HEAD\nEOF",
+		"awk '{system($0)}' <<'EOF' && :\ngit -C " + b + " push origin HEAD\nEOF",
+		"find . -exec git \"push\" \\; <<'EOF' && :\nbody\nEOF",
 		`python3 -c "import subprocess; subprocess.run(['git', '-C', '` + b + `', 'push'])"`,
 		`python3 - <<< 'import subprocess; subprocess.run(["git", "-C", "` + b + `", "push"])'`,
 		// Any shell or interpreter code but a script on disk.
@@ -382,6 +426,18 @@ func TestGateHookJudgesTheRepositoryThePushTargets(t *testing.T) {
 		{unchecked, "git --work-tree=" + checked + " push", true},
 		{unchecked, "echo x | cd " + checked + " && git push", true},
 		{unchecked, "cd /no/such/dir && true; git push", true},
+		// The same lines from the issue (#398), pushed from a checked
+		// repository and from an unchecked one.
+		{unchecked, "cd " + checked + " && true\ngh pr create --draft", false},
+		{checked, "cd " + unchecked + " && true\ngh pr create --draft", true},
+		{unchecked, "cd " + checked + " && echo body > f; gh pr create --draft", false},
+		{checked, "cd " + unchecked + " && echo body > f; gh pr create --draft", true},
+		{unchecked, "cd " + checked + " && cat > f <<'EOF' && gh pr create --draft --body-file f\nbody\nEOF", false},
+		{checked, "cd " + unchecked + " && cat > f <<'EOF' && gh pr create --draft --body-file f\nbody\nEOF", true},
+		// A git command that reads text naming a push, after an assignment.
+		{unchecked, "D=x; git grep 'push blocked'", false},
+		{unchecked, "D=$(ls); git log --grep push", false},
+		{unchecked, "D=$(ls); git push", true},
 		{checked, "cd " + unchecked + " >&/dev/null && git push", true},
 		// A push the gate cannot read is blocked where SlopCop guards a
 		// repository in sight, and left alone where it guards none.

@@ -436,8 +436,8 @@ const (
 // directories it may start in to those it may end in: where the next command
 // runs when it succeeded, as after &&, and anywhere it may have stopped, as
 // after ||. A pipeline, a subshell, a background job and a substitution keep
-// their cd to themselves. In a list joined by ; or a newline, a cd alone into
-// a directory that exists is taken to succeed.
+// their cd to themselves. In a list joined by ; or a newline, a cd into a
+// directory that exists, alone or in an && list, is taken to succeed.
 //
 // What it does not follow, it does not guess at: a line that defines a
 // function or an alias or sets a trap, eval and source (which may move the
@@ -803,6 +803,10 @@ func (e *targetEval) stmt(s *syntax.Stmt, dirs []string) flow {
 		f = anywhere(dirs)
 	}
 	e.visited = union(e.visited, f.any)
+	if slices.ContainsFunc(s.Redirs, e.mayNotOpen) {
+		// cd dir > /no/such/file: the command does not run.
+		f.any, f.after = union(dirs, f.any), union(dirs, f.after)
+	}
 	if setsCDPATH(e.c, s) {
 		// From here on, a relative cd may follow CDPATH.
 		e.cdpath = true
@@ -819,6 +823,30 @@ func (e *targetEval) stmt(s *syntax.Stmt, dirs []string) flow {
 	return f
 }
 
+// mayNotOpen reports whether a redirection may fail, which keeps its command
+// from running: one to or from a file other than /dev/null, or a descriptor
+// other than stdin, stdout and stderr. Closing one (1>&-) counts, as a later
+// 2>&1 then fails. A heredoc or here-string does not.
+func (e *targetEval) mayNotOpen(r *syntax.Redirect) bool {
+	switch r.Op {
+	case syntax.Hdoc, syntax.DashHdoc, syntax.WordHdoc:
+		return false
+	}
+	target, dyn := e.c.word(r.Word)
+	if r.Op == syntax.DplIn || r.Op == syntax.DplOut {
+		switch target {
+		case "0", "1", "2":
+			return false
+		}
+		if r.Op == syntax.DplIn || r.N != nil {
+			// >&/dev/null writes the file; <&/dev/null and
+			// 2>&/dev/null are errors.
+			return true
+		}
+	}
+	return dyn || target != "/dev/null"
+}
+
 // command reads the command of a statement.
 func (e *targetEval) command(s *syntax.Stmt, dirs []string) flow {
 	switch x := s.Cmd.(type) {
@@ -829,8 +857,11 @@ func (e *targetEval) command(s *syntax.Stmt, dirs []string) flow {
 		case syntax.AndStmt:
 			a := e.stmt(x.X, dirs)
 			b := e.stmt(x.Y, a.succ)
-			any := union(a.any, b.any)
-			return flow{succ: b.succ, any: any, after: any}
+			// The list ends where its left side did when that failed,
+			// and otherwise where its right side did. Each side's after
+			// takes a cd into a directory that exists to succeed, as it
+			// does for a cd alone.
+			return flow{succ: b.succ, any: union(a.any, b.any), after: union(a.after, b.after)}
 		case syntax.OrStmt:
 			a := e.stmt(x.X, dirs)
 			b := e.stmt(x.Y, a.any)
@@ -1265,23 +1296,36 @@ func (e *targetEval) heredocsOf(s *syntax.Stmt) string {
 // heredoc body the statement's span leaves out (cat <<EOF; x) appended
 // after it, with its delimiter line.
 func (e *targetEval) stmtText(s *syntax.Stmt) string {
-	text := textWithoutSubsts(e.c, s)
+	end := ownEnd(s)
+	text := spanWithoutSubsts(e.c, s, int(s.Pos().Offset()), end)
 	for _, r := range s.Redirs {
-		if r.Hdoc != nil && len(r.Hdoc.Parts) > 0 && r.Hdoc.Pos().Offset() >= s.End().Offset() {
+		if r.Hdoc != nil && len(r.Hdoc.Parts) > 0 && int(r.Hdoc.Pos().Offset()) >= end {
 			text += "\n" + spanWithoutSubsts(e.c, r.Hdoc, int(r.Hdoc.Parts[0].Pos().Offset()), int(r.Hdoc.End().Offset()))
 		}
 	}
 	return text
 }
 
-// textWithoutSubsts is a statement's source with each command and process
-// substitution shortened to $(): a push in one is read on its own.
-func textWithoutSubsts(c *cmdCollector, s *syntax.Stmt) string {
-	return spanWithoutSubsts(c, s, int(s.Pos().Offset()), int(s.End().Offset()))
+// ownEnd is where a statement's own source ends. The parser ends a statement
+// with a heredoc after the body, past the commands that follow it on its
+// line: the cat in cat <<EOF && git push would hold the push.
+func ownEnd(s *syntax.Stmt) int {
+	if !slices.ContainsFunc(s.Redirs, func(r *syntax.Redirect) bool { return r.Hdoc != nil }) {
+		return int(s.End().Offset())
+	}
+	end := s.Pos().Offset()
+	if s.Cmd != nil {
+		end = max(end, s.Cmd.End().Offset())
+	}
+	for _, r := range s.Redirs {
+		end = max(end, r.Word.End().Offset())
+	}
+	return int(end)
 }
 
 // spanWithoutSubsts is the source from start to end of the code in node n,
-// with each command and process substitution shortened to $().
+// with each command and process substitution shortened to $(): a push in one
+// is read on its own.
 func spanWithoutSubsts(c *cmdCollector, n syntax.Node, start, end int) string {
 	// The walk visits arguments before redirections, so the spans are
 	// sorted into source order first.
@@ -1746,7 +1790,8 @@ func cdFlow(dirs, words []string, cdpath bool) (flow, bool) {
 			target = unknownDir
 		}
 		moved = union(moved, []string{target})
-		if target != unknownDir && isDir(target) {
+		// The . in it is found only where the directory may be entered.
+		if target != unknownDir && isDir(target+string(filepath.Separator)+".") {
 			after = union(after, []string{target})
 		} else {
 			// Missing now, the cd fails and the next command runs where
