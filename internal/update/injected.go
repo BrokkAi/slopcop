@@ -45,14 +45,40 @@ func hostEnvironment(executable string) (string, bool) {
 	return env, isFile(filepath.Join(env, uvReceiptFile)) || isFile(filepath.Join(env, pipxMetadata))
 }
 
-// ownsEnvironment reports whether env was made for slopcop itself: it has
-// slopcop's name, or pipx made it for slopcop with a --suffix.
+// ownsEnvironment reports whether env was made for slopcop itself. pipx's
+// record says so where there is one, since a pipx install --suffix can give
+// slopcop's environment another name, or another tool's slopcop's name.
 func ownsEnvironment(env string) bool {
-	if strings.EqualFold(filepath.Base(env), pypiPackage) {
-		return true
+	if record, err := readPipxRecord(env); err == nil && record.Main.Package != "" {
+		return isPyPIPackage(record.Main.Package)
 	}
-	record, err := readPipxRecord(env)
-	return err == nil && isPyPIPackage(record.Main.Package)
+	return strings.EqualFold(filepath.Base(env), pypiPackage)
+}
+
+// requiresSlopcop finds the dependency on slopcop in a package's METADATA.
+var requiresSlopcop = regexp.MustCompile(`(?im)^Requires-Dist:\s*brokk[-_.]+slopcop\s*($|[^\s\w.-])`)
+
+// checkDependents is an error when a package in site, which holds another
+// tool's packages, depends on slopcop: another version could break it, and
+// so would none. does says what is not done, and tool whose environment it is.
+func checkDependents(site, tool, does string) error {
+	files, err := filepath.Glob(filepath.Join(site, "*.dist-info", "METADATA"))
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return fmt.Errorf("cannot tell whether a package of %s depends on slopcop: %w", tool, err)
+		}
+		// The description follows the first empty line.
+		headers, _, _ := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n\n")
+		if requiresSlopcop.MatchString(headers) {
+			name, _, _ := strings.Cut(filepath.Base(filepath.Dir(file)), "-")
+			return fmt.Errorf("this slopcop is in the environment of %s, where %s depends on it, so slopcop does not %s it. It changes with %s", tool, name, does, tool)
+		}
+	}
+	return nil
 }
 
 // pipxRecord is what pipx_metadata.json says of an environment.
@@ -130,8 +156,11 @@ func (r pipxRecord) injection() (pipxInjection, bool) {
 // upgrade that tool too, so slopcop alone is injected again. A copy pipx did
 // not inject, pins, or holds with settings that would be lost gets an error
 // that names the command.
-func hostedPipxUpgrade(env, release string) ([]string, error) {
+func hostedPipxUpgrade(env, site, release string) ([]string, error) {
 	tool, spec := filepath.Base(env), pypiPackage+"=="+release
+	if err := checkDependents(site, tool, "upgrade"); err != nil {
+		return nil, err
+	}
 	record, err := readPipxRecord(env)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read what pipx installed in %s: %w", env, err)
@@ -162,8 +191,11 @@ func hostedPipxUpgrade(env, release string) ([]string, error) {
 
 // hostedPipxUninstall is the pipx command that removes the copy in env,
 // another tool's environment, and leaves that tool.
-func hostedPipxUninstall(env string) ([]string, error) {
+func hostedPipxUninstall(env, site string) ([]string, error) {
 	tool := filepath.Base(env)
+	if err := checkDependents(site, tool, "uninstall"); err != nil {
+		return nil, err
+	}
 	record, err := readPipxRecord(env)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read what pipx installed in %s: %w", env, err)
@@ -318,6 +350,9 @@ func uvPip(env, verb string, args ...string) []string {
 // the error names the command instead.
 func hostedUVUpgrade(env, site, release string) ([]string, error) {
 	tool, spec := filepath.Base(env), pypiPackage+"=="+release
+	if err := checkDependents(site, tool, "upgrade"); err != nil {
+		return nil, err
+	}
 	argv := uvPip(env, "install", spec)
 	receipt, err := readUVReceipt(env)
 	if err != nil {
@@ -364,8 +399,11 @@ func uvShows(shown, site string) bool {
 // environment. It is always an error: uv removes a package added to a tool
 // only as it installs that tool again without it, and slopcop does not touch
 // another tool.
-func hostedUVUninstall(env string) error {
+func hostedUVUninstall(env, site string) error {
 	tool := filepath.Base(env)
+	if err := checkDependents(site, tool, "uninstall"); err != nil {
+		return err
+	}
 	receipt, err := readUVReceipt(env)
 	if err != nil {
 		return fmt.Errorf("cannot read what uv installed in %s: %w", env, err)

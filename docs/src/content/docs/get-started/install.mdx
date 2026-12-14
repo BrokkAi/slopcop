@@ -245,8 +245,8 @@ yourself, use the channel you installed from:
 
 A slopcop added to another tool's environment, with `pipx inject` or
 `uv tool install <tool> --with brokk-slopcop`, is upgraded without that tool:
-`pipx inject --force <tool> brokk-slopcop==<release>`, or `uv pip install` in
-that environment. When that would undo a pin or option it was added
+`pipx inject --force --include-apps <tool> brokk-slopcop==<release>`, or
+`uv pip install` in that environment. When that would undo a pin or option it was added
 with, slopcop names the command instead of running it.
 
 A check updates an existing agent skill copy to the one bundled in

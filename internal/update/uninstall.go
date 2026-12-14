@@ -39,12 +39,12 @@ func PackageUninstall(executable string) ([]string, error) {
 		return nil, errors.New("this slopcop is a copy in npx's cache, which npm clears by itself, so there is no package to uninstall")
 	case Pipx:
 		if env, ok := hostEnvironment(executable); ok {
-			return hostedPipxUninstall(env)
+			return hostedPipxUninstall(env, pipSitePackages(executable))
 		}
 		return toolCommand(executable, pipxHome, []string{"pipx", "uninstall", pipxName(executable)}, "Uninstall", "uninstall")
 	case UV:
 		if env, ok := hostEnvironment(executable); ok {
-			return nil, hostedUVUninstall(env)
+			return nil, hostedUVUninstall(env, pipSitePackages(executable))
 		}
 		return toolCommand(executable, uvHome, []string{"uv", "tool", "uninstall", pypiPackage}, "Uninstall", "uninstall")
 	case Pip:

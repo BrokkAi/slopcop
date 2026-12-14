@@ -186,8 +186,8 @@ than where this slopcop lives: a `pip install --target` folder or a copy run
 through `$PYTHONPATH`, or a pipx home or uv tool directory other than the one
 configured. A slopcop added to another tool's environment, with `pipx inject` or
 `uv tool install <tool> --with brokk-slopcop`, is upgraded without that tool:
-`pipx inject --force <tool> brokk-slopcop==<release>`, or `uv pip install` in
-that environment. When that would undo a pin or option it was added
+`pipx inject --force --include-apps <tool> brokk-slopcop==<release>`, or
+`uv pip install` in that environment. When that would undo a pin or option it was added
 with, slopcop names the command instead of running it. An `npx`
 run always fetches the latest release, so it has nothing to update.
 `slopcop update --check` only reports, for any install: it exits `0` when up

@@ -264,3 +264,49 @@ entrypoints = [{ name = "tox", install-path = "`+filepath.ToSlash(filepath.Join(
 	want := envCommandLine([]string{"UV_TOOL_DIR=" + home, "UV_TOOL_BIN_DIR=" + bin}, []string{"uv", "tool", "install", "tox"}, runtime.GOOS)
 	checkCommand(t, "PackageUninstall", got, err, nil, want)
 }
+
+func TestAToolWithSlopcopsFolderNameIsNotSlopcop(t *testing.T) {
+	home := t.TempDir()
+	// pipx install --suffix=-slopcop brokk, then slopcop injected into it.
+	binary := hostedBinary(t, filepath.Join(home, "venvs", "brokk-slopcop"), pipxMetadata, pipxMetadataJSON(t, "brokk", map[string]any{}))
+	withProbe(t, func([]string) (string, error) { return home, nil })
+	got, err := PackageUninstall(binary)
+	checkCommand(t, "PackageUninstall", got, err, []string{"pipx", "uninject", "brokk-slopcop", "brokk-slopcop"})
+}
+
+func TestASlopcopAnotherPackageDependsOnIsLeftToTheTool(t *testing.T) {
+	for _, test := range []struct {
+		metadata string
+		depends  bool
+	}{
+		{"Name: black\nRequires-Dist: brokk-slopcop>=0.0.1\n\nText\n", true},
+		{"Name: black\r\nRequires-Dist: Brokk_Slopcop\r\n\r\nText\r\n", true},
+		{"Name: black\nRequires-Dist: brokk-slopcop (<1) ; extra == 'x'\n", true},
+		{"Name: black\nRequires-Dist: brokk-slopcop-extras\n\nRequires-Dist: brokk-slopcop\n", false},
+	} {
+		home := t.TempDir()
+		env := filepath.Join(home, "venvs", "tox")
+		pipxBinary := hostedBinary(t, env, pipxMetadata, pipxMetadataJSON(t, "tox", map[string]any{}))
+		uvBinary := hostedBinary(t, filepath.Join(home, "tox"), uvReceiptFile, "[tool]\nrequirements = [{ name = \"tox\" }, { name = \"brokk-slopcop\" }]\n")
+		withProbe(t, func(argv []string) (string, error) {
+			if argv[1] == "pip" {
+				return "Location: " + pipSitePackages(uvBinary), nil
+			}
+			return home, nil
+		})
+		for _, binary := range []string{pipxBinary, uvBinary} {
+			metadata := filepath.Join(pipSitePackages(binary), "black-1.0.dist-info", "METADATA")
+			touch(t, metadata)
+			if err := os.WriteFile(metadata, []byte(test.metadata), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			const says = "black depends on it"
+			if _, err := PackageUpgrade(binary, "v0.0.28"); (err != nil && strings.Contains(err.Error(), says)) != test.depends {
+				t.Errorf("with %q PackageUpgrade(%s): %v", test.metadata, binary, err)
+			}
+			if _, err := PackageUninstall(binary); (err != nil && strings.Contains(err.Error(), says)) != test.depends {
+				t.Errorf("with %q PackageUninstall(%s): %v", test.metadata, binary, err)
+			}
+		}
+	}
+}

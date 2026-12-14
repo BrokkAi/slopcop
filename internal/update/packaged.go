@@ -145,7 +145,7 @@ func PackageUpgrade(executable, tag string) ([]string, error) {
 		return nil, fmt.Errorf("this slopcop is a dependency of the project with %s, which pins its version. Upgrade it there: npm install @brokkai/slopcop@%s", executable, release)
 	case Pipx:
 		if env, ok := hostEnvironment(executable); ok {
-			return hostedPipxUpgrade(env, release)
+			return hostedPipxUpgrade(env, pipSitePackages(executable), release)
 		}
 		return toolCommand(executable, pipxHome, []string{"pipx", "upgrade", pipxName(executable)}, "Upgrade", "upgrade")
 	case UV:

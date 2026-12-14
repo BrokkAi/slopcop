@@ -664,8 +664,8 @@ folder or a copy run through `$PYTHONPATH`, or a pipx home or uv tool directory
 other than the configured one), slopcop does not run it, exits non-zero, and
 names the command that upgrades this copy. A slopcop added to another tool's environment, with `pipx inject` or
 `uv tool install <tool> --with brokk-slopcop`, is upgraded without that tool:
-`pipx inject --force <tool> brokk-slopcop==<release>`, or `uv pip install` in
-that environment. When that would undo a pin or option it was added
+`pipx inject --force --include-apps <tool> brokk-slopcop==<release>`, or
+`uv pip install` in that environment. When that would undo a pin or option it was added
 with, slopcop names the command instead of running it. An `npx` run always runs
 the latest release, and a project's npm dependency is left to the project.
 After an update, and when slopcop is already up to date, the installed
