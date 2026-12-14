@@ -433,6 +433,20 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	if a.mode == "prompt-error" {
 		return acp.PromptResponse{}, &acp.RequestError{Code: -32603, Message: "Prompt failed"}
 	}
+	if a.mode == "search-permission" {
+		// Both searches name an existing directory outside the repository
+		// as their pattern, which only Glob would read.
+		kind := acp.ToolKindSearch
+		for _, tool := range []string{"Grep", "Glob"} {
+			r, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: p.SessionId, ToolCall: acp.ToolCallUpdate{ToolCallId: acp.ToolCallId(tool), Kind: &kind, RawInput: map[string]any{"path": ".", "pattern": "/"}, Meta: map[string]any{"claudeCode": map[string]any{"toolName": tool}}}, Options: []acp.PermissionOption{{Kind: acp.PermissionOptionKindAllowOnce, OptionId: "allow"}, {Kind: acp.PermissionOptionKindRejectOnce, OptionId: "reject"}}})
+			if err != nil {
+				return acp.PromptResponse{}, err
+			}
+			if r.Outcome.Selected != nil {
+				a.record(tool + "=" + string(r.Outcome.Selected.OptionId))
+			}
+		}
+	}
 	if a.mode == "barrier" {
 		for {
 			data, _ := os.ReadFile(a.trace)

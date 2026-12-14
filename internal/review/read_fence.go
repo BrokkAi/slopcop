@@ -49,8 +49,9 @@ var pathKeys = []string{"path", "file_path", "filePath", "notebook_path", "abs_p
 
 // outside returns a path the request would read outside the fence, a note for
 // a read that names no path, or "" when the request stays inside. A search
-// that names no path searches the working directory.
-func (f *readFence) outside(call acp.ToolCallUpdate) string {
+// that names no path searches the working directory. tool is the tool the
+// adapter named, or "" when it named none.
+func (f *readFence) outside(call acp.ToolCallUpdate, tool string) string {
 	var paths []string
 	for _, l := range call.Locations {
 		paths = append(paths, l.Path)
@@ -70,12 +71,13 @@ func (f *readFence) outside(call acp.ToolCallUpdate) string {
 		}
 		// A glob pattern can carry its own directory, absolute, climbing
 		// with "..", or through a link. A grep pattern is a regular
-		// expression that only looks like a path, such as a route. So the
-		// pattern counts only when the directory it names exists, read from
-		// the directory the search names: a pattern that names nothing on
-		// disk matches nothing.
+		// expression that only looks like a path, such as a route, and reads
+		// nothing itself, so a tool known to be a grep is judged by its
+		// paths alone. For any other, the pattern counts only when the
+		// directory it names exists, read from the directory the search
+		// names: a pattern that names nothing on disk matches nothing.
 		named := len(paths)
-		if s, ok := input["pattern"].(string); ok && s != "" {
+		if s, ok := input["pattern"].(string); ok && s != "" && tool != claudeGrep {
 			// Only the part before the first wildcard is resolved below, so
 			// a ".." after it could climb out unchecked.
 			if climbsAfterWildcard(s) {

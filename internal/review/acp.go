@@ -45,6 +45,8 @@ type reviewClient struct {
 	// fence, when set, refuses a read or search that asks for permission on
 	// a path outside the reviewed directories.
 	fence *readFence
+	// tools, set with fence, names the tool each permission request is for.
+	tools *toolNames
 	// cost is the session's cost so far, from an adapter that reports it.
 	cost *acp.Cost
 	// costThisTurn is set once an update of the current turn brought cost.
@@ -162,7 +164,7 @@ const declineOptionID = "decline"
 func (c *reviewClient) RequestPermission(_ context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	readOutside := ""
 	if c.fence != nil && p.ToolCall.Kind != nil && (*p.ToolCall.Kind == acp.ToolKindRead || *p.ToolCall.Kind == acp.ToolKindSearch) {
-		readOutside = c.fence.outside(p.ToolCall)
+		readOutside = c.fence.outside(p.ToolCall, c.tools.of(p.ToolCall))
 	}
 	if !c.refuseAll && readOutside == "" && p.ToolCall.Kind != nil && (*p.ToolCall.Kind == acp.ToolKindRead || *p.ToolCall.Kind == acp.ToolKindSearch || *p.ToolCall.Kind == acp.ToolKindThink) {
 		if id, ok := permissionOption(p.Options, "", acp.PermissionOptionKindAllowOnce, acp.PermissionOptionKindAllowAlways); ok {
@@ -521,6 +523,7 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	s.client = &reviewClient{stderr: s.stderr, refuseAll: opts.refuseAll, readRoot: opts.readRoot, onRead: opts.onRead}
 	if len(opts.readDirs) > 0 {
 		s.client.fence = newReadFence(opts.readDirs...)
+		s.client.tools = &toolNames{}
 	}
 	// The guard sees each message before the connection handles it, so a
 	// violation is recorded before the turn can be reported as finished.
@@ -531,6 +534,9 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	meter := newProgressMeter(started)
 	s.meter = meter
 	incoming = io.TeeReader(incoming, meter)
+	if s.client.tools != nil {
+		incoming = io.TeeReader(incoming, s.client.tools)
+	}
 	if opts.guard != nil {
 		opts.guard.trip = s.violate
 		incoming = io.TeeReader(incoming, opts.guard)
