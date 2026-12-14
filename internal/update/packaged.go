@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-// Channel is how a slopcop binary was installed, judged by where it lives.
+// Channel is how a slopcop binary was installed, judged by where it lives and
+// what the package manager left there.
 type Channel int
 
 const (
@@ -67,15 +68,51 @@ func ChannelOf(executable string) Channel {
 			}
 		}
 		return NPM
-	case strings.Contains(path, "/brokk_slopcop/_bin/") && strings.Contains(path, "/pipx/"):
-		return Pipx
-	case strings.Contains(path, "/brokk_slopcop/_bin/") && strings.Contains(path, "/uv/tools/"):
-		return UV
 	case strings.Contains(path, "/brokk_slopcop/_bin/"):
-		return Pip
+		return pythonChannel(executable, path)
 	default:
 		return Unmanaged
 	}
+}
+
+// pythonChannel tells the pipx, uv and pip installs of brokk-slopcop apart.
+// pipx and uv each leave a file of their own in the environment they make,
+// which names the tool wherever $PIPX_HOME or $UV_TOOL_DIR put it, and still
+// does once that variable is unset. Without one, path, which is executable in
+// lower case with forward slashes, is judged by the tools' default folders.
+func pythonChannel(executable, path string) Channel {
+	if env, ok := pythonEnvironment(executable); ok {
+		switch {
+		case isFile(filepath.Join(env, "uv-receipt.toml")):
+			return UV
+		case isFile(filepath.Join(env, "pipx_metadata.json")):
+			return Pipx
+		}
+	}
+	switch {
+	case strings.Contains(path, "/pipx/"):
+		return Pipx
+	case strings.Contains(path, "/uv/tools/"):
+		return UV
+	default:
+		return Pip
+	}
+}
+
+// pythonEnvironment is the root of the virtual environment or Python install
+// whose site-packages holds the binary at executable:
+// <root>/lib/pythonX.Y/site-packages/brokk_slopcop/_bin/slopcop, or
+// <root>\Lib\site-packages\brokk_slopcop\_bin\slopcop.exe on Windows.
+func pythonEnvironment(executable string) (string, bool) {
+	site := pipSitePackages(executable)
+	if !strings.EqualFold(filepath.Base(site), "site-packages") {
+		return "", false
+	}
+	lib := filepath.Dir(site)
+	if strings.HasPrefix(filepath.Base(lib), "python") {
+		lib = filepath.Dir(lib)
+	}
+	return filepath.Dir(lib), true
 }
 
 // PackageUpgrade is the command that installs release tag over the binary at
@@ -196,20 +233,16 @@ func ownerPython(executable string) (string, bool) {
 	if launcherPython != "" && isFile(launcherPython) {
 		return launcherPython, true
 	}
-	// <prefix>/lib/pythonX.Y/site-packages/brokk_slopcop/_bin/slopcop, or
-	// <prefix>\Lib\site-packages\brokk_slopcop\_bin\slopcop.exe on Windows.
-	site := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
-	if !strings.EqualFold(filepath.Base(site), "site-packages") {
+	prefix, ok := pythonEnvironment(executable)
+	if !ok {
 		return "", false
 	}
-	lib := filepath.Dir(site)
 	var candidates []string
-	if versioned := filepath.Base(lib); strings.HasPrefix(versioned, "python") {
+	if versioned := filepath.Base(filepath.Dir(pipSitePackages(executable))); strings.HasPrefix(versioned, "python") {
 		// lib/pythonX.Y, whose name is the interpreter's.
-		bin := filepath.Join(filepath.Dir(filepath.Dir(lib)), "bin")
+		bin := filepath.Join(prefix, "bin")
 		candidates = []string{filepath.Join(bin, versioned), filepath.Join(bin, "python3"), filepath.Join(bin, "python")}
 	} else {
-		prefix := filepath.Dir(lib)
 		candidates = []string{filepath.Join(prefix, "Scripts", "python.exe"), filepath.Join(prefix, "python.exe")}
 	}
 	for _, candidate := range candidates {
