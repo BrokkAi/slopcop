@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -338,7 +339,9 @@ func hostedUVUpgrade(env, site, release string) ([]string, error) {
 			tool, strings.Join(receipt.settings, ", "), filepath.Join(env, uvReceiptFile), CommandLine(argv))
 	}
 	shown, err := probe(uvPip(env, "show", pypiPackage))
-	if err == nil && !uvShows(shown, site) {
+	// uv pip show exits 1 for a package it does not find.
+	var failed *exec.ExitError
+	if err == nil && !uvShows(shown, site) || errors.As(err, &failed) {
 		err = errors.New("it does not find this copy, as when uv's settings name a target or prefix")
 	}
 	if err != nil {
