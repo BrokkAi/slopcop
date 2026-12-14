@@ -95,6 +95,8 @@ says so instead. When that tool would install somewhere other than
 where this slopcop lives (a pip --target folder or $PYTHONPATH copy, or a
 pipx home or uv tool directory other than the one configured), it is not
 run: the command exits non-zero and names the one that upgrades this copy.
+A slopcop added to another pipx or uv tool's environment is upgraded without
+that tool, or the command that does so is named.
 An npx run always fetches the latest release, so it has nothing to update.
 
 Either way the agent skills slopcop init installed are then brought to the

@@ -221,20 +221,6 @@ func TestAToolInstallInACustomDirectoryIsNotTakenForPip(t *testing.T) {
 	}
 }
 
-// Added to another tool's environment, as by pipx inject, slopcop is not the
-// package that tool's own command upgrades or uninstalls.
-func TestAnotherToolsMarkerDoesNotClaimSlopcop(t *testing.T) {
-	for _, marker := range []string{"uv-receipt.toml", "pipx_metadata.json"} {
-		venv := filepath.Join(t.TempDir(), "apps", "venvs", "othertool")
-		binary := filepath.Join(venv, "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
-		touch(t, binary)
-		touch(t, filepath.Join(venv, marker))
-		if got := ChannelOf(binary); got != Pip {
-			t.Errorf("with %s ChannelOf = %v, want Pip", marker, got)
-		}
-	}
-}
-
 // globalNpmInstall lays out a global npm install of slopcop as npm does on
 // this system, and returns the binary and the prefix.
 func globalNpmInstall(t *testing.T) (binary, prefix string) {
@@ -441,6 +427,7 @@ func TestMissingFromNamesTheRegistryOnlyWhenItLacksTheRelease(t *testing.T) {
 	touch(t, npm)
 	touch(t, shim)
 	const pip = "/venv/lib/python3.12/site-packages/brokk_slopcop/_bin/slopcop"
+	const injected = "/home/a/.local/share/pipx/venvs/tox/lib/python3.12/site-packages/brokk_slopcop/_bin/slopcop"
 	cases := []struct {
 		name, executable, stderr, want string
 	}{
@@ -448,6 +435,9 @@ func TestMissingFromNamesTheRegistryOnlyWhenItLacksTheRelease(t *testing.T) {
 		{"npm hides a version that is too new", npm, "npm error code ETARGET\nnpm error notarget No matching version found for @brokkai/slopcop@0.0.47 with a date before 12/1/2026.\n", ""},
 		{"npm lacks permission", npm, "npm error code EACCES\n", ""},
 		{"PyPI lacks it", pip, "ERROR: Could not find a version that satisfies the requirement brokk-slopcop==0.0.47 (from versions: 0.0.45, 0.0.46)\nERROR: No matching distribution found for brokk-slopcop==0.0.47\n", "PyPI"},
+		{"uv lacks it", injected, "  × No solution found when resolving dependencies:\n  ╰─▶ Because there is no version of brokk-slopcop==0.0.47 and you require\n      brokk-slopcop==0.0.47, we can conclude that your requirements are\n", "PyPI"},
+		{"pipx with pip lacks it", injected, "    ERROR: Could not find a version that satisfies the requirement brokk-slopcop==0.0.47 (from versions: 0.0.45, 0.0.46)\n    ERROR: No matching distribution found for\n    brokk-slopcop==0.0.47\n", "PyPI"},
+		{"pipx fails otherwise", injected, "Fatal error from uv prevented installation.\n", ""},
 		{"pip is offline", pip, "ERROR: Could not find a version that satisfies the requirement brokk-slopcop==0.0.47 (from versions: none)\nERROR: No matching distribution found for brokk-slopcop==0.0.47\n", ""},
 	}
 	for _, tc := range cases {

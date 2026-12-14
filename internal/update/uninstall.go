@@ -18,7 +18,8 @@ print(spec.submodule_search_locations[0] if spec and spec.submodule_search_locat
 // through the package manager that installed it, as a program and its
 // arguments. A copy that command would not reach, such as a pip --target
 // folder or a pipx home other than the configured one, gets an error that
-// says how to remove it by hand instead. An npx copy and a binary no package
+// says how to remove it by hand instead, and so does one that uv added to
+// another tool's environment. An npx copy and a binary no package
 // manager owns get an error too: there is no package to uninstall.
 func PackageUninstall(executable string) ([]string, error) {
 	switch ChannelOf(executable) {
@@ -37,9 +38,15 @@ func PackageUninstall(executable string) ([]string, error) {
 	case NPX:
 		return nil, errors.New("this slopcop is a copy in npx's cache, which npm clears by itself, so there is no package to uninstall")
 	case Pipx:
-		return toolCommand(executable, pipxHome, []string{"pipx", "uninstall", "brokk-slopcop"}, "Uninstall", "uninstall")
+		if env, ok := hostEnvironment(executable); ok {
+			return hostedPipxUninstall(env)
+		}
+		return toolCommand(executable, pipxHome, []string{"pipx", "uninstall", pipxName(executable)}, "Uninstall", "uninstall")
 	case UV:
-		return toolCommand(executable, uvHome, []string{"uv", "tool", "uninstall", "brokk-slopcop"}, "Uninstall", "uninstall")
+		if env, ok := hostEnvironment(executable); ok {
+			return nil, hostedUVUninstall(env)
+		}
+		return toolCommand(executable, uvHome, []string{"uv", "tool", "uninstall", pypiPackage}, "Uninstall", "uninstall")
 	case Pip:
 		return pipUninstall(executable)
 	default:

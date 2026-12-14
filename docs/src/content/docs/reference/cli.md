@@ -662,7 +662,11 @@ that its registry does not have the release yet, says to try again later. When
 the tool would install somewhere other than where this slopcop lives (a `pip install --target`
 folder or a copy run through `$PYTHONPATH`, or a pipx home or uv tool directory
 other than the configured one), slopcop does not run it, exits non-zero, and
-names the command that upgrades this copy. An `npx` run always runs
+names the command that upgrades this copy. A slopcop added to another tool's environment, with `pipx inject` or
+`uv tool install <tool> --with brokk-slopcop`, is upgraded without that tool:
+`pipx inject --force <tool> brokk-slopcop==<release>`, or `uv pip install` in
+that environment. When that would undo a pin or option it was added
+with, slopcop names the command instead of running it. An `npx` run always runs
 the latest release, and a project's npm dependency is left to the project.
 After an update, and when slopcop is already up to date, the installed
 [agent skills](/agents/skill/#how-it-stays-current) are brought to the release
@@ -677,7 +681,9 @@ now installed, and a skill that release adds is installed next to them. See
 
 Remove SlopCop's hooks, skills, logins, configuration and cache, then the
 binary through the tool that installed it: `npm uninstall --global`, `pipx
-uninstall`, `uv tool uninstall`, or the owning Python's `-m pip uninstall`. A
+uninstall`, `uv tool uninstall`, or the owning Python's `-m pip uninstall`. A slopcop added to another tool's environment is removed without that tool:
+`pipx uninject <tool> brokk-slopcop`. uv can only install that tool again
+without slopcop, so slopcop names that command and does not run it. A
 binary from the install script is deleted. It lists what it will remove and
 asks first. A skill with local edits or one a Git repository tracks, an `npx` copy, a project's npm
 dependency and a build that is not a release stay, and so do backups of
