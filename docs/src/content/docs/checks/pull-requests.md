@@ -22,7 +22,7 @@ those two describe GitHub.
 
 ## Turn it on
 
-Connecting GitHub turns nothing on. The SlopCop GitHub App and the
+Connecting GitHub turns nothing on and adds no repository. The SlopCop GitHub App and the
 workspace's connection to it let SlopCop reach a repository; its pull requests
 are checked only once someone chooses it.
 
@@ -57,8 +57,9 @@ repository the workspace's connection reaches turns **Check pull requests** on
 for it, as if they had turned it on in the repository's settings. The setting
 is on in a new workspace. A check an agent's [Stop hook](/agents/stop-hook/)
 runs, or one through SlopCop's [hosted MCP server](/agents/app-builders/),
-counts the same way. A member's check, and a pull request's own check, never
-do.
+counts the same way, and so does an owner or manager
+[choosing the repository](/account/repositories/#choose-repositories-from-github)
+in the web app. A member's check, and a pull request's own check, never do.
 
 It happens once per repository. A repository whose checks someone has turned
 off stays off however often it is checked, and so does every repository a
@@ -168,6 +169,7 @@ contributors without asking.
 
 | Check says | What to do |
 | --- | --- |
+| SlopCop isn't connected for this repository | No workspace checks the repository's pull requests. Connect GitHub to a workspace and turn on **Check pull requests** for the repository. Once GitHub is connected, a repository SlopCop has never checked gets no such check: leaving it out keeps its pull requests quiet. |
 | From outside the repository | A fork by someone who is not an owner, member, or collaborator. |
 | A bot opened this pull request | The workspace leaves bots' pull requests unchecked, as a new one does. The workspace owner turns on **Check pull requests opened by bots**; see [Pull requests opened by bots](#pull-requests-opened-by-bots). |
 | The change is too large | A check takes at most 4 MiB and 2,000 files, and GitHub must produce the diff. Split the pull request, or run `slopcop check` on part of it. |

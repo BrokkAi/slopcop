@@ -78,6 +78,30 @@ only a person turns it back on.
 
 `--add-repository` is no longer needed; a check still accepts it.
 
+## Choose repositories from GitHub
+
+Connecting GitHub to a workspace adds no repository. After connecting, the
+workspace's settings list the repositories GitHub shares that your account can
+use and the workspace doesn't have, with none selected, and you add the ones
+you want. The list says which of your other workspaces already have each one:
+workspaces can share one installation of the SlopCop GitHub App, and choosing
+a repository adds it to this workspace only.
+
+Later, **Choose repositories** on the Repositories page opens the same list.
+Only the person who connected GitHub is offered it, since it shows what their
+own GitHub account reaches. Anyone else adds a repository by checking it.
+
+Giving the App access to another repository on GitHub adds it to no workspace.
+It joins when someone chooses it or first checks it.
+
+When the workspace's
+[pull request default](/checks/pull-requests/#the-first-check) is on and an
+owner or manager does the choosing, pull request checks come on for the
+repositories they add. The list says so first.
+
+GitLab and Bitbucket have no such list: their repositories join with their
+first check.
+
 ## Where a workspace's repositories come from
 
 A workspace's owner or a manager can list the sources its repositories may
@@ -133,6 +157,17 @@ writes a list of the repositories it changed.
 
 Names match without regard to case; when two providers have a repository of
 the same name, pass the id the listing prints.
+
+## Remove repositories SlopCop can no longer reach
+
+When a workspace's GitHub, GitLab, or Bitbucket connection no longer reaches a
+repository, for example because its access was taken away, the Repositories
+page lists it for the workspace's owner as out of reach. The owner selects the
+ones to remove and removes them together, with their records in this workspace.
+There is no undo. Other workspaces keep theirs.
+
+SlopCop never removes one by itself. A repository it can still reach is
+deleted one at a time, from its settings.
 
 ## How many repositories
 
