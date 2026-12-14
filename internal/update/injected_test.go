@@ -176,9 +176,9 @@ func TestASlopcopAddedToAUVToolIsChangedWithoutThatTool(t *testing.T) {
 		{name: "beside other packages", rest: `python = "3.12"`,
 			requirements: `{ name = "rich", extras = ["jupyter"], specifier = "==13.0" }, { name = "black" }, { name = "brokk-slopcop", specifier = "==0.0.27" }, { name = "black" },`,
 			entrypoints:  `{ name = "black", install-path = "BIN/black", from = "black" }, { name = "blackd", install-path = "BIN/blackd", from = "black" },`,
-			upgradeSays: "uv tool install --python 3.12 tox --with " + CommandLine([]string{"rich[jupyter]==13.0"}) +
+			upgradeSays: "uv tool install --python 3.12 tox --with " + quoteArg("rich[jupyter]==13.0", runtime.GOOS) +
 				" --with black --with brokk-slopcop==0.0.28 --with-executables-from black",
-			uninstallSays: "uv tool install --python 3.12 tox --with " + CommandLine([]string{"rich[jupyter]==13.0"}) +
+			uninstallSays: "uv tool install --python 3.12 tox --with " + quoteArg("rich[jupyter]==13.0", runtime.GOOS) +
 				" --with black --with-executables-from black"},
 		{name: "with constraints", requirements: `{ name = "brokk-slopcop" },`, rest: `constraints = [{ name = "rich", specifier = "<14" }]`,
 			upgradeSays: "(constraints in ", uninstallSays: "Run the uv tool install command that installed tox, without brokk-slopcop"},
