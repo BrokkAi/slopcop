@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BrokkAi/slopcop/internal/review"
 )
@@ -46,6 +47,11 @@ const emptySharedList = `{"sharing":"on","repository":{"fullName":"BrokkAi/slopc
 
 func newSharedService(t *testing.T) *sharedService {
 	t.Helper()
+	// These tests are of what a check sends, not of how long it waits: a slow
+	// runner must not run out the bound and leave sends for the next check.
+	previous := sharedSyncTimeout
+	sharedSyncTimeout = 30 * time.Second
+	t.Cleanup(func() { sharedSyncTimeout = previous })
 	s := &sharedService{list: emptySharedList}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

@@ -159,6 +159,82 @@ func TestAToolInstallInAnotherHomeIsNotUpgraded(t *testing.T) {
 	}
 }
 
+// A custom PIPX_HOME or UV_TOOL_DIR need not have the tool's name in its path:
+// the file each tool leaves in its environment tells the install apart.
+func TestAToolInstallInACustomDirectoryIsNotTakenForPip(t *testing.T) {
+	withLauncherPython(t, "")
+	for _, layout := range []struct {
+		name string
+		tail []string // from the environment to the binary
+	}{
+		{"unix", []string{"lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop"}},
+		{"windows", []string{"Lib", "site-packages", "brokk_slopcop", "_bin", "slopcop.exe"}},
+	} {
+		for _, test := range []struct {
+			name      string
+			venvs     string // between the tool's home and the environment
+			marker    string
+			env       string
+			want      Channel
+			upgrade   []string
+			uninstall []string
+		}{
+			{"uv", "", "uv-receipt.toml", "UV_TOOL_DIR", UV,
+				[]string{"uv", "tool", "upgrade", "brokk-slopcop"}, []string{"uv", "tool", "uninstall", "brokk-slopcop"}},
+			{"pipx", "venvs", "pipx_metadata.json", "PIPX_HOME", Pipx,
+				[]string{"pipx", "upgrade", "brokk-slopcop"}, []string{"pipx", "uninstall", "brokk-slopcop"}},
+		} {
+			t.Run(test.name+" "+layout.name, func(t *testing.T) {
+				root := t.TempDir()
+				home, elsewhere := filepath.Join(root, "opt", "apps"), filepath.Join(root, "elsewhere")
+				venv := filepath.Join(home, test.venvs, "brokk-slopcop")
+				binary := filepath.Join(append([]string{venv}, layout.tail...)...)
+				touch(t, binary)
+				if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if got := ChannelOf(binary); got != Pip {
+					t.Fatalf("without %s ChannelOf = %v, want Pip", test.marker, got)
+				}
+				touch(t, filepath.Join(venv, test.marker))
+				if got := ChannelOf(binary); got != test.want {
+					t.Fatalf("ChannelOf = %v, want %v", got, test.want)
+				}
+
+				withProbe(t, func([]string) (string, error) { return home, nil })
+				if got, err := PackageUpgrade(binary, "v0.0.28"); err != nil || !reflect.DeepEqual(got, test.upgrade) {
+					t.Errorf("PackageUpgrade = %q, %v; want %q", got, err, test.upgrade)
+				}
+				if got, err := PackageUninstall(binary); err != nil || !reflect.DeepEqual(got, test.uninstall) {
+					t.Errorf("PackageUninstall = %q, %v; want %q", got, err, test.uninstall)
+				}
+
+				// With the variable unset again, the tool looks elsewhere, and
+				// the command to run by hand sets it.
+				withProbe(t, func([]string) (string, error) { return elsewhere, nil })
+				want := envCommandLine([]string{test.env + "=" + home}, test.upgrade, runtime.GOOS)
+				if got, err := PackageUpgrade(binary, "v0.0.28"); err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("PackageUpgrade = %q, %v; want an error naming %q", got, err, want)
+				}
+			})
+		}
+	}
+}
+
+// Added to another tool's environment, as by pipx inject, slopcop is not the
+// package that tool's own command upgrades or uninstalls.
+func TestAnotherToolsMarkerDoesNotClaimSlopcop(t *testing.T) {
+	for _, marker := range []string{"uv-receipt.toml", "pipx_metadata.json"} {
+		venv := filepath.Join(t.TempDir(), "apps", "venvs", "othertool")
+		binary := filepath.Join(venv, "lib", "python3.12", "site-packages", "brokk_slopcop", "_bin", "slopcop")
+		touch(t, binary)
+		touch(t, filepath.Join(venv, marker))
+		if got := ChannelOf(binary); got != Pip {
+			t.Errorf("with %s ChannelOf = %v, want Pip", marker, got)
+		}
+	}
+}
+
 // globalNpmInstall lays out a global npm install of slopcop as npm does on
 // this system, and returns the binary and the prefix.
 func globalNpmInstall(t *testing.T) (binary, prefix string) {
