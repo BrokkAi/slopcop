@@ -160,3 +160,32 @@ func TestTheOpenCodePluginThroughASymbolicLink(t *testing.T) {
 		t.Fatalf("install after remove = %+v, %v", result, err)
 	}
 }
+
+// A file where the plugin goes that cannot be read may be SlopCop's or the
+// user's own: it is named, not deleted and not taken for an install.
+func TestAnOpenCodePluginThatCannotBeRead(t *testing.T) {
+	home := isolateHome(t)
+	plugin := filepath.Join(installOpenCode(t, home), "plugins", "slopcop.js")
+	if len(Holding()) != 0 || len(Unreadable()) != 0 {
+		t.Fatalf("before: Holding %v, Unreadable %v", Holding(), Unreadable())
+	}
+	// A directory fails to read on every platform, and for root.
+	if err := os.Mkdir(plugin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Holding(); !slices.Equal(got, []string{"opencode"}) {
+		t.Fatalf("Holding = %v", got)
+	}
+	if got := Unreadable(); !slices.Equal(got, []string{plugin}) {
+		t.Fatalf("Unreadable = %v", got)
+	}
+	if GateInstalled("") || Find()["opencode"].Stop {
+		t.Fatal("a plugin that cannot be read counts as installed")
+	}
+	if _, err := Remove(); err == nil || !strings.Contains(err.Error(), plugin) {
+		t.Fatalf("Remove = %v, want an error naming the plugin", err)
+	}
+	if _, err := os.Stat(plugin); err != nil {
+		t.Fatalf("Remove deleted a file it could not read: %v", err)
+	}
+}

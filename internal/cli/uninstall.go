@@ -47,10 +47,14 @@ type uninstallPlan struct {
 	// hooks names, by title, the harnesses whose settings hold a SlopCop
 	// handler.
 	hooks []string
-	// legacyRepo is the checkout uninstall runs in, when it holds hooks or
-	// skills from the releases that installed per repository.
+	// legacyRepo is the checkout uninstall runs in, when it holds, or may
+	// hold, hooks from the releases that installed per repository.
 	legacyRepo  string
 	legacyFiles []string
+	// legacyUnreadable are settings files in legacyRepo that cannot be read,
+	// so they may hold such a hook. The cleanup tries them and names what is
+	// wrong.
+	legacyUnreadable []string
 	// skills are the skill folders slopcop wrote and nobody has edited.
 	skills []string
 	// editedSkills hold local edits, so they stay.
@@ -193,8 +197,8 @@ func planUninstall(opts uninstallOptions, source uninstallSource, version string
 		plan.hooks = append(plan.hooks, harnessTitles[name])
 	}
 	if repo := legacyRepoRoot(""); repo != "" {
-		plan.legacyFiles = agenthooks.LegacyRepositoryHooks(repo, func(path string) bool { return gitTracked(repo, path) })
-		if len(plan.legacyFiles) > 0 {
+		plan.legacyFiles, plan.legacyUnreadable = agenthooks.LegacyRepositoryHooks(repo, func(path string) bool { return gitTracked(repo, path) })
+		if len(plan.legacyFiles)+len(plan.legacyUnreadable) > 0 {
 			plan.legacyRepo = repo
 		}
 		// A legacy skill is sorted like a user-level one: edited, it stays.
@@ -368,6 +372,9 @@ func (plan uninstallPlan) describe(out io.Writer) bool {
 	}
 	for _, path := range plan.legacyFiles {
 		lines = append(lines, "the legacy repository hook in "+path)
+	}
+	for _, path := range plan.legacyUnreadable {
+		lines = append(lines, "any legacy repository hook in "+path+", which cannot be read")
 	}
 	for _, dir := range plan.skills {
 		lines = append(lines, "the skill at "+dir)

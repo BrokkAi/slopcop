@@ -254,6 +254,10 @@ func repositoryHarnesses(root string) []harness {
 func Repository(root string, install bool, skip func(string) bool) (Result, error) {
 	var result Result
 	var errs []error
+	// A file holds both the Stop hook and the push gate. Each is tried, as
+	// one may be malformed beside a sound other, but a file that fails both
+	// the same way is named once.
+	seen := map[string]bool{}
 	for _, h := range repositoryHarnesses(root) {
 		path := filepath.Join(h.dir, h.file)
 		if skip != nil && skip(path) {
@@ -267,7 +271,10 @@ func Repository(root string, install bool, skip func(string) bool) (Result, erro
 		}
 		changed, present, err := reconcileHarnessGroup([]harness{h}, install)
 		if err != nil {
-			errs = append(errs, err)
+			if !seen[err.Error()] {
+				seen[err.Error()] = true
+				errs = append(errs, err)
+			}
 			continue
 		}
 		if changed != "" {
@@ -571,11 +578,11 @@ func Holding() []string {
 	held := map[string]bool{}
 	for _, h := range userHarnesses() {
 		path := filepath.Join(h.dir, h.file)
-		if fileHolds(path, h, false) || unreadableSettings(path) {
+		if fileHolds(path, h, false) || unreadableSettings(h) {
 			held[h.name] = true
 		}
 	}
-	if openCodePluginInstalled() {
+	if openCodePluginInstalled() || openCodePluginUnreadable() {
 		held["opencode"] = true
 	}
 	names := make([]string, 0, len(held))
@@ -586,44 +593,68 @@ func Holding() []string {
 	return names
 }
 
-// unreadableSettings reports whether a settings file is there but cannot be
-// read or parsed.
-func unreadableSettings(path string) bool {
-	data, err := os.ReadFile(path)
+// Unreadable lists the user-level settings files, and OpenCode's plugin file,
+// that are there but cannot be read, so whether they hold a hook of SlopCop's
+// cannot be told. It only reads files.
+func Unreadable() []string {
+	var paths []string
+	for _, h := range userHarnesses() {
+		if unreadableSettings(h) {
+			paths = appendUnique(paths, filepath.Join(h.dir, h.file))
+		}
+	}
+	if openCodePluginUnreadable() {
+		paths = append(paths, openCodePluginPath(openCodeDir()))
+	}
+	return paths
+}
+
+// unreadableSettings reports whether h's settings file is there but cannot be
+// read, or is not in the shape removing h's handler needs, so that Remove
+// fails on it.
+func unreadableSettings(h harness) bool {
+	if present, err := harnessDirExists(h.dir); err != nil || !present {
+		return err != nil
+	}
+	data, err := os.ReadFile(filepath.Join(h.dir, h.file))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
 	if err != nil {
 		return true
 	}
-	_, err = decodeSettings(data)
+	_, _, err = reconcileJSON(data, false, h)
 	return err != nil
 }
 
 // LegacyRepositoryHooks lists the clone-local settings files under root that
 // still hold a hook written by the releases that installed per repository,
-// leaving out those skip accepts, as the cleanup does for tracked files. A
-// handler counts under its own event with any matcher, which is where the
-// cleanup finds and removes it.
-func LegacyRepositoryHooks(root string, skip func(string) bool) []string {
-	var paths []string
+// and apart from them those that cannot be read, which may hold one and on
+// which the cleanup fails. Both leave out the files skip accepts, as the
+// cleanup does for tracked files. A handler counts under its own event with
+// any matcher, which is where the cleanup finds and removes it.
+func LegacyRepositoryHooks(root string, skip func(string) bool) (holding, unreadable []string) {
 	for _, h := range repositoryHarnesses(root) {
 		path := filepath.Join(h.dir, h.file)
 		if skip != nil && skip(path) {
 			continue
 		}
 		if fileHolds(path, h, false) {
-			paths = appendUnique(paths, path)
+			holding = appendUnique(holding, path)
+		}
+		if unreadableSettings(h) {
+			unreadable = appendUnique(unreadable, path)
 		}
 	}
-	return paths
+	return holding, unreadable
 }
 
 // fileHolds reports whether the settings file at path has h's handler under
 // h's event, as a handler of type command, which is the only kind that runs
 // it. With matcher set, a push gate counts only in a group with h's
 // matcher, as install writes it, so that it would run for the shell. An
-// unreadable or malformed file holds none.
+// unreadable or malformed file holds none here; unreadableSettings tells it
+// from one without the hook.
 func fileHolds(path string, h harness, matcher bool) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {

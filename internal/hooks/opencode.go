@@ -67,6 +67,11 @@ func reconcileOpenCode(install bool) (string, bool, error) {
 	data, err := os.ReadFile(target)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if !install {
+			// Without its marker in sight the file may be the user's
+			// own, so it is named, not deleted.
+			return "", true, fmt.Errorf("read %s: %w; if it is SlopCop's plugin, delete it by hand", path, err)
+		}
 		return "", true, fmt.Errorf("read %s: %w", path, err)
 	}
 	if exists && !bytes.Contains(data, []byte(openCodePluginMarker)) {
@@ -107,6 +112,20 @@ func openCodePluginInstalled() bool {
 	}
 	data, err := os.ReadFile(openCodePluginPath(dir))
 	return err == nil && bytes.Contains(data, []byte(openCodePluginMarker))
+}
+
+// openCodePluginUnreadable reports whether a file is where SlopCop's plugin
+// goes but cannot be read, so whether it is SlopCop's cannot be told.
+func openCodePluginUnreadable() bool {
+	dir := openCodeDir()
+	if dir == "" {
+		return false
+	}
+	if present, err := harnessDirExists(dir); err != nil || !present {
+		return err != nil
+	}
+	_, err := os.ReadFile(openCodePluginPath(dir))
+	return err != nil && !errors.Is(err, fs.ErrNotExist)
 }
 
 // openCodePresence is what Find reports for OpenCode: its plugin is both the

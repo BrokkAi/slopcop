@@ -681,7 +681,8 @@ binary from the install script is deleted. It lists what it will remove and
 asks first. A skill with local edits or one a Git repository tracks, an `npx` copy, a project's npm
 dependency and a build that is not a release stay, and so do backups of
 skills with local edits. Each step runs even when an earlier one fails; it
-then exits non-zero and says what is left. A login the service cannot revoke
+then exits non-zero and says what is left. A settings or plugin file it cannot
+read may still hold a hook, so it is named and left as it is. A login the service cannot revoke
 is still removed here, with a warning, and does not change the exit code:
 revoke it on the website. See
 [Uninstall](/get-started/install/#uninstall).
