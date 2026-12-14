@@ -72,7 +72,19 @@ func startSnapshotReviewer(ctx context.Context, root string, trees reviewTrees, 
 	return s, nil
 }
 
-// claudeSessionMeta gives Claude Code a rule that denies reads of the
+// claudeTools are the only built-in tools a Claude reviewer gets. By default
+// Claude Code leaves Grep and Glob out on macOS and Linux and expects
+// searches through Bash, where it runs a command it judges read-only without
+// asking SlopCop and asks about the rest, which SlopCop refuses. Naming the
+// tools brings both back, the same on every platform, and leaves no Bash,
+// edit or web tool to ask for.
+var claudeTools = []string{"Read", "Grep", "Glob"}
+
+// claudeSessionMeta is the options a Claude reviewer's session opens with: its
+// tools and none of the user's MCP servers, which a reviewer may not use and
+// whose every tool would otherwise be in each request.
+//
+// It also gives Claude Code a rule that denies reads of the
 // checkout. The user's own settings can allow a read anywhere, or name the
 // checkout as a further working directory, and such a read never asks for
 // permission; a deny rule wins over both. Nothing of the session is kept, not
@@ -84,8 +96,10 @@ func claudeSessionMeta(root string) map[string]any {
 		deny = append(deny, "Read("+claudeRulePath(form)+"/**)")
 	}
 	return map[string]any{"claudeCode": map[string]any{"options": map[string]any{
-		"persistSession": false,
-		"settings":       map[string]any{"permissions": map[string]any{"deny": deny}, "autoMemoryEnabled": false},
+		"tools":           claudeTools,
+		"strictMcpConfig": true,
+		"persistSession":  false,
+		"settings":        map[string]any{"permissions": map[string]any{"deny": deny}, "autoMemoryEnabled": false},
 	}}}
 }
 

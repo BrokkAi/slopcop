@@ -77,6 +77,11 @@ func TestReviewersCannotReadAWithheldSecret(t *testing.T) {
 			if denies := strings.Contains(log, `"deny":["Read(`); denies != (tc.adapter == claudeAdapter) {
 				t.Errorf("session carries a deny rule: %v\n%s", denies, log)
 			}
+			// Claude Code leaves Grep and Glob out by default on macOS and
+			// Linux, so its session names every tool a reviewer gets.
+			if restricts := strings.Contains(log, `"strictMcpConfig":true,"tools":["Read","Grep","Glob"]`); restricts != (tc.adapter == claudeAdapter) {
+				t.Errorf("session names its tools: %v\n%s", restricts, log)
+			}
 			prompt, err := os.ReadFile(filepath.Join(v.LogDir, "prompt.txt"))
 			if err != nil {
 				t.Fatal(err)
