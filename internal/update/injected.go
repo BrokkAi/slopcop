@@ -48,12 +48,15 @@ func hostEnvironment(executable string) (string, bool) {
 
 // ownsEnvironment reports whether env was made for slopcop itself. pipx's
 // record says so where there is one, since a pipx install --suffix can give
-// slopcop's environment another name, or another tool's slopcop's name.
+// slopcop's environment another name, or another tool's slopcop's name. A
+// record that cannot be read, or names no package, does not make it
+// slopcop's: pipx uninstall would remove whatever tool is there.
 func ownsEnvironment(env string) bool {
-	if record, err := readPipxRecord(env); err == nil && record.Main.Package != "" {
-		return isPyPIPackage(record.Main.Package)
+	record, err := readPipxRecord(env)
+	if errors.Is(err, fs.ErrNotExist) {
+		return strings.EqualFold(filepath.Base(env), pypiPackage)
 	}
-	return strings.EqualFold(filepath.Base(env), pypiPackage)
+	return err == nil && isPyPIPackage(record.Main.Package)
 }
 
 // requiresSlopcop finds the dependency on slopcop in a package's METADATA.

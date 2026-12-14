@@ -135,12 +135,18 @@ func TestASlopcopInjectedIntoAPipxToolIsChangedWithoutThatTool(t *testing.T) {
 }
 
 func TestAnUnreadablePipxRecordRunsNothing(t *testing.T) {
-	binary := hostedBinary(t, filepath.Join(t.TempDir(), "venvs", "tox"), pipxMetadata, "{")
-	withProbe(t, func([]string) (string, error) { return "", errors.New("unexpected query") })
-	got, err := PackageUpgrade(binary, "v0.0.28")
-	checkCommand(t, "PackageUpgrade", got, err, nil, "cannot read what pipx installed in")
-	got, err = PackageUninstall(binary)
-	checkCommand(t, "PackageUninstall", got, err, nil, "cannot read what pipx installed in")
+	// Even under slopcop's name, which a suffix can give another tool.
+	for _, name := range []string{"tox", "brokk-slopcop"} {
+		for record, says := range map[string]string{"{": "cannot read what pipx installed in", "{}": "pipx did not inject it there"} {
+			home := t.TempDir()
+			binary := hostedBinary(t, filepath.Join(home, "venvs", name), pipxMetadata, record)
+			withProbe(t, func([]string) (string, error) { return home, nil })
+			got, err := PackageUpgrade(binary, "v0.0.28")
+			checkCommand(t, "PackageUpgrade", got, err, nil, says)
+			got, err = PackageUninstall(binary)
+			checkCommand(t, "PackageUninstall", got, err, nil, says)
+		}
+	}
 }
 
 func TestAPipxInstallOfSlopcopWithASuffixIsItsOwn(t *testing.T) {

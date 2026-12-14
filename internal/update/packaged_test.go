@@ -162,6 +162,7 @@ func TestAToolInstallInAnotherHomeIsNotUpgraded(t *testing.T) {
 // A custom PIPX_HOME or UV_TOOL_DIR need not have the tool's name in its path:
 // the file each tool leaves in its environment tells the install apart.
 func TestAToolInstallInACustomDirectoryIsNotTakenForPip(t *testing.T) {
+	record := map[string]string{"pipx_metadata.json": pipxMetadataJSON(t, "brokk-slopcop", nil)}
 	withLauncherPython(t, "")
 	for _, layout := range []struct {
 		name string
@@ -196,7 +197,11 @@ func TestAToolInstallInACustomDirectoryIsNotTakenForPip(t *testing.T) {
 				if got := ChannelOf(binary); got != Pip {
 					t.Fatalf("without %s ChannelOf = %v, want Pip", test.marker, got)
 				}
-				touch(t, filepath.Join(venv, test.marker))
+				// uv's file need not be read for slopcop's own install; pipx's
+				// must name slopcop.
+				if err := os.WriteFile(filepath.Join(venv, test.marker), []byte(record[test.marker]), 0o644); err != nil {
+					t.Fatal(err)
+				}
 				if got := ChannelOf(binary); got != test.want {
 					t.Fatalf("ChannelOf = %v, want %v", got, test.want)
 				}
