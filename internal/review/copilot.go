@@ -51,6 +51,43 @@ var copilotFamilies = []Family{Terra, Sol, Haiku, Sonnet, Opus}
 // CopilotServes reports whether Copilot offers models of a family.
 func CopilotServes(f Family) bool { return slices.Contains(copilotFamilies, f) }
 
+// copilotSharedTemp is the directory Copilot reads the user's own files in
+// without asking on macOS, next to the system temporary directory. /tmp is a
+// link to it.
+const copilotSharedTemp = "/private/tmp"
+
+// copilotDeniedTemp keeps a macOS reviewer out of /tmp, so that no read there
+// skips the read fence. A denied read comes back to the model as a tool error
+// and the turn goes on. A rule without a wildcard covers a search of the
+// directory itself.
+var copilotDeniedTemp = []string{
+	"--deny-tool=read(/tmp)", "--deny-tool=read(/tmp/**)",
+	"--deny-tool=read(" + copilotSharedTemp + ")", "--deny-tool=read(" + copilotSharedTemp + "/**)",
+}
+
+// copilotWorkspaceParent is where a macOS reviewer's workspace goes: the
+// system temporary directory tmp, or, when that is in /tmp, the user's cache
+// directory. copilotDeniedTemp beats any permission SlopCop gives, so a
+// workspace in /tmp could not be read.
+func copilotWorkspaceParent(tmp, cache string) (string, error) {
+	shared := func(p string) bool {
+		return slices.ContainsFunc(pathForms(p), func(f string) bool {
+			return pathInside("/tmp", f) || pathInside(copilotSharedTemp, f)
+		})
+	}
+	if !shared(tmp) {
+		return tmp, nil
+	}
+	parent := filepath.Join(cache, "slopcop", "workspaces")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return "", err
+	}
+	if shared(parent) {
+		return "", fmt.Errorf("the temporary directory %s and the cache directory %s are both in /tmp, which a Copilot reviewer may not read; set TMPDIR to a directory outside it", tmp, cache)
+	}
+	return parent, nil
+}
+
 // copilotArgs adds the model, the effort and the read-only tool list to the
 // base command. --available-tools takes every argument after it, so it goes
 // last.
@@ -348,6 +385,41 @@ func copilotErrorReply(text string) bool {
 	return text != CleanReply && !priorityTag.MatchString(text) && copilotNotice.MatchString(text)
 }
 
+// copilotCancelled is Copilot's whole reply when it ends a turn because a
+// request was refused.
+const copilotCancelled = "Info: Operation cancelled by user"
+
+// copilotContinues is how many refused reads in a row a Copilot reviewer may
+// go on after. Each costs one more prompt.
+const copilotContinues = 3
+
+// copilotContinue sends a reviewer whose turn a refused read ended back to its
+// task, which its session still holds. It names the directories the reviewer
+// may read, since a model can also mistype a path in its workspace.
+func copilotContinue(dirs []string) string {
+	return "SlopCop refused your last read, because its path is outside the directories you may read: " + strings.Join(dirs, ", ") + ". If you meant a file in one of them, correct the path and read it. Otherwise go on with the task without it. Reply exactly as you were asked to."
+}
+
+// ask sends one prompt and returns the reply. A read that the fence refuses
+// ends Copilot's turn, so a stray search would cost the whole review; a
+// Copilot reviewer is told to go on instead.
+func (s *runner) ask(prompt string) (string, *Usage, error) {
+	refused := s.client.refusals()
+	text, usage, err := s.turn(prompt)
+	for range copilotContinues {
+		now := s.client.refusals()
+		if !s.copilot || text != copilotCancelled || now == refused || s.ctx.Err() != nil {
+			break
+		}
+		refused = now
+		s.client.newTurn()
+		var more *Usage
+		text, more, err = s.turn(copilotContinue(s.client.fence.dirs))
+		usage = usage.then(more)
+	}
+	return text, usage, err
+}
+
 // launch starts a family's adapter and prepares its session. On a prepare
 // failure it returns the stopped runner, whose result names the log.
 func launch(ctx context.Context, root string, trees reviewTrees, adapter string, argv []string, catalog *copilotCatalog, ollamaModel string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
@@ -384,8 +456,8 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 // copilotTempDir gives Copilot dir as its temporary directory. Copilot reads
 // its temporary directory without asking, and the system's holds the other
 // reviewers' workspaces and may hold the checkout. Copilot 1.0.114 ignores its
-// --disallow-temp-dir flag in ACP mode, and on macOS it reads /tmp whatever
-// the temporary directory is, so a checkout there stays readable.
+// --disallow-temp-dir flag in ACP mode. On macOS it reads /tmp whatever the
+// temporary directory is, which copilotDeniedTemp stops.
 func copilotTempDir(env []string, dir string) []string {
 	return append(slices.Clone(env), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 }

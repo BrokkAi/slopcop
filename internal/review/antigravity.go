@@ -282,7 +282,12 @@ var shellBounds = exportBounds{changedFile: 64 << 20, patch: 128 << 20}
 // export of the checked tree one level down, and returns both. The directory
 // must not sit inside a git repository, whose config the agent would load.
 func isolatedWorkspace(ctx context.Context, root string, trees reviewTrees, prefix string, bounds exportBounds) (string, string, error) {
-	tmp, err := os.MkdirTemp("", prefix)
+	return isolatedWorkspaceIn(ctx, os.TempDir(), root, trees, prefix, bounds)
+}
+
+// isolatedWorkspaceIn is isolatedWorkspace with the directory to create it in.
+func isolatedWorkspaceIn(ctx context.Context, parent, root string, trees reviewTrees, prefix string, bounds exportBounds) (string, string, error) {
+	tmp, err := os.MkdirTemp(parent, prefix)
 	if err != nil {
 		return "", "", err
 	}

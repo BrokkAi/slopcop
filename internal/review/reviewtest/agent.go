@@ -190,6 +190,11 @@ func (a *agent) Initialize(ctx context.Context, p acp.InitializeRequest) (acp.In
 	}
 	if a.copilot() {
 		a.record(fmt.Sprintf("copilot model=%s effort=%s tools=%s", a.cliModel, a.cliEffort, a.tools))
+		for _, arg := range os.Args {
+			if strings.HasPrefix(arg, "--deny-tool=") {
+				a.record("copilot " + arg)
+			}
+		}
 		// Copilot offers session/close, not session/delete.
 		caps.SessionCapabilities.Close = &acp.SessionCloseCapabilities{}
 		return acp.InitializeResponse{ProtocolVersion: acp.ProtocolVersionNumber, AgentCapabilities: caps}, nil
@@ -657,6 +662,20 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 			if chosen != "decline" {
 				return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
 			}
+		}
+	}
+	// Copilot ends its turn with a notice when a read is refused.
+	// copilot-strays asks for one such read, copilot-strays-always one in
+	// every turn.
+	if strings.HasPrefix(a.mode, "copilot-strays") {
+		a.record("prompt: " + strings.SplitN(promptText(p), "\n", 2)[0])
+		if a.mode == "copilot-strays-always" || !strings.Contains(promptText(p), "refused your last read") {
+			kind := acp.ToolKindRead
+			_, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: p.SessionId, ToolCall: acp.ToolCallUpdate{ToolCallId: "fake", Kind: &kind, RawInput: map[string]any{"path": filepath.Join(os.TempDir(), "..", "..", "stray")}}, Options: []acp.PermissionOption{{Kind: acp.PermissionOptionKindAllowOnce, OptionId: "allow_once"}, {Kind: acp.PermissionOptionKindRejectOnce, OptionId: "reject_once"}}})
+			if err != nil {
+				return acp.PromptResponse{}, err
+			}
+			text = "Info: Operation cancelled by user"
 		}
 	}
 	if a.mode == "copilot-error-reply" {
