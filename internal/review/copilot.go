@@ -101,17 +101,17 @@ func (c *copilotCatalog) load(ctx context.Context, root, dir string, timeout tim
 	return models, nil
 }
 
-// listCopilotModels opens a session without prompting it, which costs no
-// request, and reads its model option. Copilot has been seen to leave the
+// listCopilotModels opens a session in an empty workspace without prompting it,
+// which costs no request, and reads its model option. Copilot has been seen to leave the
 // option out of a session started without --model, so a second start names
 // Auto.
 func listCopilotModels(ctx context.Context, root string, base []string, dir string, timeout time.Duration) ([]acp.SessionConfigSelectOption, error) {
 	for i, model := range []string{"", copilotAuto} {
-		s, err := startRunner(ctx, root, copilotArgs(base, model, ""), "", fmt.Sprintf("copilot-models-%s-%d", time.Now().UTC().Format("150405.000000"), i+1), dir, timeout)
+		s, workspace, err := startInSnapshot(ctx, root, reviewTrees{}, copilotAdapter, copilotArgs(base, model, ""), "", fmt.Sprintf("copilot-models-%s-%d", time.Now().UTC().Format("150405.000000"), i+1), dir, timeout)
 		if err != nil {
 			return nil, fmt.Errorf("list Copilot models: %w", err)
 		}
-		session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, McpServers: []acp.McpServer{}})
+		session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: workspace, McpServers: []acp.McpServer{}})
 		if err == nil {
 			s.setSession(session.SessionId)
 		}
@@ -188,7 +188,7 @@ func (c *copilotCatalog) release(f Family) {
 // it, which it does for a model without effort settings or a CLI that does
 // not know the flag, the reviewer starts again without it. On a failure it
 // returns the stopped runner when there is one, so the result names its log.
-func startCopilot(ctx context.Context, root, patches string, catalog *copilotCatalog, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startCopilot(ctx context.Context, root string, trees reviewTrees, catalog *copilotCatalog, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	models, err := catalog.load(ctx, root, dir, timeout)
 	if err != nil {
 		return nil, err
@@ -197,7 +197,7 @@ func startCopilot(ctx context.Context, root, patches string, catalog *copilotCat
 	if err != nil {
 		return nil, err
 	}
-	s, err := startCopilotModel(ctx, root, patches, catalog.base, f, model, auto, name, dir, timeout, efforts...)
+	s, err := startCopilotModel(ctx, root, trees, catalog.base, f, model, auto, name, dir, timeout, efforts...)
 	if err != nil && auto {
 		catalog.release(f)
 	}
@@ -205,17 +205,17 @@ func startCopilot(ctx context.Context, root, patches string, catalog *copilotCat
 }
 
 // startCopilotModel starts a reviewer on a chosen model, falling back to the
-// model's default effort as startCopilot describes.
-func startCopilotModel(ctx context.Context, root, patches string, base []string, f Family, model string, auto bool, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+// model's default effort as startCopilot describes. Each start gets an export
+// of its own, which stopping the runner removes.
+func startCopilotModel(ctx context.Context, root string, trees reviewTrees, base []string, f Family, model string, auto bool, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	try := func(effort, attempt string) (*runner, error) {
-		s, err := startRunner(ctx, root, copilotArgs(base, model, effort), f, attempt, dir, timeout, patches)
+		s, workspace, err := startInSnapshot(ctx, root, trees, copilotAdapter, copilotArgs(base, model, effort), f, attempt, dir, timeout)
 		if err != nil {
 			return nil, err
 		}
 		s.copilot = true
 		s.result.Name = name
-		s.result.Adapter = copilotAdapter
-		if err = s.prepareCopilot(root, model); err != nil {
+		if err = s.prepareCopilot(workspace, model); err != nil {
 			err = startError(s.ctx, err)
 			s.stop()
 			return s, err
@@ -355,7 +355,7 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 		if catalog == nil {
 			catalog = newCopilotCatalog(argv)
 		}
-		return startCopilot(ctx, root, trees.patches, catalog, f, name, dir, timeout, efforts...)
+		return startCopilot(ctx, root, trees, catalog, f, name, dir, timeout, efforts...)
 	}
 	if adapter == antigravityAdapter {
 		return startAntigravity(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
@@ -378,22 +378,16 @@ func launch(ctx context.Context, root string, trees reviewTrees, adapter string,
 	if IsChatAdapter(adapter) {
 		return startChat(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
 	}
-	s, err := startRunner(ctx, root, argv, f, name, dir, timeout, trees.patches)
-	if err != nil {
-		return nil, err
-	}
-	s.result.Adapter = adapter
-	// dsh's file tools read only inside its workspace roots, so the exported
-	// patches it is told to read must be one of them.
-	if adapter == dshAdapter && trees.patches != "" {
-		s.extraRoots = []string{trees.patches}
-	}
-	if err = s.prepare(root, efforts...); err != nil {
-		err = startError(s.ctx, err)
-		s.stop()
-		return s, err
-	}
-	return s, nil
+	return startSnapshotReviewer(ctx, root, trees, adapter, argv, f, name, dir, timeout, efforts...)
+}
+
+// copilotTempDir gives Copilot dir as its temporary directory. Copilot reads
+// its temporary directory without asking, and the system's holds the other
+// reviewers' workspaces and may hold the checkout. Copilot 1.0.114 ignores its
+// --disallow-temp-dir flag in ACP mode, and on macOS it reads /tmp whatever
+// the temporary directory is, so a checkout there stays readable.
+func copilotTempDir(env []string, dir string) []string {
+	return append(slices.Clone(env), "TMPDIR="+dir, "TMP="+dir, "TEMP="+dir)
 }
 
 // CopilotMayBeLoggedIn reports whether Copilot CLI may find a GitHub login:

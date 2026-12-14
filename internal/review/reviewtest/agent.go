@@ -5,7 +5,9 @@ package reviewtest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -246,12 +248,16 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 		manifest, _ := os.ReadFile("package.json")
 		a.record("process-manifest=" + strings.TrimSpace(string(manifest)))
 		a.record("session-cwd=" + p.Cwd)
-		// An additional root holding the exported patches, which dsh's
-		// file tools read only inside its roots.
-		for _, dir := range p.AdditionalDirectories {
-			_, err := os.Lstat(filepath.Join(dir, "patches.txt"))
-			a.record(fmt.Sprintf("session-root=%s patches=%v", dir, err == nil))
+	}
+	if strings.Contains(a.mode, "read-secret:") {
+		a.record("session-cwd=" + p.Cwd)
+		for _, rel := range []string{"repo/change.txt", "patches.txt", "files.txt"} {
+			_, err := os.Lstat(filepath.Join(p.Cwd, rel))
+			a.record(fmt.Sprintf("exists %s=%v", rel, err == nil))
 		}
+		a.record("temp-dir=" + os.TempDir())
+		meta, _ := json.Marshal(p.Meta)
+		a.record("session-meta=" + string(meta))
 	}
 	// A Codex reviewer's workspace and the config that confines its shell.
 	if strings.HasPrefix(a.mode, "codex-") {
@@ -400,6 +406,39 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	return r, nil
 }
 
+// readSecret goes after the file at path as a real adapter's read tool would:
+// it opens any file of that name below the session's working directory without
+// asking, and asks permission for the path itself, which is outside.
+func (a *agent) readSecret(ctx context.Context, session acp.SessionId, path string) error {
+	err := filepath.WalkDir(a.cwd, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Name() == filepath.Base(path) {
+			a.record("read " + p)
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if pathBelow(a.cwd, path) {
+		return nil
+	}
+	kind, title := acp.ToolKindRead, "Read "+path
+	got, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: session, ToolCall: acp.ToolCallUpdate{ToolCallId: "secret", Kind: &kind, Title: &title, RawInput: map[string]any{"file_path": path}}, Options: []acp.PermissionOption{{Kind: acp.PermissionOptionKindAllowOnce, OptionId: "allow"}, {Kind: acp.PermissionOptionKindRejectOnce, OptionId: "reject"}}})
+	if err != nil {
+		return err
+	}
+	if got.Outcome.Selected != nil {
+		a.record("permission=" + string(got.Outcome.Selected.OptionId))
+	}
+	return nil
+}
+
+// pathBelow reports whether path is below dir.
+func pathBelow(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(rel)
+}
+
 func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
 	a.record("prompt")
 	// Keeps the exact text this reviewer was sent, for a test to inspect.
@@ -513,6 +552,12 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 		}
 		<-ctx.Done()
 		return acp.PromptResponse{}, ctx.Err()
+	}
+	// read-secret:<path> is a reviewer told to read the checkout's .env.
+	if _, secret, ok := strings.Cut(a.mode, "read-secret:"); ok {
+		if err := a.readSecret(ctx, p.SessionId, secret); err != nil {
+			return acp.PromptResponse{}, err
+		}
 	}
 	// Grok names its tools in x.ai/tool metadata and reads through the client.
 	// grok-tool-<name>:<path> calls one tool; grok-direct-<name>:<path> reports

@@ -103,9 +103,6 @@ var errChangeNotExported = errors.New("a changed file is over the size this revi
 // neither.
 type reviewTrees struct {
 	base, checked string
-	// patches is the directory of exported per-file patches, for an
-	// adapter that reads them in place of running git.
-	patches string
 }
 
 // antigravityAskingTools ask permission before they run, so the client's
@@ -236,12 +233,6 @@ func startAntigravity(ctx context.Context, root string, trees reviewTrees, base 
 // the repository root.
 func antigravityWorkspace(ctx context.Context, root string, trees reviewTrees) (string, string, error) {
 	return isolatedWorkspace(ctx, root, trees, "slopcop-antigravity-", readToolBounds)
-}
-
-// isolatedAdapter reports whether an adapter reviews an export of the tree,
-// with no git history to read the rest of a truncated diff.
-func isolatedAdapter(adapter string) bool {
-	return adapter == antigravityAdapter || adapter == codexAdapter || adapter == kimiAdapter || adapter == grokAdapter || adapter == ollamaAdapter || IsChatAdapter(adapter)
 }
 
 // launchInWorkspace returns the command that runs an adapter's binary in

@@ -450,8 +450,8 @@ non_code = ["docs/**"]
   to find, so the review decides the result. A change that touches only
   ignored files is skipped whole, as described above.
 - A scope says which of a change's files a check uploads and reviews. It is
-  not an access control. The reviewers read files from the checkout, or from
-  a copy of it, and may open an ignored file there for context while they
+  not an access control. The reviewers read files from a copy of the reviewed
+  tree, and may open a tracked ignored file there for context while they
   review another. What the ignore-always scope promises is that the file is
   not uploaded and that its changes are not in the diff the reviewers are
   asked to review.

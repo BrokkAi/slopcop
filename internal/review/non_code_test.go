@@ -19,12 +19,12 @@ const pinnedNonCodeBrief = "44743c21170543a3e0b93d5599b494b4b643b05c500fe356c9d7
 // rubric says to ignore documentation.
 func TestNonCodeFilesGetTheirOwnBrief(t *testing.T) {
 	capture := Capture{BaseTree: "base", Tree: "tree", Numstat: "1\t1\ta.go\n2\t0\tdocs/guide.md", ChangedLines: 4}
-	plain := reviewPrompt("/repo", capture, intent{Source: intentNone}, "", "/patches", "claude")
+	plain := reviewPrompt(capture, intent{Source: intentNone}, "", "claude")
 	if strings.Contains(plain, "Non-code files") || strings.Contains(plain, "non_code") {
 		t.Fatalf("a change without non-code files mentions the scope:\n%s", plain)
 	}
 	capture.NonCode = []string{"docs/guide.md", "docs/odd <name>.md"}
-	prompt := reviewPrompt("/repo", capture, intent{Source: intentNone}, "", "/patches", "claude")
+	prompt := reviewPrompt(capture, intent{Source: intentNone}, "", "claude")
 	brief := nonCodeBrief(capture.NonCode)
 	if strings.Replace(prompt, brief, "", 1) != plain {
 		t.Fatalf("the non-code brief is not the only difference:\n%s", prompt)

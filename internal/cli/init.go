@@ -870,7 +870,7 @@ func initReviewers(ctx context.Context, out io.Writer, workDir string, verbose b
 	families := review.Families
 	var probed []review.Family
 	for _, f := range families {
-		if review.MissingPrerequisite(f, probeRoot, settings) == "" {
+		if review.MissingPrerequisite(f, settings) == "" {
 			probed = append(probed, f)
 		}
 	}

@@ -333,11 +333,9 @@ type runner struct {
 	stopWith context.CancelCauseFunc
 	// meter tells the watchdog when the adapter last did review work.
 	meter *progressMeter
-	// extraRoots are directories outside the repository that the session
-	// opens as additional workspace roots, for an adapter whose own file
-	// tools read only inside its roots, such as dsh reading the exported
-	// patches.
-	extraRoots []string
+	// sessionMeta, when set, is the _meta of the session/new request, for an
+	// adapter that takes settings there.
+	sessionMeta map[string]any
 }
 
 // cleanupTimeout bounds deleting a reviewer's session, so cleanup never
@@ -427,16 +425,11 @@ type runnerOptions struct {
 	installScripts bool
 }
 
-// startRunner launches an adapter and initializes its ACP connection. The
-// reviewer works in the repository, and may read only there and in readDirs,
-// such as the exported patches. Adapters start at the same time, except that
-// two adapters of the same npx package wait for each other from launch to
-// their initialize reply, so a first-run install never overlaps itself.
-func startRunner(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration, readDirs ...string) (*runner, error) {
-	return startRunnerWith(ctx, root, argv, f, name, dir, timeout, runnerOptions{readDirs: append([]string{root}, readDirs...)})
-}
-
-// startRunnerWith is startRunner with extra restrictions on the reviewer.
+// startRunnerWith launches an adapter under opts and initializes its ACP
+// connection; root is the repository under review. Adapters start at the same
+// time, except that two adapters of the same npx package wait for each other
+// from launch to their initialize reply, so a first-run install never
+// overlaps itself.
 func startRunnerWith(ctx context.Context, root string, argv []string, f Family, name, dir string, timeout time.Duration, opts runnerOptions) (*runner, error) {
 	// The wait for another install comes before the reviewer's timeout starts,
 	// so an install that takes minutes does not use up this reviewer's time.
@@ -814,7 +807,7 @@ func (s *runner) setSession(id acp.SessionId) {
 }
 
 func (s *runner) prepare(root string, efforts ...string) error {
-	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, AdditionalDirectories: s.extraRoots, McpServers: []acp.McpServer{}})
+	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, McpServers: []acp.McpServer{}, Meta: s.sessionMeta})
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}

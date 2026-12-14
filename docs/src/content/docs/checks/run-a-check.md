@@ -27,10 +27,21 @@ review without a SlopCop login, enabled repository, or supported origin.
 `--static` and `--ai` are shortcuts. The review uses Node.js with `npx` and
 existing harness logins. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run
+commands, change files, or read outside it, but a read outside the checkout that
+your own Claude Code settings allow is never asked about. Codex
 reviewers run in Codex's read-only sandbox. A review finding is a model's judgment, while a static finding traces to a rule.
 
 ### Where reviewers start
+
+Reviewers read a copy of the reviewed tree and its diffs, not your checkout, so
+they do not see Git-ignored files such as installed dependencies. Most get the
+copy as a temporary directory, deleted when they finish. That needs a temporary
+directory outside any Git repository (set `TMPDIR` if yours is inside one), and
+a tree whose files of up to 1 MiB, with the changed files, come to at most
+1 GiB. A Claude reviewer does not load the checkout's `.claude/settings.json`
+or `.claude/settings.local.json`, so keep an API key it needs in your
+environment or in `~/.claude/settings.json`.
 
 Each reviewer starts in its own private directory under your user cache, so
 neither the repository under review nor files another account leaves in a

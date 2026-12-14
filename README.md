@@ -724,7 +724,9 @@ Set `review.fallbacks` (ordered, like `review.reviewers`), `review.timeout`
 adapter commands are under `review.adapters.<codex|dsh|claude|copilot|antigravity|kimi|grok|opencode|openrouter>.command`.
 The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run
+commands, change files, or read outside it, but a read outside the checkout that
+your own Claude Code settings allow is never asked about. Codex
 reviewers run in Codex's read-only sandbox.
 CI normally uses `--mode static`. The GitHub Action (`uses: BrokkAi/slopcop@v0`)
 runs the review in the runner when asked, and `slopcop comment --report
@@ -850,7 +852,8 @@ its files are reviewed as code. A changed file both lists match stops the
 check. A change that touches only non-code files is still reviewed, and its
 static check is sent with a patch that holds none of them. A scope says what a
 check uploads and reviews, not what a reviewer may open: reviewers read files
-from the checkout, or a copy of it, and can open an ignored one for context.
+from a copy of the reviewed tree, and can open an ignored one that is tracked
+for context.
 
 Unlike `--include`, `[review]` brings files into the local review only, never
 the hosted rules, which do not read it. It applies wherever the local

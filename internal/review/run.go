@@ -199,21 +199,12 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		history = sinceCleanBrief(v.PatchReuse.From, capture) + history
 	}
 	p := &panel{ctx: ctx, root: opts.Root, trees: reviewTrees{base: promptCapture.BaseTree, checked: capture.CheckedTree()}, dir: dir, timeout: timeout, commands: commands, adapters: adapters, copilot: copilot, ollamaModel: opts.Settings.Models[Ollama], min: minCompleted, fallbacks: slices.Clone(opts.Settings.Fallbacks), reviewerEfforts: opts.Settings.ReviewerEfforts, fallbackEfforts: slices.Clone(opts.Settings.FallbackEfforts)}
-	defer p.cleanupPatches()
 	p.prompt = func(f Family) string {
-		patchDir := ""
-		if needsPatchDir(adapters[f]) {
-			patchDir, _ = p.ensurePatches()
-		}
-		return reviewPrompt(opts.Root, promptCapture, in, history, patchDir, adapters[f])
+		return reviewPrompt(promptCapture, in, history, adapters[f])
 	}
 	round := nextRound(rounds)
 	p.second = func(f Family) string { return secondPass(opts.Settings.SecondPass, round, promptCapture, adapters[f]) }
-	promptPatchDir := ""
-	if needsPatchDir(adapters[order[0]]) {
-		promptPatchDir, _ = p.ensurePatches()
-	}
-	prompt := reviewPrompt(opts.Root, promptCapture, in, history, promptPatchDir, adapters[order[0]])
+	prompt := reviewPrompt(promptCapture, in, history, adapters[order[0]])
 	if err = os.WriteFile(filepath.Join(dir, "prompt.txt"), []byte(prompt), 0600); err != nil {
 		v.Error = "write review prompt: " + err.Error()
 		save()

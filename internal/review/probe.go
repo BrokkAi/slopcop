@@ -32,8 +32,8 @@ var probeTimeout = 3 * time.Minute
 
 // Probe checks families without changing the configured review list.
 //
-// Families are probed at the same time; the install gate in startRunner keeps
-// two first-run npx installs of one package apart. Copilot families are the
+// Families are probed at the same time; the install gate in startRunnerWith
+// keeps two first-run npx installs of one package apart. Copilot families are the
 // exception: they are probed one after another in the order given, because an
 // account that offers only Auto gives it to the first family that asks, and
 // that should be the one listed first. done, when not nil, is called once per
@@ -61,7 +61,7 @@ func Probe(ctx context.Context, root, logDir string, families []Family, settings
 	adapters := make([]string, len(families))
 	var copilot *copilotCatalog
 	for i, f := range families {
-		if reason := MissingPrerequisite(f, root, settings); reason != "" {
+		if reason := MissingPrerequisite(f, settings); reason != "" {
 			report(i, ProbeResult{Family: f, Reason: reason, Skipped: true})
 			continue
 		}
@@ -120,14 +120,13 @@ func probeOne(ctx context.Context, root, logDir, adapter string, argv []string, 
 	return r
 }
 
-// MissingPrerequisite names what a family's default adapter, run in root,
-// needs and this machine plainly lacks: an API key, or any sign that its harness was ever
+// MissingPrerequisite names what a family's default adapter needs and this machine plainly lacks: an API key, or any sign that its harness was ever
 // logged in. The probe skips such a family instead of downloading an adapter
 // that cannot work. A configured adapter command may carry its own
 // credentials, so it never lacks anything here. The checks look only for
 // what is certainly absent; a harness that keeps its login somewhere they
 // do not look is still probed.
-func MissingPrerequisite(f Family, root string, settings Settings) string {
+func MissingPrerequisite(f Family, settings Settings) string {
 	adapter := AdapterFor(f, settings)
 	if adapter == ollamaAdapter && settings.Models[Ollama] == "" {
 		return "review.models.ollama is not set"
@@ -163,8 +162,8 @@ func MissingPrerequisite(f Family, root string, settings Settings) string {
 		if !codexMayBeLoggedIn() {
 			return "Codex is not logged in"
 		}
-	case "claude":
-		if !claudeMayBeLoggedIn(root) {
+	case claudeAdapter:
+		if !claudeMayBeLoggedIn() {
 			return "Claude Code is not logged in"
 		}
 	}
@@ -241,9 +240,10 @@ var ClaudeManagedSettings = []string{
 // the environment or its settings, or has ever run here: it writes
 // .claude.json on first run, and keeps the login there, in
 // .credentials.json, or in the macOS keychain. A key may also sit in the
-// user's or root's project settings. Init itself writes settings.json for its
-// hooks, so only a key in it counts, not the file.
-func claudeMayBeLoggedIn(root string) bool {
+// user's settings. Init itself writes settings.json for its hooks, so only a
+// key in it counts, not the file. A key in a project's settings does not
+// count: the reviewer works outside the checkout and never loads them.
+func claudeMayBeLoggedIn() bool {
 	if anyEnv(claudeEnv...) {
 		return true
 	}
@@ -263,11 +263,7 @@ func claudeMayBeLoggedIn(root string) bool {
 			return true
 		}
 	}
-	var settingsFiles []string
-	for _, d := range []string{dir, filepath.Join(root, ".claude")} {
-		settingsFiles = append(settingsFiles, filepath.Join(d, "settings.json"), filepath.Join(d, "settings.local.json"))
-	}
-	for _, path := range settingsFiles {
+	for _, path := range []string{filepath.Join(dir, "settings.json"), filepath.Join(dir, "settings.local.json")} {
 		settings, err := os.ReadFile(path)
 		if err != nil {
 			continue

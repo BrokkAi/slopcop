@@ -189,7 +189,7 @@ func TestKimiToolGuard(t *testing.T) {
 }
 
 func TestKimiPromptNamesTheExportedRepository(t *testing.T) {
-	p := reviewPrompt("/home/someone/private-repo", Capture{BaseTree: "base", Tree: "snap"}, intent{}, "", "diff", AdapterFor(Kimi, Settings{}))
+	p := reviewPrompt(Capture{BaseTree: "base", Tree: "snap"}, intent{}, "", AdapterFor(Kimi, Settings{}))
 	if strings.Contains(p, "/home/someone/private-repo") || !strings.Contains(p, "Repository root: repo\n") || !strings.Contains(p, "Read tool") || strings.Contains(p, "git -C") {
 		t.Fatal(p)
 	}
@@ -454,11 +454,11 @@ func TestKimiWithoutAKeyFailsBeforeStarting(t *testing.T) {
 
 func TestKimiMissingKeyIsAMissingPrerequisite(t *testing.T) {
 	t.Setenv(kimiKeyEnv, "")
-	if got := MissingPrerequisite(Kimi, t.TempDir(), Settings{}); !strings.Contains(got, kimiKeyEnv) {
+	if got := MissingPrerequisite(Kimi, Settings{}); !strings.Contains(got, kimiKeyEnv) {
 		t.Fatalf("got %q", got)
 	}
 	t.Setenv(kimiKeyEnv, kimiTestKey)
-	if got := MissingPrerequisite(Kimi, t.TempDir(), Settings{}); got != "" {
+	if got := MissingPrerequisite(Kimi, Settings{}); got != "" {
 		t.Fatalf("got %q", got)
 	}
 }

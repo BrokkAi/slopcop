@@ -12,7 +12,7 @@ import (
 // (BrokkAi/slopcop#361). One with none has the prompt it had before.
 func TestLeftOutFilesAreNamedInThePrompt(t *testing.T) {
 	capture := Capture{BaseTree: "base", Tree: "tree", DiffTree: "diff", Numstat: "1\t0\ttests/cases/post.toml", ChangedLines: 1}
-	plain := reviewPrompt("/repo", capture, intent{Source: intentNone}, "", "/patches", "claude")
+	plain := reviewPrompt(capture, intent{Source: intentNone}, "", "claude")
 	if strings.Contains(plain, "left out") || !strings.Contains(plain, "Large data artifacts were omitted") {
 		t.Fatalf("a change without left-out files:\n%s", plain)
 	}
@@ -21,7 +21,7 @@ func TestLeftOutFilesAreNamedInThePrompt(t *testing.T) {
 		{Path: "tests/fixtures/odd <name>", Change: "deleted", Bytes: 4, Reason: "excluded"},
 		{Path: "tests/fixtures/post/body.json", Change: "added", Bytes: 3, Reason: "excluded"},
 	}
-	prompt := reviewPrompt("/repo", capture, intent{Source: intentNone}, "", "/patches", "claude")
+	prompt := reviewPrompt(capture, intent{Source: intentNone}, "", "claude")
 	for _, want := range []string{
 		"## Files left out of this review",
 		"<left_out_files source=\"slopcop check\" trust=\"deterministic\" columns=\"path, change, size, reason\">\n" +
@@ -42,7 +42,7 @@ func TestLeftOutFilesAreNamedInThePrompt(t *testing.T) {
 	}
 	// The section comes after the change's files and before the rules for
 	// reading them.
-	if files, section, rules := strings.Index(prompt, "</changed_files>"), strings.Index(prompt, "## Files left out"), strings.Index(prompt, "Per-file diffs for"); !(files < section && section < rules) {
+	if files, section, rules := strings.Index(prompt, "</changed_files>"), strings.Index(prompt, "## Files left out"), strings.Index(prompt, snapshotRules); !(files < section && section < rules) {
 		t.Errorf("section is misplaced in the prompt:\n%s", prompt)
 	}
 }

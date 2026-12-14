@@ -53,7 +53,9 @@ section ends with the review's `Cost:`; see
 [What a review costs](/reference/configuration/#what-a-review-costs).
 Review progress goes to stderr. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run
+commands, change files, or read outside it, but a read outside the checkout that
+your own Claude Code settings allow is never asked about. Codex
 reviewers run in Codex's read-only sandbox.
 
 ## json

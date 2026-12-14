@@ -36,7 +36,7 @@ sidebar:
   The ones the repository's `[review]` table names, such as documentation in
   the non-code review scope, are still not uploaded: only the local
   reviewers, which run under your own accounts, read them. Those reviewers
-  read files from the checkout, or from a copy of it, so one may open any
+  read files from a copy of the reviewed tree, so one may open any tracked
   excluded file there for context.
 - **The policy selection** and the `--fail-on` level.
 - **Which change the check belongs to**: the same hash of your workspace id
@@ -111,16 +111,24 @@ Use `--mode static` to avoid the local review and these provider requests.
 The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted, and what a reviewer reads goes to its model provider.
 
-- **Claude, DeepSeek and Copilot reviewers** work in your checkout. They may
+- **Claude, DeepSeek and Copilot reviewers** read a temporary copy of the
+  reviewed tree and its per-file patches, deleted when they finish. The copy
+  leaves out Git-ignored files and the uncommitted files that look like
+  credentials, so an untracked `.env` in your checkout is not in it. They may
   only read and search files: SlopCop refuses their requests to run commands,
-  change files or fetch from the web. They read the files of your checkout,
-  untracked ones included, and the per-file patches SlopCop exports for them.
-  A read or search they ask permission for is refused when its path, with
-  symbolic links followed, leads outside the checkout or those patches, so a
-  file such as `~/.aws/credentials` stays out of reach of a reviewer that a
-  prompt in the change steers there. A search they ask permission for is
-  also refused when the directory it searches holds such a link. Files inside
-  the checkout, `.env` files included, remain readable.
+  change files or fetch from the web, and a read or search they ask
+  permission for when its path, with symbolic links followed, leads outside
+  the copy. So a prompt in the change that steers a reviewer to a file in your
+  checkout, or to one such as `~/.aws/credentials`, gets a refusal, with the
+  exceptions below for reads that are never asked about.
+  - SlopCop also gives Claude a rule that denies reads of your checkout, which
+    holds even where your own Claude Code settings allow them. Those settings
+    still apply elsewhere: if they allow reads of your home directory, a
+    Claude reviewer can read `~/.aws/credentials`, and SlopCop is not asked.
+  - Copilot reads its temporary directory without asking, so SlopCop gives it
+    one of its own. On macOS it also reads `/tmp` without asking, which
+    SlopCop cannot turn off: do not keep a checkout with secrets there if you
+    use Copilot reviewers.
 - **Codex reviewers** read a temporary copy of the reviewed tree and its
   per-file patches, deleted when they finish, with read-only shell commands
   under Codex's read-only sandbox, and SlopCop refuses any request to leave

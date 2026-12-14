@@ -10,8 +10,8 @@ import (
 // pinnedRevision and pinnedPrompt are the review revision and the hash of the
 // prompt it was set for. Change them together.
 const (
-	pinnedRevision = 4
-	pinnedPrompt   = "e8e9d78ab1a22b80042c5c4f524f4c58e38c7bf268abf3302143c7124369a172"
+	pinnedRevision = 5
+	pinnedPrompt   = "e23a12b05abc7c491b0bd6095d799a5d03aa2f3374d96325f820a75c6e664da0"
 )
 
 // pinnedSecondRevision and pinnedSecondPrompt are the same pair for the
@@ -37,9 +37,9 @@ func TestReviewRevisionPinsThePrompt(t *testing.T) {
 
 	var b strings.Builder
 	for _, adapter := range []string{"codex", "claude", antigravityAdapter, kimiAdapter, grokAdapter, ollamaAdapter, string(OpenRouter)} {
-		b.WriteString(reviewPrompt("/repo", capture, intent{Source: intentNone}, "", "/patches", adapter))
-		b.WriteString(reviewPrompt("/repo", capture, intent{Source: intentFallback, Text: "intent"}, history, "/patches", adapter))
-		b.WriteString(reviewPrompt("/repo", merged, intent{Source: "user messages", Text: "intent"}, history, "/patches", adapter))
+		b.WriteString(reviewPrompt(capture, intent{Source: intentNone}, "", adapter))
+		b.WriteString(reviewPrompt(capture, intent{Source: intentFallback, Text: "intent"}, history, adapter))
+		b.WriteString(reviewPrompt(merged, intent{Source: "user messages", Text: "intent"}, history, adapter))
 	}
 	b.WriteString(retryNote("error"))
 	sum := sha256.Sum256([]byte(b.String()))

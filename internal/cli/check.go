@@ -1888,7 +1888,7 @@ func withheldSecretsNotice(withheld []string) string {
 	if len(withheld) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("slopcop: left %d uncommitted file(s) that look like they hold credentials out of the upload and the reviewed diff: %s. Reviewers that work in your checkout can still open them. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), fileNames(withheld))
+	return fmt.Sprintf("slopcop: left %d uncommitted file(s) that look like they hold credentials out of the upload and the copy of the change that reviewers read: %s. Add them to .gitignore, or pass --include <path> to check one anyway.", len(withheld), fileNames(withheld))
 }
 
 // fileNames names files for a message: the first five, then how many more.

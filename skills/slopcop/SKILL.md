@@ -234,7 +234,7 @@ scopes, and each excluded file in `omittedFiles` carries its `scope`:
   the documentation was reviewed.
 - An `ignored` file was not uploaded and not reviewed. A clean result says
   nothing about it. A reviewer may still open one for context, since
-  reviewers read files from the checkout or a copy of it: a scope is not an
+  reviewers read files from a copy of the reviewed tree: a scope is not an
   access control. Do not pass `--include` for one on your own: the repository chose to
   ignore it, usually because it is data, a binary, generated or vendored.
   Pass it only when the user asks, or when your change wrote hand-written
@@ -310,7 +310,7 @@ pass, and so does every review without the setting.
 
 The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run commands, change files, or read outside it, but a read outside the checkout that your own Claude Code settings allow is never asked about. Codex
 reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files.
 
 For intent, the CLI reads the user's own messages from the Claude Code

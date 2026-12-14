@@ -11,8 +11,8 @@ import (
 )
 
 // readFence confines the reads a reviewer asks permission for to the
-// directories it reviews: the repository and, for adapters that read
-// exported patches, the patch directory. A repository can hold a symbolic
+// directories it reviews: the workspace its change is exported into, never
+// the checkout. A repository can hold a symbolic
 // link or a prompt that steers a reviewer towards a credentials file, so a
 // path is judged by where it resolves, not how it is written.
 type readFence struct {
