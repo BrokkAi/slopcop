@@ -99,8 +99,10 @@ clock, so time the computer spends asleep counts. A reviewer whose adapter
 sends no review output for 10 minutes after its prompt goes out (or for
 `review.timeout`, if that is shorter) is stopped, and isn't retried. This covers an adapter that sends
 nothing at all, or only status notices such as Codex's "Reconnecting...
-waiting for network". Its error names the adapter's last notice, and any
-fallbacks stand in for it.
+waiting for network". An adapter that says a request to the model failed and
+that it is trying again, as when the model is at capacity, is stopped 2 minutes
+after that notice, or when the first limit runs out if that is sooner. The error names the adapter's last notice, and any
+fallbacks stand in for the reviewer.
 
 A reviewer that cannot start does not stop the others, and one that ends
 without a verdict is retried once in a fresh session (not after a timeout, a

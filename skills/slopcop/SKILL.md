@@ -275,13 +275,15 @@ why; a timeout, an interrupt, a missing login or exhausted credits is not
 retried. Nor is a reviewer stopped for making no progress: one whose adapter
 sends no review output for 10 minutes after its prompt (only status notices, such as Codex's
 "Reconnecting... waiting for network", or nothing at all) is stopped with an
-error naming the adapter's last notice. `review.timeout` holds by the wall
+error naming the adapter's last notice. One whose adapter says a request to the
+model failed and is being tried again is stopped 2 minutes after that notice,
+if the 10 minutes do not run out first. `review.timeout` holds by the wall
 clock, so a check the computer slept through ends when it wakes. If it still fails, the next unused fallback stands in for it,
 preferring another provider, while fewer than `review.minCompleted` reviewers
 (default 2, at most the number of reviewers) have finished. The report names
 which fallback stood in for which reviewer, and a failed reviewer's error
 says the cause when the adapter makes it clear (not signed in, out of
-credits, rate limited, network). Findings from any reviewer, primary or
+credits, rate limited, model at capacity, network). Findings from any reviewer, primary or
 fallback, make the review `findings`. Otherwise it is clean when at least
 `review.minCompleted` reviewers replied `No findings.`, and fails with exit
 `2` when fewer did. The minimum only tolerates a failure when more reviewers
