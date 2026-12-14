@@ -45,6 +45,8 @@ type reviewClient struct {
 	// fence, when set, refuses a read or search that asks for permission on
 	// a path outside the reviewed directories.
 	fence *readFence
+	// fenced counts the requests the fence refused.
+	fenced int
 	// tools, set with fence, names the tool each permission request is for.
 	tools *toolNames
 	// cost is the session's cost so far, from an adapter that reports it.
@@ -179,6 +181,7 @@ func (c *reviewClient) RequestPermission(_ context.Context, p acp.RequestPermiss
 	c.mu.Lock()
 	c.deniedEdit = deniedRequest(p.ToolCall)
 	if readOutside != "" {
+		c.fenced++
 		c.deniedEdit += fmt.Sprintf(" (%q is outside the reviewed tree)", readOutside)
 	}
 	if c.stderr != nil {
@@ -189,6 +192,13 @@ func (c *reviewClient) RequestPermission(_ context.Context, p acp.RequestPermiss
 		return selectedPermission(id), nil
 	}
 	return acp.RequestPermissionResponse{Outcome: acp.RequestPermissionOutcome{Cancelled: &acp.RequestPermissionOutcomeCancelled{}}}, nil
+}
+
+// refusals is how many requests the fence has refused so far.
+func (c *reviewClient) refusals() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fenced
 }
 
 // permissionOption returns the option with the preferred id among the given
@@ -948,7 +958,7 @@ func (s *runner) lookAgain(second string) bool {
 		return false
 	}
 	s.client.newTurn()
-	text, usage, err := s.turn(second)
+	text, usage, err := s.ask(second)
 	s.result.Usage = s.result.Usage.then(usage)
 	if err == nil && text == "" {
 		err = errors.New("the reviewer gave no reply")
@@ -980,7 +990,7 @@ func (s *runner) lookAgain(second string) bool {
 func (s *runner) prompt(prompt, second string) (Reviewer, error) {
 	defer s.stop()
 	var err error
-	s.result.Text, s.result.Usage, err = s.turn(prompt)
+	s.result.Text, s.result.Usage, err = s.ask(prompt)
 	looked := err == nil && second != "" && s.lookAgain(second)
 	s.client.mu.Lock()
 	if err == nil && s.verify != nil {

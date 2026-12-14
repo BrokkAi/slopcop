@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -30,7 +32,19 @@ var pagedReadBounds = exportBounds{changedFile: shellBounds.changedFile, patch: 
 // an adapter that may read only there. It returns the runner, which removes
 // the workspace when it stops, and the workspace to open the session in.
 func startInSnapshot(ctx context.Context, root string, trees reviewTrees, adapter string, argv []string, f Family, name, dir string, timeout time.Duration) (*runner, string, error) {
-	tmp, workspace, err := isolatedWorkspace(ctx, root, trees, "slopcop-"+adapter+"-", pagedReadBounds)
+	parent := os.TempDir()
+	if adapter == copilotAdapter && runtime.GOOS == "darwin" {
+		cache, err := os.UserCacheDir()
+		if err == nil {
+			parent, err = copilotWorkspaceParent(parent, cache)
+		}
+		if err != nil {
+			return nil, "", fmt.Errorf("prepare the reviewer's workspace: %w", err)
+		}
+		// They go before --available-tools, which takes what follows it.
+		argv = slices.Insert(slices.Clone(argv), slices.Index(argv, "--available-tools"), copilotDeniedTemp...)
+	}
+	tmp, workspace, err := isolatedWorkspaceIn(ctx, parent, root, trees, "slopcop-"+adapter+"-", pagedReadBounds)
 	if err != nil {
 		return nil, "", fmt.Errorf("prepare the reviewer's workspace: %w", err)
 	}

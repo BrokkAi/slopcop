@@ -4,9 +4,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 )
@@ -65,6 +67,92 @@ func TestCopilotArgsPutToolsLast(t *testing.T) {
 	}
 	if got := copilotArgs([]string{"copilot"}, "", ""); !slices.Equal(got, []string{"copilot", "--available-tools", "view", "grep", "glob"}) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// A deny rule beats the read fence's answer, so the workspace must not be in
+// the directory the rules deny.
+func TestCopilotWorkspaceStaysOutOfSharedTemp(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS paths")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The default temporary directory may be in /tmp, so the cache here is
+	// below the home directory.
+	cache, err := os.MkdirTemp(home, ".slopcop-test-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(cache) })
+	if got, err := copilotWorkspaceParent(cache, "/unused"); got != cache || err != nil {
+		t.Errorf("outside /tmp: %q %v", got, err)
+	}
+	for _, tmp := range []string{"/tmp", "/private/tmp", "/tmp/mine"} {
+		got, err := copilotWorkspaceParent(tmp, cache)
+		if err != nil || !pathInside(cache, got) {
+			t.Errorf("%s: %q %v", tmp, got, err)
+		}
+	}
+	shared, err := os.MkdirTemp("/tmp", "slopcop-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shared) })
+	if got, err := copilotWorkspaceParent("/tmp", shared); err == nil {
+		t.Errorf("both in /tmp: %q", got)
+	}
+}
+
+func TestCopilotGoesOnAfterRefusedRead(t *testing.T) {
+	for mode, want := range map[string]struct {
+		status  Status
+		prompts int
+	}{
+		"copilot-strays":        {StatusClean, 2},
+		"copilot-strays-always": {StatusFailed, 1 + copilotContinues},
+	} {
+		t.Run(mode, func(t *testing.T) {
+			root, c, _ := reviewRepo(t)
+			trace := filepath.Join(t.TempDir(), "trace")
+			s, err := startCopilotModel(context.Background(), root, reviewTrees{base: c.BaseTree, checked: c.CheckedTree()}, copilotFake(mode, "gpt-6.2-sol", trace), Sol, "gpt-6.2-sol", false, "sol", t.TempDir(), time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := s.prompt("review this", "")
+			if r.Status != want.status || (err != nil) != (want.status == StatusFailed) {
+				t.Errorf("status %s, text %q, %v", r.Status, r.Text, err)
+			}
+			if err != nil && !strings.Contains(r.Error, "outside the reviewed tree") {
+				t.Errorf("the error does not name the refused read: %s", r.Error)
+			}
+			log := readTrace(t, trace)
+			if n := strings.Count(log, "prompt: "); n != want.prompts {
+				t.Errorf("%d prompts, want %d", n, want.prompts)
+			}
+			if !strings.Contains(log, "directories you may read: "+s.client.fence.cwd) {
+				t.Errorf("the reviewer was not told what it may read:\n%s", log)
+			}
+		})
+	}
+}
+
+// The rules have to come before --available-tools, or Copilot reads them as
+// tool names.
+func TestCopilotIsKeptOutOfSharedTemp(t *testing.T) {
+	root, _, _ := reviewRepo(t)
+	trace := filepath.Join(t.TempDir(), "trace")
+	if got := Probe(context.Background(), root, filepath.Join(t.TempDir(), "probe"), []Family{Sol}, copilotSettings(copilotFake("copilot", "gpt-6.2-sol", trace)), nil); !got[0].Available {
+		t.Fatalf("%+v", got[0])
+	}
+	log := readTrace(t, trace)
+	if got := strings.Contains(log, "copilot --deny-tool=read(/private/tmp)\n"); got != (runtime.GOOS == "darwin") {
+		t.Errorf("denied: %v\n%s", got, log)
+	}
+	if !strings.Contains(log, "effort=high tools=view,grep,glob\n") {
+		t.Errorf("the rules changed the tool list:\n%s", log)
 	}
 }
 

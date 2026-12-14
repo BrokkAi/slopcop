@@ -126,9 +126,9 @@ which is untrusted, and what a reviewer reads goes to its model provider.
     still apply elsewhere: if they allow reads of your home directory, a
     Claude reviewer can read `~/.aws/credentials`, and SlopCop is not asked.
   - Copilot reads its temporary directory without asking, so SlopCop gives it
-    one of its own. On macOS it also reads `/tmp` without asking, which
-    SlopCop cannot turn off: do not keep a checkout with secrets there if you
-    use Copilot reviewers.
+    one of its own. On macOS it also reads `/tmp` without asking, so SlopCop
+    starts it with rules that deny reads there. If your own temporary
+    directory is in `/tmp`, Copilot's copy goes in your cache directory instead.
 - **Codex reviewers** read a temporary copy of the reviewed tree and its
   per-file patches, deleted when they finish, with read-only shell commands
   under Codex's read-only sandbox, and SlopCop refuses any request to leave
