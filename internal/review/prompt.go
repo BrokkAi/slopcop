@@ -24,7 +24,7 @@ var rubric string
 // guard. Reviewer and adapter commands are in the keys themselves, and so are
 // a capture's non-code files, which add a section to the prompt. It is a
 // variable so a test can bump it.
-var reviewRevision = 4
+var reviewRevision = 5
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
@@ -85,7 +85,7 @@ const secondPassPrompt = "## Second pass\n" +
 // once by then. Only Codex and Claude Code reviewers have one, the adapters a
 // second prompt in one session was tried on.
 func secondPass(on bool, round int, capture Capture, adapter string) string {
-	if !on || round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != "claude" {
+	if !on || round != 1 || capture.ChangedLines < secondPassLines || adapter != codexAdapter && adapter != claudeAdapter {
 		return ""
 	}
 	return secondPassPrompt
@@ -171,7 +171,7 @@ func joinPasses(first, added string) string {
 
 // reviewPrompt pins both trees and labels transcript and repository text as
 // untrusted. history is the earlierRounds section, or "" on a first review.
-func reviewPrompt(root string, capture Capture, in intent, history string, patchDir string, adapter string) string {
+func reviewPrompt(capture Capture, in intent, history string, adapter string) string {
 	var b strings.Builder
 	b.WriteString(rubric)
 	b.WriteString("\n\n## Task\nReview the change from the base tree to a snapshot of the working tree independently and provide prioritized findings.\n")
@@ -184,14 +184,11 @@ func reviewPrompt(root string, capture Capture, in intent, history string, patch
 	}
 	fmt.Fprintf(&b, "\nPer-file diffstat for the captured changes (%d changed lines):\n<changed_files source=\"git diff --numstat of the captured trees\" trust=\"deterministic\" changed_lines=\"%d\">\n%s\n</changed_files>\n", capture.ChangedLines, capture.ChangedLines, boundReviewSection(capture.Numstat, changedFilesLimit, "changed files"))
 	b.WriteString(nonCodeBrief(capture.NonCode))
-	// A Codex, Gemini, Kimi, Grok or Ollama reviewer sees only an export of the
-	// snapshot in its workspace.
-	shownRoot := root
-	if adapter == codexAdapter || adapter == antigravityAdapter || adapter == kimiAdapter || adapter == grokAdapter || adapter == ollamaAdapter {
-		shownRoot = antigravityRepoDir
-	} else if IsChatAdapter(adapter) {
-		// A chat reviewer's paths start at the root; its location on this
-		// machine is not the provider's to know.
+	// A reviewer sees only an export of the snapshot in its workspace, or, on a
+	// chat adapter, paths that start at the root. Where the checkout is on this
+	// machine is not the provider's to know.
+	shownRoot := antigravityRepoDir
+	if IsChatAdapter(adapter) {
 		shownRoot = "."
 	}
 	fmt.Fprintf(&b, "\nRepository root: %s\nBase tree: %s\nSnapshot tree: %s\n", shownRoot, capture.BaseTree, capture.CheckedTree())
@@ -221,7 +218,7 @@ func reviewPrompt(root string, capture Capture, in intent, history string, patch
 	} else if IsChatAdapter(adapter) {
 		b.WriteString(chatRules)
 	} else {
-		fmt.Fprintf(&b, "Per-file diffs for the captured change are in %s/patches (indexed in %s/patches.txt). Read the patch files and the repository files you need with file-reading tools; do not run commands.\n", patchDir, patchDir)
+		b.WriteString(snapshotRules)
 	}
 	b.WriteString(history)
 	account := "The primary agent's own account of its work is not provided."

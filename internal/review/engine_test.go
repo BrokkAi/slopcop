@@ -494,32 +494,10 @@ func TestReviewerWithoutRestrictiveModeFails(t *testing.T) {
 	}
 }
 
-// TestFlashSessionOpensThePatchesAsARoot checks that a dsh reviewer, whose
-// file tools read only inside its workspace roots, gets the exported patches
-// it is told to read as an additional root of its session.
-func TestFlashSessionOpensThePatchesAsARoot(t *testing.T) {
-	root, c, s := reviewRepo(t)
-	trace := filepath.Join(t.TempDir(), "trace")
-	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Flash}, Adapters: map[string][]string{"dsh": fakeAdapter("cwd", "deepseek-flash", trace)}}}
-	if v := Run(context.Background(), s, c, o); v.Status != StatusClean {
-		t.Fatalf("%+v", v)
-	}
-	data, _ := os.ReadFile(trace)
-	var roots []string
-	for _, line := range strings.Split(string(data), "\n") {
-		if v, ok := strings.CutPrefix(line, "session-root="); ok {
-			roots = append(roots, v)
-		}
-	}
-	if len(roots) != 1 || !strings.Contains(roots[0], "slopcop-patches-") || !strings.HasSuffix(roots[0], " patches=true") {
-		t.Fatalf("session roots %q; trace: %s", roots, data)
-	}
-}
-
 // TestAdapterStartsInAPrivateDirectory checks that the adapter process runs
 // in its own directory under the user cache, which neither the repository nor
-// another user controls, while its ACP session is still rooted in the
-// repository. The directory is gone once the review ends.
+// another user controls, and that its ACP session is not rooted there. The
+// directory is gone once the review ends.
 func TestAdapterStartsInAPrivateDirectory(t *testing.T) {
 	root, c, s := reviewRepo(t)
 	trace := filepath.Join(t.TempDir(), "trace")
@@ -542,7 +520,7 @@ func TestAdapterStartsInAPrivateDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if process == "" || filepath.Dir(process) != parent || !strings.Contains(string(data), "process-manifest={}\n") || !strings.Contains(string(data), "session-cwd="+root+"\n") {
+	if process == "" || filepath.Dir(process) != parent || !strings.Contains(string(data), "process-manifest={}\n") || strings.Contains(string(data), "session-cwd="+process+"\n") {
 		t.Fatalf("trace: %s", data)
 	}
 	if _, err := os.Stat(process); !errors.Is(err, os.ErrNotExist) {

@@ -120,7 +120,7 @@ func TestOllamaIsOptIn(t *testing.T) {
 	if got := AdapterFor(Ollama, Settings{Provider: ProviderCopilot}); got != ollamaAdapter {
 		t.Fatalf("adapter %q", got)
 	}
-	if got := MissingPrerequisite(Ollama, t.TempDir(), Settings{}); !strings.Contains(got, "review.models.ollama") {
+	if got := MissingPrerequisite(Ollama, Settings{}); !strings.Contains(got, "review.models.ollama") {
 		t.Fatalf("prerequisite %q", got)
 	}
 }
@@ -264,7 +264,7 @@ func TestVerdictFormatError(t *testing.T) {
 }
 
 func TestOllamaPromptNamesTheExportedRepository(t *testing.T) {
-	p := reviewPrompt("/home/someone/private-repo", Capture{BaseTree: "base", Tree: "snap"}, intent{}, "", "diff", AdapterFor(Ollama, Settings{}))
+	p := reviewPrompt(Capture{BaseTree: "base", Tree: "snap"}, intent{}, "", AdapterFor(Ollama, Settings{}))
 	if strings.Contains(p, "/home/someone/private-repo") || !strings.Contains(p, "Repository root: repo\n") || !strings.Contains(p, "read, glob and grep") || strings.Contains(p, "git -C") {
 		t.Fatal(p)
 	}

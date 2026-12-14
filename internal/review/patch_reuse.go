@@ -260,7 +260,7 @@ func exportable(root, base, tree string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	_, err = gitx.ExportPerFilePatches(context.Background(), root, base, tree, dir, patchExportMaxFile, patchExportMaxTotal)
+	_, err = gitx.ExportPerFilePatches(context.Background(), root, base, tree, dir, patchExportMaxFile, antigravityMaxTotal)
 	return err
 }
 

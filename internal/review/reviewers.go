@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -41,10 +40,6 @@ type panel struct {
 	// its first reply, or "" for none.
 	second func(Family) string
 	min    int
-
-	patchOnce sync.Once
-	patchDir  string
-	patchErr  error
 
 	mu              sync.Mutex
 	fallbacks       []Family
@@ -211,64 +206,17 @@ func (p *panel) attempt(name string, f Family, note string) (Reviewer, error) {
 	return r, err
 }
 
-// needsPatchDir reports whether an adapter runs in the real repository without
-// git shell access and therefore inspects per-file exported patches.
-func needsPatchDir(adapter string) bool {
-	return adapter == "claude" || adapter == dshAdapter || adapter == copilotAdapter
-}
-
-// ensurePatches lazily exports per-file patches once for adapters that need
-// them, so an export limit error never aborts reviewers that inspect git
-// directly.
-func (p *panel) ensurePatches() (string, error) {
-	p.patchOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "slopcop-patches-*")
-		if err != nil {
-			p.patchErr = err
-			return
-		}
-		if _, err = gitx.ExportPerFilePatches(p.ctx, p.root, p.trees.base, p.trees.checked, dir, patchExportMaxFile, patchExportMaxTotal); err != nil {
-			_ = os.RemoveAll(dir)
-			p.patchErr = err
-			return
-		}
-		p.patchDir = dir
-	})
-	if p.patchErr != nil {
-		return "", fmt.Errorf("export per-file patches: %w", p.patchErr)
-	}
-	return p.patchDir, nil
-}
-
-// patchExportMaxFile and patchExportMaxTotal bound the per-file patches
-// exported for the reviewers that read them.
-const (
-	patchExportMaxFile  = 8 << 20
-	patchExportMaxTotal = 128 << 20
-)
-
-// cleanupPatches removes the lazily exported patch directory if created.
-func (p *panel) cleanupPatches() {
-	if p.patchDir != "" {
-		_ = os.RemoveAll(p.patchDir)
-	}
-}
+// patchExportMaxFile bounds one per-file patch of a reviewer that pages
+// through it.
+const patchExportMaxFile = 8 << 20
 
 // start launches and prepares an adapter. On a prepare failure it returns
 // the stopped runner, whose result names the reviewer's log.
 func (p *panel) start(name string, f Family) (*runner, error) {
-	trees := p.trees
-	if needsPatchDir(p.adapter(f)) {
-		patches, err := p.ensurePatches()
-		if err != nil {
-			return nil, err
-		}
-		trees.patches = patches
-	}
 	p.mu.Lock()
 	effort := p.efforts[strings.TrimSuffix(name, "-retry")]
 	p.mu.Unlock()
-	return launch(p.ctx, p.root, trees, p.adapter(f), p.commands[f], p.copilot, p.ollamaModel, f, name, p.dir, p.timeout, effort)
+	return launch(p.ctx, p.root, p.trees, p.adapter(f), p.commands[f], p.copilot, p.ollamaModel, f, name, p.dir, p.timeout, effort)
 }
 
 // adapter names the adapter that runs a family in this panel.

@@ -40,7 +40,7 @@ func TestConnectionReply(t *testing.T) {
 }
 func TestPrompt(t *testing.T) {
 	c := Capture{BaseTree: "base", Tree: "snap", Numstat: "2\t1\tx", ChangedLines: 3, MergedIn: []string{"other"}, Unattributed: "unknown"}
-	p := reviewPrompt("/repo", c, intent{Source: intentNone}, "", "/patches", "codex")
+	p := reviewPrompt(c, intent{Source: intentNone}, "", "codex")
 	for _, want := range []string{`changed_lines="3"`, "Base tree: base", "other", "unknown", "Repository root: repo\n", "patches.txt", "User intent (unavailable)"} {
 		if !strings.Contains(p, want) {
 			t.Fatal(want)
@@ -52,12 +52,12 @@ func TestPrompt(t *testing.T) {
 	if strings.Contains(p, "/repo") || strings.Contains(p, "git -C") {
 		t.Fatalf("a Codex reviewer must not be pointed at the checkout or git: %s", p)
 	}
-	p = reviewPrompt("/repo", c, intent{}, "", "/patches", "copilot")
-	if strings.Contains(p, sandboxRules) || !strings.Contains(p, "/patches/patches.txt") {
+	p = reviewPrompt(c, intent{}, "", "copilot")
+	if strings.Contains(p, sandboxRules) || !strings.Contains(p, snapshotRules) {
 		t.Fatal(p)
 	}
 	fallbackIntent := intent{Text: "agent summary", Source: intentFallback}
-	p = reviewPrompt("/repo", c, fallbackIntent, "", "", "codex")
+	p = reviewPrompt(c, fallbackIntent, "", "codex")
 	if strings.Contains(p, "<user_messages") || strings.Contains(p, "authoritative intent") || !strings.Contains(p, "<agent_supplied_intent>") {
 		t.Fatalf("agent-supplied --intent must not be wrapped as authoritative user_messages: %s", p)
 	}
@@ -236,7 +236,7 @@ func TestCodexRefusesAChangeItCannotExport(t *testing.T) {
 }
 
 func TestBinaryPromptPointsAtPatches(t *testing.T) {
-	p := reviewPrompt("/repo", Capture{Numstat: "-\t-\trun.sh\n"}, intent{}, "", "", "codex")
+	p := reviewPrompt(Capture{Numstat: "-\t-\trun.sh\n"}, intent{}, "", "codex")
 	if !strings.Contains(p, "binary text") || strings.Contains(p, "git -C") || strings.Contains(p, "--text") {
 		t.Fatal(p)
 	}

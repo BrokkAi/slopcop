@@ -41,7 +41,9 @@ review without a SlopCop login, enabled repository, or supported origin.
 `--static` and `--ai` are shortcuts. The review uses Node.js with `npx` and
 existing harness logins. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files; Slopcop refuses their requests to run commands or change files. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run
+commands, change files, or read outside it, but a read outside the checkout that
+your own Claude Code settings allow is never asked about. Codex
 reviewers run in Codex's read-only sandbox. A review finding is a model's judgment, while a static finding traces to a rule.
 
 ## What a check reports

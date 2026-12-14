@@ -43,7 +43,7 @@ static check unless `--mode`, `--ai`, or `mode` in the config file asks for
 the review, so an existing job keeps its exit code. Ask for it only where the
 runner has Node.js and reviewer harness logins: the review can take minutes. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run commands, change files, or read outside it, but a read outside the checkout that your own Claude Code settings allow is never asked about. Codex
 reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files.
 
 ## GitHub Actions
@@ -153,8 +153,8 @@ and `gemini` an Antigravity login, so neither suits a hosted runner. See
 [Configuration](/reference/configuration/) for what each reviewer runs. The
 review can take minutes. The prompt carries the captured diff. Reviewers read
 repository content, which is untrusted. Claude and DeepSeek reviewers may only
-read and search files in the checkout; SlopCop refuses their requests to run commands, change files, or read outside it. Codex reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files, and Copilot reviewers
-get only its read and search tools.
+read and search files in a temporary copy of the change; SlopCop refuses their requests to run commands, change files, or read outside it, but a read outside the checkout that your own Claude Code settings allow is never asked about. Codex reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files, and Copilot reviewers
+get only its read and search tools, in a temporary copy of the change.
 
 ### Comments from the SlopCop App
 

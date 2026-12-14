@@ -267,7 +267,7 @@ func TestGrokCreditsOnlyAReadItServed(t *testing.T) {
 }
 
 func TestGrokPromptNamesTheExportedRepository(t *testing.T) {
-	p := reviewPrompt("/home/someone/private-repo", Capture{BaseTree: "base", Tree: "snap"}, intent{}, "", "diff", AdapterFor(Grok, Settings{}))
+	p := reviewPrompt(Capture{BaseTree: "base", Tree: "snap"}, intent{}, "", AdapterFor(Grok, Settings{}))
 	if strings.Contains(p, "/home/someone/private-repo") || !strings.Contains(p, "Repository root: repo\n") || !strings.Contains(p, "read_file") || strings.Contains(p, "git -C") {
 		t.Fatal(p)
 	}

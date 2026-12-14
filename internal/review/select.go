@@ -41,7 +41,7 @@ func AdapterName(f Family) string {
 	case Flash:
 		return dshAdapter
 	case Haiku, Sonnet, Opus:
-		return "claude"
+		return claudeAdapter
 	case Gemini:
 		return antigravityAdapter
 	case Kimi:

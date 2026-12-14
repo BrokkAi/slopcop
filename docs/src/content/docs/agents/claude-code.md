@@ -14,7 +14,7 @@ review without a SlopCop login, enabled repository, or supported origin.
 `--static` and `--ai` are shortcuts. The review uses Node.js with `npx` and
 existing harness logins. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run commands, change files, or read outside it, but a read outside the checkout that your own Claude Code settings allow is never asked about. Codex
 reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files. A review finding is a model's judgment, while a static finding traces to a rule.
 
 ## The skill
@@ -55,7 +55,7 @@ before changing code, and to run `slopcop ignore <id>` for a false positive.
 The default check includes local review and can take minutes. Run Bash with
 `run_in_background: true`, then poll TaskOutput until it finishes. The prompt carries the captured diff. Reviewers read repository content,
 which is untrusted. Claude and DeepSeek reviewers may only read and search
-files in the checkout; Slopcop refuses their requests to run commands, change files, or read outside it. Codex
+files in a temporary copy of the change; Slopcop refuses their requests to run commands, change files, or read outside it, but a read outside the checkout that your own Claude Code settings allow is never asked about. Codex
 reviewers read a temporary copy of the change in Codex's read-only sandbox, which denies reads of the checkout and your home directory (only its logins and keys when the temporary directory is inside it, as on Windows) but not of system files. The user-level push gate init
 installs in `settings.json` blocks `git push`, `gh pr create`, and the
 GitHub MCP tools that push files or open a pull request (`create_pull_request`

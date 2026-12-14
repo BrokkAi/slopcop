@@ -75,22 +75,22 @@ func TestChatCommandCarriesTheModelIntoTheReuseKey(t *testing.T) {
 
 func TestChatPrerequisites(t *testing.T) {
 	t.Setenv("OPENROUTER_API_KEY", "")
-	if got := MissingPrerequisite(OpenRouter, t.TempDir(), Settings{}); !strings.Contains(got, "review.models.openrouter") {
+	if got := MissingPrerequisite(OpenRouter, Settings{}); !strings.Contains(got, "review.models.openrouter") {
 		t.Fatalf("%q", got)
 	}
 	withModel := Settings{Models: map[Family]string{OpenRouter: chatTestModel}}
-	if got := MissingPrerequisite(OpenRouter, t.TempDir(), withModel); got != "OPENROUTER_API_KEY is not set" {
+	if got := MissingPrerequisite(OpenRouter, withModel); got != "OPENROUTER_API_KEY is not set" {
 		t.Fatalf("%q", got)
 	}
 	t.Setenv("OPENROUTER_API_KEY", "sk-test")
-	if got := MissingPrerequisite(OpenRouter, t.TempDir(), withModel); got != "" {
+	if got := MissingPrerequisite(OpenRouter, withModel); got != "" {
 		t.Fatalf("%q", got)
 	}
 }
 
 func TestChatPromptHidesTheLocalPath(t *testing.T) {
 	root, c, _ := reviewRepo(t)
-	prompt := reviewPrompt(root, c, intent{Source: "test", Text: "x"}, "", "diff", AdapterFor(OpenRouter, Settings{}))
+	prompt := reviewPrompt(c, intent{Source: "test", Text: "x"}, "", AdapterFor(OpenRouter, Settings{}))
 	if strings.Contains(prompt, root) {
 		t.Fatal("the prompt names the repository's location on this machine")
 	}
