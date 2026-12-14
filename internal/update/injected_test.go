@@ -284,7 +284,8 @@ func TestASlopcopAnotherPackageDependsOnIsLeftToTheTool(t *testing.T) {
 		{"Name: black\nRequires-Dist: brokk-slopcop (<1) ; extra == 'x'\n", true},
 		{"Name: black\nRequires-Dist: brokk-slopcop-extras\n\nRequires-Dist: brokk-slopcop\n", false},
 	} {
-		home := t.TempDir()
+		// A folder name that a glob would read as a pattern.
+		home := filepath.Join(t.TempDir(), "tools[1]")
 		env := filepath.Join(home, "venvs", "tox")
 		pipxBinary := hostedBinary(t, env, pipxMetadata, pipxMetadataJSON(t, "tox", map[string]any{}))
 		uvBinary := hostedBinary(t, filepath.Join(home, "tox"), uvReceiptFile, "[tool]\nrequirements = [{ name = \"tox\" }, { name = \"brokk-slopcop\" }]\n")

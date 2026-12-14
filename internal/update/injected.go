@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,19 +63,26 @@ var requiresSlopcop = regexp.MustCompile(`(?im)^Requires-Dist:\s*brokk[-_.]+slop
 // tool's packages, depends on slopcop: another version could break it, and
 // so would none. does says what is not done, and tool whose environment it is.
 func checkDependents(site, tool, does string) error {
-	files, err := filepath.Glob(filepath.Join(site, "*.dist-info", "METADATA"))
+	// Listed, not globbed: the path may hold characters a pattern reads.
+	entries, err := os.ReadDir(site)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot tell whether a package of %s depends on slopcop: %w", tool, err)
 	}
-	for _, file := range files {
-		data, err := os.ReadFile(file)
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".dist-info") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(site, entry.Name(), "METADATA"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return fmt.Errorf("cannot tell whether a package of %s depends on slopcop: %w", tool, err)
 		}
 		// The description follows the first empty line.
 		headers, _, _ := strings.Cut(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n\n")
 		if requiresSlopcop.MatchString(headers) {
-			name, _, _ := strings.Cut(filepath.Base(filepath.Dir(file)), "-")
+			name, _, _ := strings.Cut(entry.Name(), "-")
 			return fmt.Errorf("this slopcop is in the environment of %s, where %s depends on it, so slopcop does not %s it. It changes with %s", tool, name, does, tool)
 		}
 	}
