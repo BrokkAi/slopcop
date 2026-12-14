@@ -24,6 +24,8 @@ The same tag push then:
   installs the wheel on every platform GitHub can run, and publishes
   `brokk-slopcop` to PyPI with trusted publishing. See
   [Publishing to PyPI](/contribute/pypi-publishing/).
+- for a stable version, once both npm and PyPI have it, marks the GitHub release
+  as the latest. See [When a release becomes latest](#when-a-release-becomes-latest).
 - for a stable version, fast-forwards `docs-production` to the tagged commit, which
   deploys docs.slopcop.com.
 - for a stable version, once npm has it, moves the major tag (`v0`) to the
@@ -44,10 +46,23 @@ Then watch the Release workflow. A rerun of the npm or PyPI job skips a version
 or file that already exists, so a half-finished publish can be finished by
 rerunning.
 
+## When a release becomes latest
+
+GoReleaser publishes the GitHub release without marking it latest
+(`make_latest: false`). The `mark-latest` job does that for a stable version
+after the npm and PyPI jobs succeed, because `slopcop update`, the upgrade
+notice and the install scripts all follow GitHub's latest release.
+
+If either publish fails, the previous release stays latest, and nobody is told
+to upgrade to a version their registry does not have. Rerun the failed jobs of
+the tag's run: once both publishes succeed, the release becomes latest. A rerun
+for an older tag leaves a newer latest release in place. Prereleases never
+become latest.
+
 ## What a release changes for users
 
-- The service's `SlopCop-Latest-Version` header starts naming the new release,
-  and older CLIs print the [upgrade notice](/get-started/install/#upgrade-notices).
+- Once the release is latest, the service's `SlopCop-Latest-Version` header
+  starts naming it, and older CLIs print the [upgrade notice](/get-started/install/#upgrade-notices).
 - The next `slopcop login` or check from the new binary updates the installed
   [agent skill](/agents/skill/) and names the files that changed.
 - A stable tag fast-forwards the `docs-production` branch to the tagged commit and

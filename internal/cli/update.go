@@ -90,7 +90,8 @@ A slopcop installed through npm, pipx, uv or pip is upgraded by running that
 tool, with its output shown as it goes: npm install --global, pipx upgrade,
 uv tool upgrade, or the owning Python's -m pip install --upgrade. When the
 tool fails, the command exits non-zero and names the command to run by hand,
-for example with sudo. When that tool would install somewhere other than
+for example with sudo; when npm or PyPI does not have the release yet, it
+says so instead. When that tool would install somewhere other than
 where this slopcop lives (a pip --target folder or $PYTHONPATH copy, or a
 pipx home or uv tool directory other than the one configured), it is not
 run: the command exits non-zero and names the one that upgrades this copy.
@@ -238,8 +239,9 @@ func runProgram(ctx context.Context, stdout, stderr io.Writer, env, argv []strin
 
 // updateThroughPackageManager upgrades the binary at executable to latest
 // with the package manager that installed it, then asks the binary for its
-// version to confirm the upgrade reached this install. Any failure names the
-// command to run by hand.
+// version to confirm the upgrade reached this install. A failure names the
+// command to run by hand, unless the registry does not have latest yet, when
+// running it again would fail the same way.
 func updateThroughPackageManager(ctx context.Context, out, errOut io.Writer, executable, version, latest string, run programRunner) error {
 	argv, err := update.PackageUpgrade(executable, latest)
 	if err != nil {
@@ -253,9 +255,15 @@ func updateThroughPackageManager(ctx context.Context, out, errOut io.Writer, exe
 	}
 	updated := false
 	defer func() { finish(updated) }()
-	if err := run(ctx, out, errOut, env, argv); err != nil {
+	// The tool's errors are shown as they come, and kept to tell why it failed.
+	var stderr strings.Builder
+	if err := run(ctx, out, io.MultiWriter(errOut, &stderr), env, argv); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if registry := update.MissingFrom(executable, latest, stderr.String()); registry != "" {
+			// A mirror the tool is set up to use can lack what the registry has.
+			return fmt.Errorf("%s is not on %s yet; try again later. If this machine installs from a mirror, check that the mirror has it", latest, registry)
 		}
 		return fmt.Errorf("%s failed (%v). Run it by hand, with the permissions it needs: %s", argv[0], err, command)
 	}

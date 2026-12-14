@@ -178,8 +178,10 @@ brokk-slopcop`, or `<python> -m pip install --upgrade brokk-slopcop==<release>`
 with the Python that owns the install (with `--user` for a user-site install,
 and `--no-user` otherwise). It then checks the new binary's version.
 When the tool fails, for example because a global install needs `sudo`,
-`slopcop update` exits non-zero and names the command to run by hand. It does
-the same, without running the tool, when the tool would install somewhere other
+`slopcop update` exits non-zero and names the command to run by hand. When npm
+or pip reports that its registry does not have the release yet, it exits
+non-zero and says to try again later. It also exits non-zero and names the
+command, without running the tool, when the tool would install somewhere other
 than where this slopcop lives: a `pip install --target` folder or a copy run
 through `$PYTHONPATH`, or a pipx home or uv tool directory other than the one
 configured. An `npx`

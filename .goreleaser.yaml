@@ -49,6 +49,9 @@ release:
     name: slopcop
   draft: false
   prerelease: auto
+  # The release workflow marks a stable release latest once npm and PyPI have
+  # it, since `slopcop update` and the upgrade notice read GitHub's latest.
+  make_latest: false
 
 snapshot:
   version_template: "{{ incpatch .Version }}-next"

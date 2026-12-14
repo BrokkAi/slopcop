@@ -44,11 +44,13 @@ func globalNpmInstall(t *testing.T) (binary, prefix string) {
 type fakeRunner struct {
 	binary     string
 	upgradeErr error
-	installed  string
-	ran        [][]string
+	// upgradeStderr is what the upgrade writes to stderr.
+	upgradeStderr string
+	installed     string
+	ran           [][]string
 }
 
-func (f *fakeRunner) run(_ context.Context, stdout, _ io.Writer, _, argv []string) error {
+func (f *fakeRunner) run(_ context.Context, stdout, stderr io.Writer, _, argv []string) error {
 	f.ran = append(f.ran, argv)
 	if argv[0] == f.binary {
 		if argv[1] == "--version" {
@@ -57,6 +59,7 @@ func (f *fakeRunner) run(_ context.Context, stdout, _ io.Writer, _, argv []strin
 		return nil
 	}
 	fmt.Fprintln(stdout, "added 1 package")
+	fmt.Fprint(stderr, f.upgradeStderr)
 	return f.upgradeErr
 }
 
@@ -88,6 +91,26 @@ func TestAFailedUpgradeNamesTheCommandToRunByHand(t *testing.T) {
 	err := updateThroughPackageManager(context.Background(), io.Discard, io.Discard, npmBinary, "v0.0.27", "v0.0.28", runner.run)
 	if err == nil || !strings.Contains(err.Error(), update.CommandLine([]string{"npm", "install", "--global", "--prefix", prefix, "@brokkai/slopcop@0.0.28"})) {
 		t.Fatalf("err = %v", err)
+	}
+	if len(runner.ran) != 1 {
+		t.Fatalf("ran %q after the failure", runner.ran)
+	}
+}
+
+func TestAnUpgradeTheRegistryDoesNotHaveYetSaysToTryLater(t *testing.T) {
+	npmBinary, _ := globalNpmInstall(t)
+	runner := &fakeRunner{binary: npmBinary, upgradeErr: errors.New("exit status 1"),
+		upgradeStderr: "npm error code ETARGET\nnpm error notarget No matching version found for @brokkai/slopcop@0.0.28.\n"}
+	source := fakeSource(npmBinary, "v0.0.28", new([]string))
+	source.run = runner.run
+	var errOut bytes.Buffer
+	err := runUpdate(context.Background(), io.Discard, &errOut, "v0.0.27", false, source)
+	if err == nil || err.Error() != "v0.0.28 is not on npm yet; try again later. If this machine installs from a mirror, check that the mirror has it" || exitOf(err) == 0 {
+		t.Fatalf("err = %v", err)
+	}
+	// npm's own explanation is still shown.
+	if errOut.String() != runner.upgradeStderr {
+		t.Fatalf("stderr = %q", errOut.String())
 	}
 	if len(runner.ran) != 1 {
 		t.Fatalf("ran %q after the failure", runner.ran)
