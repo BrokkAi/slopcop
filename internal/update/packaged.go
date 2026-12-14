@@ -111,6 +111,30 @@ func PackageUpgrade(executable, tag string) ([]string, error) {
 	}
 }
 
+// MissingFrom names the registry that does not have release tag yet, judged
+// from what the package manager that upgrades the binary at executable wrote
+// to stderr as it failed. It is "" for any other failure. pipx and uv upgrade
+// to whatever PyPI has, so they never fail this way.
+func MissingFrom(executable, tag, stderr string) string {
+	release := strings.TrimPrefix(tag, "v")
+	switch ChannelOf(executable) {
+	case NPM:
+		// The full stop matters: with npm's before or min-release-age setting
+		// the line goes on "with a date before", and the version may be there.
+		if strings.Contains(stderr, "No matching version found for @brokkai/slopcop@"+release+".") {
+			return "npm"
+		}
+	case Pip:
+		// pip says the same when it cannot reach the index, but then it has
+		// found no versions at all.
+		if strings.Contains(stderr, "No matching distribution found for brokk-slopcop=="+release) &&
+			!strings.Contains(stderr, "(from versions: none)") {
+			return "PyPI"
+		}
+	}
+	return ""
+}
+
 // npmNodeModules finds the node_modules directory that holds the
 // @brokkai/slopcop package the binary at executable belongs to.
 func npmNodeModules(executable string) (string, bool) {

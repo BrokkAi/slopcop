@@ -354,6 +354,35 @@ func TestPipIsGivenATemporaryFolderOnTheBinarysVolume(t *testing.T) {
 	}
 }
 
+func TestMissingFromNamesTheRegistryOnlyWhenItLacksTheRelease(t *testing.T) {
+	prefix := t.TempDir()
+	npm := filepath.Join(prefix, "lib", "node_modules", "@brokkai", "slopcop", "native", "x", "slopcop")
+	shim := filepath.Join(prefix, "bin", "slopcop")
+	if runtime.GOOS == "windows" {
+		npm = filepath.Join(prefix, "node_modules", "@brokkai", "slopcop", "native", "x", "slopcop")
+		shim = filepath.Join(prefix, "slopcop.cmd")
+	}
+	touch(t, npm)
+	touch(t, shim)
+	const pip = "/venv/lib/python3.12/site-packages/brokk_slopcop/_bin/slopcop"
+	cases := []struct {
+		name, executable, stderr, want string
+	}{
+		{"npm lacks it", npm, "npm error code ETARGET\nnpm error notarget No matching version found for @brokkai/slopcop@0.0.47.\n", "npm"},
+		{"npm hides a version that is too new", npm, "npm error code ETARGET\nnpm error notarget No matching version found for @brokkai/slopcop@0.0.47 with a date before 12/1/2026.\n", ""},
+		{"npm lacks permission", npm, "npm error code EACCES\n", ""},
+		{"PyPI lacks it", pip, "ERROR: Could not find a version that satisfies the requirement brokk-slopcop==0.0.47 (from versions: 0.0.45, 0.0.46)\nERROR: No matching distribution found for brokk-slopcop==0.0.47\n", "PyPI"},
+		{"pip is offline", pip, "ERROR: Could not find a version that satisfies the requirement brokk-slopcop==0.0.47 (from versions: none)\nERROR: No matching distribution found for brokk-slopcop==0.0.47\n", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := MissingFrom(tc.executable, "v0.0.47", tc.stderr); got != tc.want {
+				t.Fatalf("MissingFrom = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestEnvCommandLineSetsEachVariableForTheShell(t *testing.T) {
 	argv := []string{"pipx", "upgrade", "brokk-slopcop"}
 	for _, test := range []struct {

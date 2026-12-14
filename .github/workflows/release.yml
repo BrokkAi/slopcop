@@ -191,6 +191,39 @@ jobs:
           # A rerun of a half-finished upload publishes whatever is missing.
           skip-existing: true
 
+  # `slopcop update`, the upgrade notice and the install scripts follow GitHub's
+  # latest release, so a stable release becomes latest only once every channel
+  # has it. A failed publish leaves the previous release latest until a rerun of
+  # the failed jobs succeeds.
+  mark-latest:
+    name: Mark the release latest
+    needs: [npm, pypi]
+    if: startsWith(github.ref, 'refs/tags/') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    # One release at a time reads and moves latest, so two overlapping runs
+    # cannot leave it on the older version. Every waiting run keeps its place:
+    # by default a third would cancel the second.
+    concurrency:
+      group: mark-latest
+      queue: max
+    permissions:
+      contents: write # edit the GitHub release
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Mark the release latest unless a newer one is
+        run: |
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          newest="$(printf '%s\n' "$latest" "$RELEASE_TAG" | sort -V | tail -n 1)"
+          # A late rerun of an older tag must not move latest back.
+          if [ "$newest" != "$RELEASE_TAG" ]; then
+            echo "$latest is newer than $RELEASE_TAG and stays latest."
+            exit 0
+          fi
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --latest
+          echo "Marked $RELEASE_TAG latest (was $latest)."
+
   # Workflows use the GitHub Action as `BrokkAi/slopcop@v0`, so a stable
   # release moves the major tag to the tagged commit once the CLI it installs
   # (npm's latest) is on npm. The tag does not match `v*.*.*`, so moving it
