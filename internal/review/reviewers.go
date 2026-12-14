@@ -41,6 +41,9 @@ type panel struct {
 	second func(Family) string
 	min    int
 
+	changedOnce sync.Once
+	changed     []gitx.ChangedPath
+
 	mu              sync.Mutex
 	fallbacks       []Family
 	reviewerEfforts []string
@@ -187,6 +190,7 @@ func (p *panel) attempt(name string, f Family, note string) (Reviewer, error) {
 		r.Error = startErr.Error()
 		return r, startErr
 	}
+	s.changed = p.changedPaths()
 	second := ""
 	if p.second != nil {
 		second = p.second(f)
@@ -204,6 +208,18 @@ func (p *panel) attempt(name string, f Family, note string) (Reviewer, error) {
 		}
 	}
 	return r, err
+}
+
+// changedPaths lists the files the reviewers are asked to review, or nil when
+// they cannot be listed: a review does not fail for want of its coverage.
+func (p *panel) changedPaths() []gitx.ChangedPath {
+	p.changedOnce.Do(func() {
+		if p.trees.base == "" || p.trees.checked == "" {
+			return
+		}
+		p.changed, _ = gitx.ChangedPathsBetween(p.root, p.trees.base, p.trees.checked)
+	})
+	return p.changed
 }
 
 // patchExportMaxFile bounds one per-file patch of a reviewer that pages

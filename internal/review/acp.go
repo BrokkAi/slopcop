@@ -16,6 +16,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/BrokkAi/slopcop/internal/gitx"
 	"github.com/BrokkAi/slopcop/internal/review/chatagent"
 )
 
@@ -56,6 +57,8 @@ type reviewClient struct {
 	// spent is what SlopCop's own chat agent says its requests used so far.
 	// It sends that as it goes because a prompt that fails returns no usage.
 	spent *chatagent.UsageMeta
+	// reads follows the tool calls, for the reviewer's coverage.
+	reads readTracker
 }
 
 // ReadTextFile serves a read from readRoot for an adapter that reads through
@@ -67,6 +70,11 @@ func (c *reviewClient) ReadTextFile(ctx context.Context, p acp.ReadTextFileReque
 	r, err := readWorkspaceFile(c.readRoot, p)
 	if err == nil && c.onRead != nil {
 		c.onRead(p.Path)
+	}
+	if err == nil {
+		c.mu.Lock()
+		c.reads.served = append(c.reads.served, p.Path)
+		c.mu.Unlock()
 	}
 	if errors.Is(err, errSnapshotUnreadable) {
 		c.mu.Lock()
@@ -105,6 +113,7 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 		// so it neither ends the message before it nor discards the reply.
 		return nil
 	}
+	c.reads.observe(u)
 	if u.ToolCall != nil || u.ToolCallUpdate != nil {
 		c.toolSinceText = true
 	}
@@ -341,6 +350,11 @@ type runner struct {
 	sessionMu sync.Mutex
 	session   acp.SessionId
 	cleanOnce sync.Once
+	// cwd is the session's working directory.
+	cwd string
+	// changed are the files the reviewer is asked to review, for its coverage.
+	// With changed nil the reviewer has none.
+	changed []gitx.ChangedPath
 	// stopWith cancels the reviewer with a cause, for its watchdog.
 	stopWith context.CancelCauseFunc
 	// meter tells the watchdog when the adapter last did review work.
@@ -815,10 +829,11 @@ func (s *runner) violate(err error) {
 	s.cancel()
 }
 
-// setSession records the open session, which cleanup deletes or closes.
-func (s *runner) setSession(id acp.SessionId) {
+// setSession records the open session, which cleanup deletes or closes, and
+// its working directory.
+func (s *runner) setSession(id acp.SessionId, cwd string) {
 	s.sessionMu.Lock()
-	s.session = id
+	s.session, s.cwd = id, cwd
 	s.sessionMu.Unlock()
 }
 
@@ -827,7 +842,7 @@ func (s *runner) prepare(root string, efforts ...string) error {
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
-	s.setSession(session.SessionId)
+	s.setSession(session.SessionId, root)
 	modelOpt := configOption(session.ConfigOptions, "model")
 	model, ok := bestModel(s.result.Family, choices(modelOpt))
 	if !ok {
@@ -889,6 +904,16 @@ func (s *runner) prepare(root string, efforts ...string) error {
 	return nil
 }
 
+// reviewedFiles says where the reviewer finds the changed files: in the export
+// in its workspace, or, for a chat adapter, at paths that start at the root.
+func (s *runner) reviewedFiles() reviewedFiles {
+	files := reviewedFiles{changed: s.changed, cwd: s.cwd, repo: s.cwd}
+	if !IsChatAdapter(s.result.Adapter) {
+		files.repo, files.patchesDir = filepath.Join(s.cwd, antigravityRepoDir), s.cwd
+	}
+	return files
+}
+
 // newTurn forgets the reply so far, before another prompt goes out in the
 // same session, so that prompt's reply is read alone.
 func (c *reviewClient) newTurn() {
@@ -898,6 +923,7 @@ func (c *reviewClient) newTurn() {
 	c.messageID = ""
 	c.toolSinceText, c.callSinceText = false, false
 	c.costThisTurn = false
+	c.reads.turn++
 }
 
 // turn sends one prompt in the reviewer's session. It returns the reply, what
@@ -993,6 +1019,9 @@ func (s *runner) prompt(prompt, second string) (Reviewer, error) {
 	s.result.Text, s.result.Usage, err = s.ask(prompt)
 	looked := err == nil && second != "" && s.lookAgain(second)
 	s.client.mu.Lock()
+	if s.changed != nil {
+		s.result.Coverage = s.client.reads.coverage(s.reviewedFiles())
+	}
 	if err == nil && s.verify != nil {
 		if unread := s.verify(); unread != nil {
 			if s.result.Text == CleanReply {

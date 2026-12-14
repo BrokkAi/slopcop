@@ -100,6 +100,8 @@ type client struct {
 	mu    sync.Mutex
 	text  strings.Builder
 	kinds []string
+	// failed counts the tool calls the agent said had failed.
+	failed int
 	// cost is the last session cost the agent sent, and usage the token
 	// report its turn ended with.
 	cost  *acp.Cost
@@ -118,6 +120,9 @@ func (c *client) SessionUpdate(_ context.Context, n acp.SessionNotification) err
 	}
 	if n.Update.ToolCall != nil {
 		c.kinds = append(c.kinds, string(n.Update.ToolCall.Kind))
+	}
+	if u := n.Update.ToolCallUpdate; u != nil && u.Status != nil && *u.Status == acp.ToolCallStatusFailed {
+		c.failed++
 	}
 	if n.Update.UsageUpdate != nil {
 		c.spent = ReadUsageMeta(n.Update.UsageUpdate.Meta)
@@ -377,7 +382,10 @@ func TestReviewEndsWithoutAVerdictAtTheRoundLimit(t *testing.T) {
 func TestReadBudgetEndsTheReviewWithoutAVerdict(t *testing.T) {
 	root, tree, _, _ := repoTree(t)
 	m := &model{replies: []string{call("read_file", map[string]any{"path": "a.txt"}), stop("No findings.")}}
-	_, text, err := review(t, root, tree, m, func(c *Config) { c.ReadBudget = 4 })
+	c, text, err := review(t, root, tree, m, func(c *Config) { c.ReadBudget = 4 })
+	if c.failed != 1 {
+		t.Fatalf("%d calls reported as failed, want the read the model never got", c.failed)
+	}
 	if err == nil || !IsLimitError(err.Error()) || text != "" {
 		t.Fatalf("%q %v", text, err)
 	}
@@ -411,6 +419,18 @@ func TestAVerdictAfterAFailedReadOfAChangedFileFails(t *testing.T) {
 	m = &model{replies: []string{call("read_file", map[string]any{"path": "bin.dat"}), stop("No findings.")}}
 	if _, text, err := review(t, root, tree, m, nil); err != nil || text != "No findings." {
 		t.Fatalf("%q %v", text, err)
+	}
+}
+
+// TestAFailedReadIsReportedAsFailed checks that a read logged before it ran is
+// marked failed once it has, so it does not count as a file the reviewer
+// opened.
+func TestAFailedReadIsReportedAsFailed(t *testing.T) {
+	root, tree, _, _ := repoTree(t)
+	m := &model{replies: []string{call("read_file", map[string]any{"path": "a.txt"}), call("read_file", map[string]any{"path": "bin.dat"}), stop("No findings.")}}
+	c, _, err := review(t, root, tree, m, nil)
+	if err != nil || len(c.kinds) != 2 || c.failed != 1 {
+		t.Fatalf("%d calls, %d failed, %v", len(c.kinds), c.failed, err)
 	}
 }
 

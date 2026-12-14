@@ -644,7 +644,7 @@ func (s *runner) prepareOllama(workspace, model string) error {
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
-	s.setSession(session.SessionId)
+	s.setSession(session.SessionId, workspace)
 	want := ollamaProviderID + "/" + model
 	if o := configOption(session.ConfigOptions, "model"); o == nil || string(o.CurrentValue) != want {
 		return fmt.Errorf("OpenCode did not start on model %s", want)

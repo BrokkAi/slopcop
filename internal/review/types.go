@@ -221,6 +221,10 @@ type Reviewer struct {
 	// SecondPass is the reviewer's second look in the same session, when it
 	// was asked for one. Text above already holds the findings it added.
 	SecondPass *SecondPass `json:"secondPass,omitempty"`
+	// Coverage is how much of the change the reviewer opened, over both
+	// passes; nil when it was never prompted or that could not be told. It
+	// is the attempt's that gave the reply, not a failed first one's.
+	Coverage *Coverage `json:"coverage,omitempty"`
 	// Usage is what the reviewer's model calls used in this check, retry
 	// included; nil when it was never prompted, and on a reused review.
 	Usage *Usage `json:"usage,omitempty"`

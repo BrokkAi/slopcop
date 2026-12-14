@@ -3072,6 +3072,35 @@ func TestReviewReportsUsageAndCost(t *testing.T) {
 	}
 }
 
+// TestReviewReportsCoverage checks that each reviewer says how much of the
+// change it opened, and that one whose coverage is not known says nothing.
+func TestReviewReportsCoverage(t *testing.T) {
+	verdict := review.Verdict{Status: review.StatusClean, Reviewers: []review.Reviewer{
+		{Name: "1-terra", Status: review.StatusClean, Coverage: &review.Coverage{Files: 8, Opened: 1, ChangedLines: 90, OpenedLines: 12, NotOpened: []string{"a.go", "b.go", "c.go", "d.go", "e.go", "f.go", "g.go"}}},
+		{Name: "2-sol", Status: review.StatusClean, Coverage: &review.Coverage{Files: 8, Opened: 8, ChangedLines: 90, OpenedLines: 90}},
+		{Name: "3-opus", Status: review.StatusClean, Coverage: &review.Coverage{Files: 1, Opened: 1, ChangedLines: 3, OpenedLines: 3}},
+		{Name: "4-flash", Status: review.StatusClean},
+	}}
+	var out bytes.Buffer
+	writeReviewHuman(&out, verdict)
+	for _, want := range []string{
+		"    Coverage: opened 1 of 8 changed files, with 12 of the 90 changed lines\n    Not opened: a.go, b.go, c.go, d.go, e.go and 2 more\n",
+		"    Coverage: opened all 8 changed files\n",
+		"    Coverage: opened the 1 changed file\n",
+	} {
+		if strings.Count(out.String(), want) != 1 {
+			t.Fatalf("want %q once: %q", want, out.String())
+		}
+	}
+	if strings.Count(out.String(), "Coverage:") != 3 {
+		t.Fatalf("a reviewer without coverage has a line: %q", out.String())
+	}
+	data, err := json.Marshal(reviewValue(&verdict))
+	if err != nil || strings.Count(string(data), `"coverage":`) != 3 || !strings.Contains(string(data), `"notOpened":["a.go","b.go","c.go","d.go","e.go","f.go","g.go"]`) {
+		t.Fatalf("%s %v", data, err)
+	}
+}
+
 // TestReviewReportsTheSecondPass checks that a reviewer that looked twice
 // says what its second look added, and a reviewer that was asked once says
 // nothing about it.

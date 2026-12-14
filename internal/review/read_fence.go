@@ -47,6 +47,24 @@ func newReadFence(dirs ...string) *readFence {
 // read or search acts on.
 var pathKeys = []string{"path", "file_path", "filePath", "notebook_path", "abs_path", "absolute_path", "dir", "directory", "cwd"}
 
+// inputPaths lists the files and directories a tool's input names.
+func inputPaths(input map[string]any) []string {
+	var paths []string
+	for _, k := range pathKeys {
+		if s, ok := input[k].(string); ok && s != "" {
+			paths = append(paths, s)
+		}
+	}
+	if list, ok := input["paths"].([]any); ok {
+		for _, v := range list {
+			if s, ok := v.(string); ok && s != "" {
+				paths = append(paths, s)
+			}
+		}
+	}
+	return paths
+}
+
 // outside returns a path the request would read outside the fence, a note for
 // a read that names no path, or "" when the request stays inside. A search
 // that names no path searches the working directory. tool is the tool the
@@ -57,18 +75,7 @@ func (f *readFence) outside(call acp.ToolCallUpdate, tool string) string {
 		paths = append(paths, l.Path)
 	}
 	if input, ok := call.RawInput.(map[string]any); ok {
-		for _, k := range pathKeys {
-			if s, ok := input[k].(string); ok && s != "" {
-				paths = append(paths, s)
-			}
-		}
-		if list, ok := input["paths"].([]any); ok {
-			for _, v := range list {
-				if s, ok := v.(string); ok && s != "" {
-					paths = append(paths, s)
-				}
-			}
-		}
+		paths = append(paths, inputPaths(input)...)
 		// A glob pattern can carry its own directory, absolute, climbing
 		// with "..", or through a link. A grep pattern is a regular
 		// expression that only looks like a path, such as a route, and reads

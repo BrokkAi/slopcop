@@ -124,3 +124,64 @@ func TestPatchLimitsFailClosed(t *testing.T) {
 		}
 	}
 }
+
+// TestChangedPathsMatchTheExportedPatches checks that each changed path is
+// paired with the patch the export writes for it, and that its lines count.
+func TestChangedPathsMatchTheExportedPatches(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := Run(root, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	tree := func(files map[string]string) string {
+		t.Helper()
+		git("rm", "-rqf", "--ignore-unmatch", ".")
+		for name, content := range files {
+			if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		git("add", "-A")
+		return git("write-tree")
+	}
+	git("init")
+	base := tree(map[string]string{"edited.txt": "one\ntwo\n", "gone.txt": "a\nb\nc\n", "same.txt": "x\n"})
+	next := tree(map[string]string{"edited.txt": "one\n2\n", "same.txt": "x\n", "a \u00e9.txt": "new\n", "data.bin": "\x00\x01"})
+	changed, err := ChangedPathsBetween(root, base, next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]ChangedPath{
+		"a \u00e9.txt": {Lines: 1},
+		"data.bin":     {},
+		"edited.txt":   {Lines: 2},
+		"gone.txt":     {Lines: 3},
+	}
+	if len(changed) != len(want) {
+		t.Fatalf("%+v", changed)
+	}
+	dir := t.TempDir()
+	if _, err := ExportPerFilePatches(context.Background(), root, base, next, dir, 1<<20, 1<<20); err != nil {
+		t.Fatal(err)
+	}
+	index, err := os.ReadFile(filepath.Join(dir, "patches.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range changed {
+		w, ok := want[c.Path]
+		if !ok || c.Lines != w.Lines {
+			t.Errorf("%+v, want %+v", c, w)
+		}
+		if !strings.Contains(string(index), "\t"+c.Path+"\t"+c.Patch+"\n") {
+			t.Errorf("the export has no %s for %s: %s", c.Patch, c.Path, index)
+		}
+	}
+	if same, err := ChangedPathsBetween(root, base, base); err != nil || len(same) != 0 {
+		t.Fatalf("%v %v", same, err)
+	}
+}

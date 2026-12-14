@@ -2731,6 +2731,33 @@ func secondPassLine(p *review.SecondPass) string {
 	return "Second pass: nothing to add"
 }
 
+// maxNotOpened is how many of the files a reviewer did not open the human
+// report names; JSON lists them all.
+const maxNotOpened = 5
+
+// coverageLines says how much of the change a reviewer opened and which files
+// it did not, or nothing when that is not known.
+func coverageLines(c *review.Coverage) []string {
+	if c == nil || c.Files == 0 {
+		return nil
+	}
+	if len(c.NotOpened) == 0 {
+		if c.Files == 1 {
+			return []string{"Coverage: opened the 1 changed file"}
+		}
+		return []string{fmt.Sprintf("Coverage: opened all %d changed files", c.Files)}
+	}
+	shown := c.NotOpened[:min(len(c.NotOpened), maxNotOpened)]
+	names := strings.Join(shown, ", ")
+	if rest := len(c.NotOpened) - len(shown); rest > 0 {
+		names += fmt.Sprintf(" and %d more", rest)
+	}
+	return []string{
+		fmt.Sprintf("Coverage: opened %d of %d changed files, with %d of the %d changed lines", c.Opened, c.Files, c.OpenedLines, c.ChangedLines),
+		"Not opened: " + names,
+	}
+}
+
 // failedReviewers counts reviewers without a verdict.
 func failedReviewers(v review.Verdict) int {
 	n := 0
@@ -2837,6 +2864,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 			fmt.Fprintf(w, "    Warning: %s\n", printable(r.Warning))
 		}
 		if line := secondPassLine(r.SecondPass); line != "" {
+			fmt.Fprintf(w, "    %s\n", printable(line))
+		}
+		for _, line := range coverageLines(r.Coverage) {
 			fmt.Fprintf(w, "    %s\n", printable(line))
 		}
 		if line := usageLine(r); line != "" {

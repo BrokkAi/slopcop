@@ -161,11 +161,73 @@ func runWithoutRepoAttributesBounded(ctx context.Context, root string, maxBytes 
 	return data, false, nil
 }
 
+// changedEntry is one path that differs between two trees, with git's status
+// letter for it.
+type changedEntry struct{ status, path string }
+
+// changedEntries lists the paths that differ between two trees, in the order
+// ExportPerFilePatches numbers their patches.
+func changedEntries(root, baseTree, tree string) ([]changedEntry, error) {
+	raw, err := RunWithoutRepoAttributes(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-status", "-z", baseTree, tree)
+	if err != nil {
+		return nil, err
+	}
+	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+	var out []changedEntry
+	for i := 0; i+1 < len(fields); i += 2 {
+		out = append(out, changedEntry{status: fields[i], path: fields[i+1]})
+	}
+	return out, nil
+}
+
+// patchName is the exported patch of the i-th changed path, counted from 0,
+// relative to the export's directory.
+func patchName(i int) string { return fmt.Sprintf("patches/%06d.patch", i+1) }
+
+// ChangedPath is a path that differs between two trees.
+type ChangedPath struct {
+	Path string
+	// Patch is where ExportPerFilePatches writes the path's diff, relative to
+	// the export's directory.
+	Patch string
+	// Lines is how many lines the change adds and deletes, 0 in a binary file.
+	Lines int
+}
+
+// ChangedPathsBetween lists the paths that differ between two trees, deleted
+// ones included, in the order ExportPerFilePatches numbers them.
+func ChangedPathsBetween(root, baseTree, tree string) ([]ChangedPath, error) {
+	changes, err := changedEntries(root, baseTree, tree)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := RunWithoutRepoAttributes(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--numstat", "-z", baseTree, tree)
+	if err != nil {
+		return nil, err
+	}
+	lines := map[string]int{}
+	for _, record := range strings.Split(string(raw), "\x00") {
+		fields := strings.SplitN(record, "\t", 3)
+		if len(fields) != 3 {
+			continue
+		}
+		// A binary file counts "-" lines, which read as 0.
+		added, _ := strconv.Atoi(fields[0])
+		deleted, _ := strconv.Atoi(fields[1])
+		lines[fields[2]] = added + deleted
+	}
+	out := make([]ChangedPath, len(changes))
+	for i, c := range changes {
+		out[i] = ChangedPath{Path: c.path, Patch: patchName(i), Lines: lines[c.path]}
+	}
+	return out, nil
+}
+
 // ExportPerFilePatches writes a deterministic index and one patch per changed path.
 // Numbered names avoid path traversal, filename collisions and platform limits.
 func ExportPerFilePatches(ctx context.Context, root, baseTree, tree, destDir string, maxFile, maxTotal int64) (PatchExport, error) {
 	var result PatchExport
-	raw, err := RunWithoutRepoAttributes(root, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", "--name-status", "-z", baseTree, tree)
+	changes, err := changedEntries(root, baseTree, tree)
 	if err != nil {
 		return result, err
 	}
@@ -173,18 +235,17 @@ func ExportPerFilePatches(ctx context.Context, root, baseTree, tree, destDir str
 	if err = os.MkdirAll(dir, 0700); err != nil {
 		return result, err
 	}
-	entries := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 	var index strings.Builder
-	for i := 0; i+1 < len(entries); i += 2 {
+	for i, change := range changes {
 		if err = ctx.Err(); err != nil {
 			return result, err
 		}
-		status, path := entries[i], entries[i+1]
+		status, path := change.status, change.path
 		data, err := filePatch(ctx, root, baseTree, tree, path, maxFile)
 		if err != nil {
 			return result, err
 		}
-		rel := fmt.Sprintf("patches/%06d.patch", i/2+1)
+		rel := patchName(i)
 		display := path
 		if strings.ContainsAny(path, "\t\r\n") {
 			display = strconv.Quote(path)

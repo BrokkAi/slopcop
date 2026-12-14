@@ -444,6 +444,37 @@ func pathBelow(dir, path string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
+// read reports reading an exported patch: in mode "runs-cat" as the Codex
+// adapter reports a command, here one whose last part found nothing, and
+// otherwise as Claude Code reports its Read tool, which names the file only
+// in an update.
+func (a *agent) read(ctx context.Context, p acp.PromptRequest, patch string) error {
+	id := acp.ToolCallId(patch)
+	var updates []acp.SessionUpdate
+	if a.mode == "runs-cat" {
+		data, err := os.ReadFile(filepath.Join(a.cwd, patch))
+		if err != nil {
+			return err
+		}
+		end := acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusFailed))
+		end.ToolCallUpdate.Meta = map[string]any{"terminal_output_delta": map[string]any{"data": string(data)}}
+		updates = []acp.SessionUpdate{acp.StartToolCall(id, "cat", acp.WithStartKind(acp.ToolKindExecute), acp.WithStartStatus(acp.ToolCallStatusInProgress),
+			acp.WithStartRawInput(map[string]any{"command": "cat " + patch + "; rg nothing repo", "cwd": a.cwd})), end}
+	} else {
+		updates = []acp.SessionUpdate{
+			acp.StartToolCall(id, "Read File", acp.WithStartKind(acp.ToolKindRead), acp.WithStartStatus(acp.ToolCallStatusPending), acp.WithStartRawInput(map[string]any{})),
+			acp.UpdateToolCall(id, acp.WithUpdateRawInput(map[string]any{"file_path": filepath.Join(a.cwd, patch)})),
+			acp.UpdateToolCall(id, acp.WithUpdateStatus(acp.ToolCallStatusCompleted)),
+		}
+	}
+	for _, u := range updates {
+		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: u}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
 	a.record("prompt")
 	// Keeps the exact text this reviewer was sent, for a test to inspect.
@@ -730,6 +761,17 @@ func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	if a.mode == "offline" {
 		// Codex ends its turn normally with its connection error as the reply.
 		text = "Codex can't reach chatgpt.com to look up your ChatGPT workspace. Check your network connection and any proxy, VPN, or firewall that blocks chatgpt.com, then try again. (workspace routing discovery failed)"
+	}
+	// Opens the first changed file's patch, and the second's when asked to
+	// look again, in its adapter's own way.
+	if a.mode == "reads" || a.mode == "runs-cat" {
+		patch := "patches/000001.patch"
+		if second {
+			patch = "patches/000002.patch"
+		}
+		if err := a.read(ctx, p, patch); err != nil {
+			return acp.PromptResponse{}, err
+		}
 	}
 	if text != "" {
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.UpdateAgentMessageText(text)}); err != nil {
