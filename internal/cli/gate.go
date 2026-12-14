@@ -70,6 +70,10 @@ func pushIn(command string, depth int) bool {
 	// text is skipped only on a quiet line; anywhere else a command could
 	// run what another one wrote or printed, so the line is matched whole.
 	quiet := true
+	// assigned says the line sets a variable on its own, and unread that the
+	// subcommand of a git or gh command is in an expansion, which that
+	// variable may make a push: O=--no-pager; git $O push.
+	assigned, unread := false, false
 	for _, cmd := range cmds {
 		body := cmd.stdin()
 		// A heredoc whose end is unclear may hide a push.
@@ -102,22 +106,58 @@ func pushIn(command string, depth int) bool {
 			return true
 		}
 		quiet = quiet && quietCommand(cmd, body)
+		assigned = assigned || len(cmd.words) == 0 && len(cmd.assigns) > 0
+		unread = unread || unreadSubcommand(cmd)
 	}
-	return !quiet && pipedPush.MatchString(command)
+	return (!quiet || assigned && unread) && pipedPush.MatchString(command)
 }
 
 // quietCommand reports whether a command only reads its words and stdin as
 // text: an inert command, a builtin that changes no file a later command could
-// run, or interpreter code that starts no process. Any other command may run
-// a file the line wrote: printf ... > x; chmod +x x; ./x. An assignment alone
-// may hold a command a later $x runs.
+// run, an assignment alone, or interpreter code that starts no process. Any
+// other command may run a file the line wrote: printf ... > x; chmod +x x; ./x.
 func quietCommand(cmd *shellCmd, body string) bool {
-	if inertCommand(cmd) || len(cmd.words) == 0 && len(cmd.assigns) == 0 {
+	if inertCommand(cmd) {
 		return true
 	}
+	if len(cmd.words) == 0 {
+		// An assignment alone runs nothing. But a later command may run a
+		// value that names a push (git rebase --exec "$x"), and the shell
+		// or a program may read a command from the variable.
+		return !slices.ContainsFunc(cmd.assigns, func(a string) bool { return namesPush(a) || steersCommands(a) })
+	}
 	name := cmd.name()
-	return len(cmd.words) > 0 && !cmd.byUnknownPath() &&
+	return !cmd.byUnknownPath() &&
 		(quietBuiltins[name] || (plainInterpreter(cmd) || interpreter(name) && !editInterpreter(name) && !preloadsCode(name, cmd.args().vals)) && !interpreterSpawns(name, interpreterText(cmd, body)))
+}
+
+// toolVariable matches the variables that name a program to run, where to
+// find one or options for one: PATH, GIT_PAGER, VISUAL, NODE_OPTIONS.
+var toolVariable = regexp.MustCompile(`^(?:PATH|IFS|SHELL|VISUAL|BROWSER|LESSOPEN|LESSCLOSE|NODE_OPTIONS|PERL5OPT|RUBYOPT|PYTHONSTARTUP)$|^(?:GIT|GH|SSH|LD|DYLD)_|(?:EDITOR|PAGER)$`)
+
+// steersCommands reports whether an assignment, NAME=value, may change what
+// later commands on the line run: one to a variable the shell or a program
+// takes a command from, or to one already in the environment, which every
+// program the line runs then gets.
+func steersCommands(assign string) bool {
+	name, _, _ := strings.Cut(assign, "=")
+	name, _, _ = strings.Cut(name, "[")
+	_, inherited := os.LookupEnv(name)
+	return inherited || codeVariables[name] || toolVariable.MatchString(name)
+}
+
+// unreadSubcommand reports whether a git or gh command's subcommand, or an
+// option before it, holds an expansion, so it may be any subcommand.
+func unreadSubcommand(cmd *shellCmd) bool {
+	args := cmd.args()
+	switch cmd.name() {
+	case "git":
+		_, ok := gitSubcommand(args)
+		return !ok
+	case "gh":
+		return slices.Contains(args.dyn[:min(2, len(args.dyn))], true)
+	}
+	return false
 }
 
 // interpreterText is the text an interpreter's code is matched in: the
@@ -229,7 +269,7 @@ func inertCommand(cmd *shellCmd) bool {
 	case name == "git":
 		// A -c setting can run shell code: an alias, core.editor,
 		// core.sshCommand.
-		return !slices.ContainsFunc(args, func(a string) bool {
+		return !gitRunsArgument(cmd.args()) && !slices.ContainsFunc(args, func(a string) bool {
 			return a == "-c" || strings.HasPrefix(a, "-c") && !strings.HasPrefix(a, "--") || strings.HasPrefix(a, "!")
 		})
 	case inertCommands[name], searchCommands[name], readCommands[name]:
@@ -243,6 +283,54 @@ func inertCommand(cmd *shellCmd) bool {
 				return false
 			}
 		}
+		return true
+	}
+	return false
+}
+
+// expandedOption matches a word that may be a long option with a value, whose
+// name holds an expansion: $o=value, --open-files-in-$o=value.
+var expandedOption = regexp.MustCompile(`^(?:-[\w-]*)?\$[^\s=]*=`)
+
+// gitRunsArgument reports whether a git command runs one of its arguments as
+// a command: git rebase --exec, git bisect run, git submodule foreach, git
+// for-each-repo, git filter-branch, git difftool --extcmd, git grep -O, and
+// --upload-pack or --receive-pack.
+func gitRunsArgument(args argv) bool {
+	i, ok := gitSubcommand(args)
+	if !ok || i == len(args.vals) {
+		return false
+	}
+	named := func(words ...string) bool {
+		return slices.ContainsFunc(args.vals[i+1:], func(a string) bool {
+			return slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(a, w) })
+		})
+	}
+	// An expansion may be the option or word that runs one: git rebase $o.
+	has := func(words ...string) bool {
+		return slices.Contains(args.dyn[i+1:], true) || named(words...)
+	}
+	// --upload-pack (fetch, clone, ls-remote) names the program run at the
+	// other end, which for a local path is this machine. An option whose name
+	// holds an expansion may be any of these: "$o=git push".
+	if named("--upload-pack", "--receive-pack") || slices.ContainsFunc(args.vals[i+1:], func(a string) bool {
+		return expandedOption.MatchString(a) && namesPush(a)
+	}) {
+		return true
+	}
+	switch args.vals[i] {
+	case "grep":
+		// Its expansions are paths and patterns far more often than -O.
+		return named("-O", "--open-files-in-pager")
+	case "rebase":
+		return has("-x", "--exec")
+	case "difftool":
+		return has("-x", "--extcmd")
+	case "bisect":
+		return has("run")
+	case "submodule":
+		return has("foreach")
+	case "filter-branch", "for-each-repo":
 		return true
 	}
 	return false
