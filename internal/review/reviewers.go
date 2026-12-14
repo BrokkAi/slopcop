@@ -325,6 +325,8 @@ const (
 	causeQuota   cause = "quota"
 	causeRate    cause = "rate"
 	causeNetwork cause = "network"
+	// causeCapacity is a provider that has no room for the model now.
+	causeCapacity cause = "capacity"
 )
 
 // failureCause recognizes the failures a person can act on from an adapter's
@@ -346,6 +348,8 @@ func failureCause(text string) cause {
 		return causeQuota
 	case has("rate limit", "rate_limit", "too many requests", "status 429", "code 429"):
 		return causeRate
+	case has("at capacity"):
+		return causeCapacity
 	case has(networkWords...):
 		return causeNetwork
 	}
@@ -399,6 +403,8 @@ func explainFailure(r Reviewer, err error) string {
 		return fmt.Sprintf("%s's provider account is out of credits or over its usage limit: top it up or wait for the limit to reset, or configure review.fallbacks on another provider. %s", r.Family, text)
 	case causeRate:
 		return fmt.Sprintf("%s's provider is rate limiting requests: wait a minute, then run the check again. %s", r.Family, text)
+	case causeCapacity:
+		return fmt.Sprintf("%s's provider has no capacity for the model right now: run the check again later, or configure review.fallbacks on another provider. %s", r.Family, text)
 	case causeNetwork:
 		return fmt.Sprintf("%s's provider could not be reached: check the network and the provider's status, then run the check again. %s", r.Family, text)
 	}

@@ -51,6 +51,73 @@ func TestProgressMeterCountsFromPrompt(t *testing.T) {
 	}
 }
 
+// capacityLine is what Codex's adapter sends when the model is at capacity,
+// after which it can keep the turn open and send nothing more.
+const capacityLine = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"error":{"message":"Reconnecting... 2/5","codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":null}},"additionalDetails":"Selected model is at capacity. Please try a different model.","willRetry":true}}}}}}` + "\n"
+
+const threadLine = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"codex":{"threadStatus":{"type":"active","activeFlags":[]}}}}}}` + "\n"
+
+const commandsLine = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}` + "\n"
+
+// Retrying counts from the first notice of a failed request, not from the
+// last work before it, until the reviewer works again. Other status updates
+// neither start nor end it.
+func TestProgressMeterCountsRetryingFromTheFirstNotice(t *testing.T) {
+	m := newProgressMeter(wallNow())
+	m.arm()
+	m.last = wallNow().Add(-time.Hour)
+	_, _ = m.Write([]byte(threadLine))
+	if retrying, _ := m.retryingFor(wallNow().Add(time.Hour)); retrying != 0 {
+		t.Fatalf("a thread status counted as retrying for %s", retrying)
+	}
+	_, _ = m.Write([]byte(capacityLine))
+	if retrying, _ := m.retryingFor(wallNow()); retrying > time.Minute {
+		t.Fatalf("retrying for %s at the first notice", retrying)
+	}
+	m.retrying = m.retrying.Add(-time.Hour)
+	_, _ = m.Write([]byte(capacityLine + threadLine + commandsLine))
+	retrying, status := m.retryingFor(wallNow())
+	if retrying < time.Hour || status != "Reconnecting... 2/5: Selected model is at capacity. Please try a different model." {
+		t.Fatalf("after a second notice: retrying %s, status %q", retrying, status)
+	}
+	_, _ = m.Write([]byte(thoughtLine))
+	if retrying, _ := m.retryingFor(wallNow().Add(time.Hour)); retrying != 0 {
+		t.Fatalf("still retrying for %s after a thought", retrying)
+	}
+}
+
+// A reviewer whose adapter says it is retrying is stopped at the shorter
+// limit, long before silence alone would stop it, and the error says why.
+func TestWatchProgressStopsARetryingReviewerSooner(t *testing.T) {
+	oldLimit := RetryingTimeout
+	RetryingTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { RetryingTimeout = oldLimit })
+	s := watchedRunner(t, time.Hour)
+	m := newProgressMeter(wallNow())
+	m.arm()
+	done := make(chan struct{})
+	go func() { s.watchProgress(m, wallNow(), time.Hour); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("a silent reviewer was held to the retrying limit")
+	case <-time.After(60 * time.Millisecond):
+	}
+	_, _ = m.Write([]byte(capacityLine))
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("watchdog did not stop the reviewer")
+	}
+	err := s.client.violation
+	if !errors.Is(err, errNoProgress) || retryable(context.Background(), err) {
+		t.Fatalf("violation = %v; want no progress, with no retry", err)
+	}
+	explained := explainFailure(Reviewer{Family: "sol", Adapter: "codex", Error: err.Error()}, err)
+	if !strings.Contains(explained, "has no capacity for the model right now") || !strings.Contains(explained, "Selected model is at capacity") {
+		t.Fatalf("explained as %q", explained)
+	}
+}
+
 // The watchdog leaves a prepared reviewer alone, however long it waits for
 // its prompt, until its timeout.
 func TestWatchProgressIgnoresWaitBeforePrompt(t *testing.T) {
