@@ -89,7 +89,7 @@ func TestSnapshotLiveClaudeDenyRule(t *testing.T) {
 			if !denied {
 				delete(options["settings"].(map[string]any), "permissions")
 			}
-			if err = s.prepare(workspace); err != nil {
+			if err = s.prepare(workspace, ""); err != nil {
 				s.stop()
 				t.Fatal(err)
 			}

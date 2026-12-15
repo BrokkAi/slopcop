@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,6 +31,13 @@ type agent struct {
 	// the session cost sent before it.
 	usage *acp.Usage
 	cost  *acp.Cost
+	// configured is the model CODEX_CONFIG starts the session on, read only
+	// with --fake-codex-config so a developer's own CODEX_CONFIG cannot
+	// reach other tests. As Codex does, a model it does not list is added to
+	// the list for the session, without an effort option, and refuses an
+	// effort request while the session runs it. current is the session's
+	// model once one is selected.
+	configured, current string
 }
 
 func (a *agent) copilot() bool { return strings.HasPrefix(a.mode, "copilot") }
@@ -371,7 +379,19 @@ func (a *agent) NewSession(ctx context.Context, p acp.NewSessionRequest) (acp.Ne
 	if model == "" {
 		model = "gpt-6.10-terra"
 	}
-	return acp.NewSessionResponse{SessionId: "fake", ConfigOptions: options(model, a.mode)}, nil
+	if a.configured == "" {
+		return acp.NewSessionResponse{SessionId: "fake", ConfigOptions: options(model, a.mode)}, nil
+	}
+	unlisted := !slices.Contains(strings.Split(model, ","), a.configured)
+	if unlisted {
+		model = a.configured + "," + model
+	}
+	out := options(model, a.mode)
+	out[0].Select.CurrentValue = acp.SessionConfigValueId(a.configured)
+	if unlisted {
+		out = slices.Delete(out, 1, 2)
+	}
+	return acp.NewSessionResponse{SessionId: "fake", ConfigOptions: out}, nil
 }
 func (a *agent) SetSessionConfigOption(_ context.Context, p acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
 	if a.copilot() {
@@ -384,6 +404,15 @@ func (a *agent) SetSessionConfigOption(_ context.Context, p acp.SetSessionConfig
 	}
 	if model == "" {
 		model = "gpt-6.10-terra"
+	}
+	if p.ValueId.ConfigId == "model" {
+		a.current = string(p.ValueId.Value)
+	}
+	if a.current == "" {
+		a.current = a.configured
+	}
+	if p.ValueId.ConfigId == "effort" && a.current != "" && a.current == a.configured && !slices.Contains(strings.Split(model, ","), a.configured) {
+		return acp.SetSessionConfigOptionResponse{}, fmt.Errorf("model %s does not support reasoning effort %s", a.configured, p.ValueId.Value)
 	}
 	if a.mode == "no-echo" {
 		return acp.SetSessionConfigOptionResponse{ConfigOptions: []acp.SessionConfigOption{}}, nil
@@ -798,6 +827,14 @@ func Main() {
 		return
 	}
 	a := &agent{}
+	if slices.Contains(os.Args, "--fake-codex-config") {
+		var codexConfig struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal([]byte(os.Getenv("CODEX_CONFIG")), &codexConfig) == nil {
+			a.configured = codexConfig.Model
+		}
+	}
 	for _, arg := range os.Args {
 		if v, ok := strings.CutPrefix(arg, "--fake-mode="); ok {
 			a.mode = v

@@ -227,6 +227,46 @@ func bestModel(f Family, options []acp.SessionConfigSelectOption) (string, bool)
 	return best, best != ""
 }
 
+// pickModel chooses the model a reviewer runs: without a pin, the newest the
+// adapter lists of the family; with one, the pin, never another model. The
+// second result says whether the session must still be switched to it.
+// A Codex session starts on the pin (codexEnvironment), even one Codex no
+// longer lists, so it needs no switch when it reports the pin as current.
+func pickModel(f Family, pin, adapter string, option *acp.SessionConfigOptionSelect) (string, bool, error) {
+	listedModels := choices(option)
+	if pin == "" {
+		model, ok := bestModel(f, listedModels)
+		if !ok {
+			return "", false, fmt.Errorf("no model of family %s", f)
+		}
+		return model, true, nil
+	}
+	if adapter == codexAdapter && option != nil && string(option.CurrentValue) == pin {
+		return pin, false, nil
+	}
+	if hasChoice(option, pin) {
+		return pin, true, nil
+	}
+	names := make([]string, 0, len(listedModels))
+	for _, o := range listedModels {
+		if g, ok := FamilyOf(string(o.Value)); ok && g == f {
+			names = append(names, string(o.Value))
+		}
+	}
+	offered := "none of that family"
+	if len(names) > 0 {
+		offered = strings.Join(names, ", ")
+	}
+	if adapter == codexAdapter {
+		current := "no model it named"
+		if option != nil && option.CurrentValue != "" {
+			current = string(option.CurrentValue)
+		}
+		return "", false, fmt.Errorf("model %s, pinned in review.models.%s, did not start: Codex started %s instead (it lists %s); set review.models.%s to a model Codex runs, or unset it", pin, f, current, offered, f)
+	}
+	return "", false, fmt.Errorf("model %s, pinned in review.models.%s, is not offered by the %s adapter (it lists %s); set review.models.%s to one of those, or unset it", pin, f, adapter, offered, f)
+}
+
 // aliasVersion is the version a model value that names none stands for, as
 // the adapter's list names the option: Claude Code lists "opus" as "Opus
 // 5.5". It is kept with the reviewer, since the alias will stand for a newer

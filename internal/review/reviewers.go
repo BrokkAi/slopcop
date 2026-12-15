@@ -33,9 +33,10 @@ type panel struct {
 	// the families Copilot runs.
 	adapters map[Family]string
 	copilot  *copilotCatalog
-	// ollamaModel is the model the ollama family reviews on.
-	ollamaModel string
-	prompt      func(Family) string
+	// models is review.models: the model the ollama family reviews on, and
+	// the model pinned for any other family.
+	models map[Family]string
+	prompt func(Family) string
 	// second, when set, gives the prompt a family's reviewer is sent after
 	// its first reply, or "" for none.
 	second func(Family) string
@@ -68,7 +69,7 @@ func (p *panel) run(order []Family) []Reviewer {
 	// A reviewer's timeout runs from its start, so the Ollama model, which
 	// can take minutes to load, loads first.
 	if slices.ContainsFunc(order, func(f Family) bool { return p.adapter(f) == ollamaAdapter }) {
-		preloadOllama(p.ctx, p.ollamaModel, p.timeout)
+		preloadOllama(p.ctx, p.models[Ollama], p.timeout)
 	}
 	out := make([]Reviewer, len(order))
 	var wg sync.WaitGroup
@@ -171,6 +172,11 @@ func (p *panel) review(name string, f Family) Reviewer {
 			p.copilot.release(f)
 		}
 		r.Error = explainFailure(r, err)
+		// Codex starts a session on any model it is configured with, and
+		// answers in prose when it cannot run it.
+		if pin := p.models[f]; pin != "" && !TakesModel(f) && r.Model == pin {
+			r.Error += fmt.Sprintf(" The model is pinned in review.models.%s: if %s no longer runs, pin another or run `slopcop config unset review.models.%s`.", f, pin, f)
+		}
 	} else {
 		p.mu.Lock()
 		p.completed++
@@ -232,7 +238,7 @@ func (p *panel) start(name string, f Family) (*runner, error) {
 	p.mu.Lock()
 	effort := p.efforts[strings.TrimSuffix(name, "-retry")]
 	p.mu.Unlock()
-	return launch(p.ctx, p.root, p.trees, p.adapter(f), p.commands[f], p.copilot, p.ollamaModel, f, name, p.dir, p.timeout, effort)
+	return launch(p.ctx, p.root, p.trees, p.adapter(f), p.commands[f], p.copilot, p.models[f], f, name, p.dir, p.timeout, effort)
 }
 
 // adapter names the adapter that runs a family in this panel.

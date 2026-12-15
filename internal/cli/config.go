@@ -17,19 +17,21 @@ import (
 )
 
 // configKeys lists settings supported by the config command.
-const configKeys = "mode, review.reviewers, review.fallbacks, review.timeout, review.minCompleted, review.secondPass, review.provider, review.models.ollama, review.models.openrouter, review.dsh.apiKeyFile, review.prices.<model, family or adapter>, review.billing.<adapter>"
+const configKeys = "mode, review.reviewers, review.fallbacks, review.timeout, review.minCompleted, review.secondPass, review.provider, review.models.<family>, review.dsh.apiKeyFile, review.prices.<model, family or adapter>, review.billing.<adapter>"
 
 // dshKeyFileKey names the file dsh reads the DeepSeek API key from.
 const dshKeyFileKey = "review.dsh.apiKeyFile"
 
-// modelKey returns the family of a review.models.<family> key, for a family
-// that reviews on a model the user names.
+// modelKey returns the family of a review.models.<family> key: the model of
+// a family that reviews on one the user names, or the pinned model of any
+// other family.
 func modelKey(key string) (review.Family, bool) {
 	name, ok := strings.CutPrefix(key, "review.models.")
-	if !ok || !review.TakesModel(review.Family(name)) {
+	if !ok {
 		return "", false
 	}
-	return review.Family(name), true
+	f, err := review.ParseFamily(name)
+	return f, err == nil
 }
 
 // pricesKey lists every price a check would use.

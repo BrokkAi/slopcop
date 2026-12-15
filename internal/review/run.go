@@ -70,10 +70,18 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 		keyParts = append(keyParts, capture.LeftOut)
 		contentParts = append(contentParts, capture.LeftOut)
 	}
+	configParts := []any{"patchReuse", reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)}
+	// A pinned model changes who reads the change. Pins are left out when
+	// there are none, so a review saved before pins existed is still reused.
+	if pins := pinnedModels(opts.Settings, slices.Concat(order, opts.Settings.Fallbacks)); len(pins) > 0 {
+		mark := map[string]map[Family]string{"pinnedModels": pins}
+		keyParts = append(keyParts, mark)
+		contentParts = append(contentParts, mark)
+		configParts = append(configParts, mark)
+	}
 	// A second pass changes what the reviewers are asked. Its mark is left
 	// out when the setting is off, so turning it on or off runs the review
 	// again and a review without it keeps the key it always had.
-	configParts := []any{"patchReuse", reviewRevision, order, opts.Settings.Fallbacks, effortKeys(order, opts.Settings.ReviewerEfforts, opts.Settings), effortKeys(opts.Settings.Fallbacks, opts.Settings.FallbackEfforts, opts.Settings), minCompleted, commands, ollamaIdentity(opts.Settings)}
 	if opts.Settings.SecondPass {
 		mark := map[string]int{"secondPass": secondPassRevision}
 		keyParts = append(keyParts, mark)
@@ -198,7 +206,7 @@ func Run(ctx context.Context, store *Store, capture Capture, opts Options) Verdi
 	if v.PatchReuse != nil {
 		history = sinceCleanBrief(v.PatchReuse.From, capture) + history
 	}
-	p := &panel{ctx: ctx, root: opts.Root, trees: reviewTrees{base: promptCapture.BaseTree, checked: capture.CheckedTree()}, dir: dir, timeout: timeout, commands: commands, adapters: adapters, copilot: copilot, ollamaModel: opts.Settings.Models[Ollama], min: minCompleted, fallbacks: slices.Clone(opts.Settings.Fallbacks), reviewerEfforts: opts.Settings.ReviewerEfforts, fallbackEfforts: slices.Clone(opts.Settings.FallbackEfforts)}
+	p := &panel{ctx: ctx, root: opts.Root, trees: reviewTrees{base: promptCapture.BaseTree, checked: capture.CheckedTree()}, dir: dir, timeout: timeout, commands: commands, adapters: adapters, copilot: copilot, models: opts.Settings.Models, min: minCompleted, fallbacks: slices.Clone(opts.Settings.Fallbacks), reviewerEfforts: opts.Settings.ReviewerEfforts, fallbackEfforts: slices.Clone(opts.Settings.FallbackEfforts)}
 	p.prompt = func(f Family) string {
 		return reviewPrompt(promptCapture, in, history, adapters[f])
 	}

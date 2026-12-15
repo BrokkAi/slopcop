@@ -81,7 +81,7 @@ var kimiUnsafeFlags = []string{"--yolo", "--auto", "--auto-approve", "--skills-d
 // startKimi exports the checked tree into a fresh workspace and starts a
 // reviewer there with its own home. On a failure after the adapter started it
 // returns the stopped runner, whose result names the log.
-func startKimi(ctx context.Context, root string, trees reviewTrees, base []string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startKimi(ctx context.Context, root string, trees reviewTrees, base []string, f Family, pin, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	want := effectiveEffort(slotEffort(efforts, 0))
 	if !slices.Contains([]string{"none", "low", "high", "max"}, want) {
 		return nil, fmt.Errorf("%w: Kimi %s effort unavailable", errEffort, want)
@@ -135,7 +135,7 @@ func startKimi(ctx context.Context, root string, trees reviewTrees, base []strin
 	}
 	s.tempDir = tmp
 	s.result.Adapter = kimiAdapter
-	if err = s.prepare(workspace, efforts...); err != nil {
+	if err = s.prepare(workspace, pin, efforts...); err != nil {
 		err = startError(s.ctx, err)
 		s.stop()
 		return s, err

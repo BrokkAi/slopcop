@@ -837,20 +837,30 @@ func (s *runner) setSession(id acp.SessionId, cwd string) {
 	s.sessionMu.Unlock()
 }
 
-func (s *runner) prepare(root string, efforts ...string) error {
+// prepare opens the reviewer's session and selects its model, effort and
+// mode. The model is pin when one is set in review.models, else the newest of
+// the family the adapter lists.
+func (s *runner) prepare(root, pin string, efforts ...string) error {
 	session, err := s.conn.NewSession(s.ctx, acp.NewSessionRequest{Cwd: root, McpServers: []acp.McpServer{}, Meta: s.sessionMeta})
 	if err != nil {
 		return fmt.Errorf("session/new: %w", err)
 	}
 	s.setSession(session.SessionId, root)
 	modelOpt := configOption(session.ConfigOptions, "model")
-	model, ok := bestModel(s.result.Family, choices(modelOpt))
-	if !ok {
-		return fmt.Errorf("no model of family %s", s.result.Family)
-	}
-	response, err := s.conn.SetSessionConfigOption(s.ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{SessionId: session.SessionId, ConfigId: modelOpt.Id, Value: acp.SessionConfigValueId(model)}})
+	want := effectiveEffort(slotEffort(efforts, 0))
+	model, switchTo, err := pickModel(s.result.Family, pin, s.result.Adapter, modelOpt)
 	if err != nil {
-		return fmt.Errorf("select model: %w", err)
+		return err
+	}
+	var response acp.SetSessionConfigOptionResponse
+	if switchTo {
+		response, err = s.conn.SetSessionConfigOption(s.ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{SessionId: session.SessionId, ConfigId: modelOpt.Id, Value: acp.SessionConfigValueId(model)}})
+		if err != nil {
+			if pin != "" {
+				return fmt.Errorf("select model %s (pinned in review.models.%s): %w", pin, s.result.Family, err)
+			}
+			return fmt.Errorf("select model: %w", err)
+		}
 	}
 	s.result.Model = model
 	s.result.ModelVersion = aliasVersion(model, choices(modelOpt))
@@ -858,8 +868,11 @@ func (s *runner) prepare(root string, efforts ...string) error {
 	if len(effortOptions) == 0 {
 		effortOptions = session.ConfigOptions
 	}
-	want := effectiveEffort(slotEffort(efforts, 0))
-	if s.result.Family != Kimi || want != "none" {
+	// Codex offers no effort option for a pinned model it no longer lists:
+	// the session started at the effort codexEnvironment set with the model.
+	if pin != "" && s.result.Adapter == codexAdapter && configOption(effortOptions, "effort") == nil {
+		s.result.Effort = want
+	} else if s.result.Family != Kimi || want != "none" {
 		effort := configOption(effortOptions, "effort")
 		if effort == nil {
 			return fmt.Errorf("%w: %s effort unavailable (no effort option)", errEffort, want)

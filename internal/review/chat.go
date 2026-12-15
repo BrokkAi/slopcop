@@ -80,7 +80,9 @@ func TakesModel(f Family) bool {
 	return f == Ollama || IsChatAdapter(string(f))
 }
 
-// CheckModel validates the model configured for a family that takes one.
+// CheckModel validates the model configured in review.models.<f>: the model
+// of a family that takes one, or the pinned model of a family that otherwise
+// reviews on the newest model its adapter lists. A pin must be of its family.
 func CheckModel(f Family, model string) error {
 	if f == Ollama {
 		if !ValidOllamaModel(model) {
@@ -88,11 +90,62 @@ func CheckModel(f Family, model string) error {
 		}
 		return nil
 	}
-	p, ok := chatagent.Lookup(string(f))
-	if !ok {
-		return fmt.Errorf("review family %q does not take a model", f)
+	if p, ok := chatagent.Lookup(string(f)); ok {
+		return p.CheckModel(model)
 	}
-	return p.CheckModel(model)
+	if _, err := ParseFamily(string(f)); err != nil {
+		return err
+	}
+	got, ok := FamilyOf(model)
+	if ok && got != f {
+		return fmt.Errorf("%q is a %s model, not a %s model", model, got, f)
+	}
+	if !ok && !pinnableVariant(f, model) {
+		return fmt.Errorf("%q is not a %s model", model, f)
+	}
+	return nil
+}
+
+// familyVendor is the prefix of the model ids of each family that chooses
+// its own model.
+var familyVendor = map[Family]string{Terra: "gpt", Sol: "gpt", Flash: "deepseek", Haiku: "claude", Sonnet: "claude", Opus: "claude", Gemini: "gemini", Kimi: "kimi", Grok: "grok"}
+
+// pinnableVariant reports whether a model FamilyOf leaves out of the
+// newest-model choice, such as a fast or dated variant, is still of family f,
+// for a pin that names it on purpose: it has the family's vendor prefix and,
+// where several families share the vendor or, as DeepSeek's, the vendor has
+// models of no family, the family's name.
+func pinnableVariant(f Family, model string) bool {
+	m := strings.ToLower(model)
+	if i := strings.LastIndexByte(m, '/'); i >= 0 {
+		m = m[i+1:]
+	}
+	tokens := strings.Split(m, "-")
+	vendor, ok := familyVendor[f]
+	if !ok || len(tokens) < 2 || tokens[0] != vendor {
+		return false
+	}
+	shared := 0
+	for _, v := range familyVendor {
+		if v == vendor {
+			shared++
+		}
+	}
+	needsName := shared > 1 || f == Flash
+	return !needsName || slices.Contains(tokens[1:], string(f))
+}
+
+// pinnedModels lists the models pinned in review.models for the families
+// that otherwise choose their own, among those named. The families that take
+// a model carry it in their command or ollamaIdentity already.
+func pinnedModels(s Settings, families []Family) map[Family]string {
+	out := map[Family]string{}
+	for _, f := range families {
+		if m := s.Models[f]; m != "" && !TakesModel(f) {
+			out[f] = m
+		}
+	}
+	return out
 }
 
 // chatCommand is the adapter command with the configured model, so a review

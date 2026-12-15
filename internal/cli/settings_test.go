@@ -138,7 +138,7 @@ func TestConfigSetsAndUnsetsTheChatModel(t *testing.T) {
 		t.Fatal("accepted a web search variant")
 	}
 	if err := setConfigValue(&cfg, "review.models.terra", "vendor/model"); err == nil {
-		t.Fatal("accepted a model for a family that picks its own")
+		t.Fatal("pinned terra to a model of no family")
 	}
 	if err := setConfigValue(&cfg, "review.models.openrouter", "vendor/model"); err != nil {
 		t.Fatal(err)
@@ -153,6 +153,30 @@ func TestConfigSetsAndUnsetsTheChatModel(t *testing.T) {
 		t.Fatalf("empty review section kept: %+v", cfg.Review)
 	}
 	if got, err := configValue(cfg, "review.models.openrouter"); err != nil || got != "(not set)" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestConfigPinsAReviewerModel(t *testing.T) {
+	var cfg config.Config
+	if err := setConfigValue(&cfg, "review.models.sol", "gpt-6.1-terra"); err == nil || !strings.Contains(err.Error(), "not a sol model") {
+		t.Fatalf("pinned sol to a terra model: %v", err)
+	}
+	if err := setConfigValue(&cfg, "review.models.nope", "gpt-5.6-sol"); err == nil {
+		t.Fatal("accepted an unknown family")
+	}
+	if err := setConfigValue(&cfg, "review.models.sol", "gpt-5.6-sol"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Review.Reviewers = []string{"sol"}
+	got, err := reviewSettings(cfg, 0)
+	if err != nil || got.Models[review.Sol] != "gpt-5.6-sol" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := unsetConfigValue(&cfg, "review.models.sol"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := configValue(cfg, "review.models.sol"); err != nil || got != "(not set)" {
 		t.Fatalf("%q %v", got, err)
 	}
 }

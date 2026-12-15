@@ -172,13 +172,25 @@ func copilotEnablement(o acp.SessionConfigSelectOption) string {
 }
 
 // pick chooses the model a family reviews with, and reports whether it is
-// Auto.
-func (c *copilotCatalog) pick(f Family, models []acp.SessionConfigSelectOption) (string, bool, error) {
+// Auto. A pin from review.models is the model, or nothing runs.
+func (c *copilotCatalog) pick(f Family, pin string, models []acp.SessionConfigSelectOption) (string, bool, error) {
 	var enabled []acp.SessionConfigSelectOption
 	for _, o := range models {
 		if e := copilotEnablement(o); e == "" || e == "enabled" {
 			enabled = append(enabled, o)
 		}
+	}
+	if pin != "" {
+		for _, o := range models {
+			if string(o.Value) != pin {
+				continue
+			}
+			if e := copilotEnablement(o); e != "" && e != "enabled" {
+				return "", false, fmt.Errorf("Copilot lists %s, pinned in review.models.%s, for this account but it is not enabled (%s): enable it in your Copilot model settings, or unset review.models.%s", pin, f, e, f)
+			}
+			return pin, false, nil
+		}
+		return "", false, fmt.Errorf("Copilot does not offer %s, pinned in review.models.%s, to this account: set review.models.%s to a model Copilot lists, or unset it", pin, f, f)
 	}
 	if m, ok := bestModel(f, enabled); ok {
 		return m, false, nil
@@ -225,12 +237,12 @@ func (c *copilotCatalog) release(f Family) {
 // it, which it does for a model without effort settings or a CLI that does
 // not know the flag, the reviewer starts again without it. On a failure it
 // returns the stopped runner when there is one, so the result names its log.
-func startCopilot(ctx context.Context, root string, trees reviewTrees, catalog *copilotCatalog, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startCopilot(ctx context.Context, root string, trees reviewTrees, catalog *copilotCatalog, f Family, pin, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	models, err := catalog.load(ctx, root, dir, timeout)
 	if err != nil {
 		return nil, err
 	}
-	model, auto, err := catalog.pick(f, models)
+	model, auto, err := catalog.pick(f, pin, models)
 	if err != nil {
 		return nil, err
 	}
@@ -422,35 +434,36 @@ func (s *runner) ask(prompt string) (string, *Usage, error) {
 
 // launch starts a family's adapter and prepares its session. On a prepare
 // failure it returns the stopped runner, whose result names the log.
-func launch(ctx context.Context, root string, trees reviewTrees, adapter string, argv []string, catalog *copilotCatalog, ollamaModel string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+// model is review.models.<f>: the Ollama model, or a pin.
+func launch(ctx context.Context, root string, trees reviewTrees, adapter string, argv []string, catalog *copilotCatalog, model string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	if adapter == copilotAdapter {
 		if catalog == nil {
 			catalog = newCopilotCatalog(argv)
 		}
-		return startCopilot(ctx, root, trees, catalog, f, name, dir, timeout, efforts...)
+		return startCopilot(ctx, root, trees, catalog, f, model, name, dir, timeout, efforts...)
 	}
 	if adapter == antigravityAdapter {
-		return startAntigravity(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
+		return startAntigravity(ctx, root, trees, argv, f, model, name, dir, timeout, efforts...)
 	}
 	if adapter == codexAdapter {
-		return startCodex(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
+		return startCodex(ctx, root, trees, argv, f, model, name, dir, timeout, efforts...)
 	}
 	if adapter == kimiAdapter {
-		return startKimi(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
+		return startKimi(ctx, root, trees, argv, f, model, name, dir, timeout, efforts...)
 	}
 	if adapter == grokAdapter {
-		return startGrok(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
+		return startGrok(ctx, root, trees, argv, f, model, name, dir, timeout, efforts...)
 	}
 	if adapter == ollamaAdapter && slotEffort(efforts, 0) != "" {
 		return nil, fmt.Errorf("%w: ollama does not support configuring reasoning effort", errEffort)
 	}
 	if adapter == ollamaAdapter {
-		return startOllama(ctx, root, trees, argv, ollamaModel, f, name, dir, timeout)
+		return startOllama(ctx, root, trees, argv, model, f, name, dir, timeout)
 	}
 	if IsChatAdapter(adapter) {
 		return startChat(ctx, root, trees, argv, f, name, dir, timeout, efforts...)
 	}
-	return startSnapshotReviewer(ctx, root, trees, adapter, argv, f, name, dir, timeout, efforts...)
+	return startSnapshotReviewer(ctx, root, trees, adapter, argv, f, model, name, dir, timeout, efforts...)
 }
 
 // copilotTempDir gives Copilot dir as its temporary directory. Copilot reads

@@ -95,7 +95,7 @@ func checkGrokCommand(base []string) error {
 // startGrok exports the checked tree into a fresh workspace and starts a
 // reviewer there. On a failure after the adapter started it returns the
 // stopped runner, whose result names the log.
-func startGrok(ctx context.Context, root string, trees reviewTrees, base []string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startGrok(ctx context.Context, root string, trees reviewTrees, base []string, f Family, pin, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	if err := checkGrokCommand(base); err != nil {
 		return nil, err
 	}
@@ -139,7 +139,7 @@ func startGrok(ctx context.Context, root string, trees reviewTrees, base []strin
 	}
 	s.tempDir = tmp
 	s.result.Adapter = grokAdapter
-	if err = s.prepare(workspace, efforts...); err != nil {
+	if err = s.prepare(workspace, pin, efforts...); err != nil {
 		err = startError(s.ctx, err)
 		s.stop()
 		return s, err

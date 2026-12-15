@@ -166,6 +166,34 @@ works and Copilot may be signed in, `slopcop init` tries them through Copilot
 and sets the provider itself. See
 [GitHub Copilot CLI](/agents/copilot-cli/#copilot-as-a-reviewer).
 
+### Pin a reviewer model
+
+A family such as `sol` or `opus` reviews with the newest model of that family
+its adapter lists, so a vendor's new release changes your reviewer. To keep a
+reviewer on a model you chose, pin it in `review.models.<family>`:
+
+```bash
+slopcop config set review.models.sol gpt-5.6-sol
+```
+
+- The model must be of that family: `config set` refuses `gpt-6.1-terra` for
+  `sol`.
+- The pin is the model or nothing. When the adapter doesn't offer it, that
+  reviewer fails with an error naming the model and the setting, and any
+  fallbacks stand in. A review never names a model it didn't use.
+- Codex no longer lists some older models but still runs them when a session
+  starts on one. For `terra` and `sol` on Codex, SlopCop starts the session on
+  the pinned model, with the reviewer's effort, and checks that Codex reports
+  it. Codex starts on any model name, so a model it can't run fails the
+  reviewer at its reply instead, and the error names the pin. An unlisted model
+  may stop working whenever OpenAI retires it.
+- Through Copilot (`review.provider copilot`), the pin must be a model Copilot
+  lists and has enabled for your account.
+- Changing or removing a pin runs the review again instead of reusing one by
+  another model.
+
+Run `slopcop config unset review.models.sol` to follow the newest model again.
+
 ### Gemini through Antigravity (opt-in)
 
 The `gemini` family reviews with the newest Gemini Flash or Pro model your
