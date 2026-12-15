@@ -88,7 +88,7 @@ func TestCodexDeniedReadsWithTempInsideHome(t *testing.T) {
 }
 
 func TestCodexEnvironment(t *testing.T) {
-	env := codexEnvironment([]string{"PATH=/bin", `CODEX_CONFIG={"model_reasoning_summary":"none","sandbox_mode":"danger-full-access","permissions":{"mine":{}}}`}, []string{"/home/me", "/repo"})
+	env := codexEnvironment([]string{"PATH=/bin", `CODEX_CONFIG={"model_reasoning_summary":"none","sandbox_mode":"danger-full-access","permissions":{"mine":{}}}`}, []string{"/home/me", "/repo"}, "", "high")
 	var raw string
 	for _, v := range env {
 		if value, ok := strings.CutPrefix(v, "CODEX_CONFIG="); ok {

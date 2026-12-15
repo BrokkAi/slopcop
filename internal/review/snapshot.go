@@ -70,7 +70,7 @@ func startInSnapshot(ctx context.Context, root string, trees reviewTrees, adapte
 // startSnapshotReviewer starts and prepares a Claude or DeepSeek reviewer in
 // an export of the checked tree. On a failure after the adapter started it
 // returns the stopped runner, whose result names the log.
-func startSnapshotReviewer(ctx context.Context, root string, trees reviewTrees, adapter string, argv []string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startSnapshotReviewer(ctx context.Context, root string, trees reviewTrees, adapter string, argv []string, f Family, pin, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	s, workspace, err := startInSnapshot(ctx, root, trees, adapter, argv, f, name, dir, timeout)
 	if err != nil {
 		return nil, err
@@ -78,7 +78,7 @@ func startSnapshotReviewer(ctx context.Context, root string, trees reviewTrees, 
 	if adapter == claudeAdapter {
 		s.sessionMeta = claudeSessionMeta(root)
 	}
-	if err = s.prepare(workspace, efforts...); err != nil {
+	if err = s.prepare(workspace, pin, efforts...); err != nil {
 		err = startError(s.ctx, err)
 		s.stop()
 		return s, err

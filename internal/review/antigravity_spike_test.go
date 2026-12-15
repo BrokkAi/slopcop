@@ -90,7 +90,7 @@ func TestAntigravityLiveReview(t *testing.T) {
 
 func liveReviewer(t *testing.T, root string, c Capture) *runner {
 	t.Helper()
-	s, err := startAntigravity(context.Background(), root, reviewTrees{base: c.BaseTree, checked: c.CheckedTree()}, antigravityDefaultCommand, Gemini, "live", t.TempDir(), 3*time.Minute)
+	s, err := startAntigravity(context.Background(), root, reviewTrees{base: c.BaseTree, checked: c.CheckedTree()}, antigravityDefaultCommand, Gemini, "", "live", t.TempDir(), 3*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

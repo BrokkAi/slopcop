@@ -87,7 +87,7 @@ func Probe(ctx context.Context, root, logDir string, families []Family, settings
 		go func() {
 			defer wg.Done()
 			for _, i := range group {
-				report(i, probeOne(ctx, root, logDir, adapters[i], commands[i], copilot, settings.Models[Ollama], families[i], fmt.Sprintf("%d-%s", i+1, families[i])))
+				report(i, probeOne(ctx, root, logDir, adapters[i], commands[i], copilot, settings.Models[families[i]], families[i], fmt.Sprintf("%d-%s", i+1, families[i])))
 			}
 		}()
 	}
@@ -97,9 +97,9 @@ func Probe(ctx context.Context, root, logDir string, families []Family, settings
 
 // probeOne starts one adapter, prepares a restricted session and sends it a
 // one-word prompt.
-func probeOne(ctx context.Context, root, logDir, adapter string, argv []string, copilot *copilotCatalog, ollamaModel string, f Family, name string) ProbeResult {
+func probeOne(ctx context.Context, root, logDir, adapter string, argv []string, copilot *copilotCatalog, model string, f Family, name string) ProbeResult {
 	r := ProbeResult{Family: f, Adapter: adapter}
-	s, err := launch(ctx, root, reviewTrees{}, adapter, argv, copilot, ollamaModel, f, name, logDir, probeTimeout)
+	s, err := launch(ctx, root, reviewTrees{}, adapter, argv, copilot, model, f, name, logDir, probeTimeout)
 	if err != nil {
 		r.Reason = err.Error()
 		return r

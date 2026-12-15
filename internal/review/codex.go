@@ -43,7 +43,7 @@ const codexRules = "patches.txt indexes per-file diffs under patches/ covering e
 // Codex reviewer there under a permission profile that denies reads outside
 // it. On a failure after the adapter started it returns the stopped runner,
 // whose result names the log.
-func startCodex(ctx context.Context, root string, trees reviewTrees, argv []string, f Family, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
+func startCodex(ctx context.Context, root string, trees reviewTrees, argv []string, f Family, pin, name, dir string, timeout time.Duration, efforts ...string) (*runner, error) {
 	userHome, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory: %w", err)
@@ -60,7 +60,7 @@ func startCodex(ctx context.Context, root string, trees reviewTrees, argv []stri
 	s, err := startRunnerWith(ctx, root, argv, f, name, dir, timeout, runnerOptions{
 		readDirs: []string{workspace},
 		environment: func(env []string) []string {
-			return codexEnvironment(env, denied)
+			return codexEnvironment(env, denied, pin, effectiveEffort(slotEffort(efforts, 0)))
 		},
 	})
 	if err != nil {
@@ -69,7 +69,7 @@ func startCodex(ctx context.Context, root string, trees reviewTrees, argv []stri
 	}
 	s.tempDir = tmp
 	s.result.Adapter = codexAdapter
-	if err = s.prepare(workspace, efforts...); err != nil {
+	if err = s.prepare(workspace, pin, efforts...); err != nil {
 		err = startError(s.ctx, err)
 		s.stop()
 		return s, err
@@ -222,8 +222,10 @@ func CodexReadNotice() string {
 }
 
 // codexEnvironment gives the adapter the config that selects slopcop's
-// permission profile, on top of any CODEX_CONFIG the user set.
-func codexEnvironment(env []string, denied []string) []string {
+// permission profile, on top of any CODEX_CONFIG the user set. A pinned model
+// is set there with its effort, so the session starts on it: Codex runs a
+// model it no longer lists only when the session starts configured with it.
+func codexEnvironment(env []string, denied []string, pin, effort string) []string {
 	config := map[string]any{}
 	env = slices.DeleteFunc(slices.Clone(env), func(v string) bool {
 		k, value, _ := strings.Cut(v, "=")
@@ -250,6 +252,10 @@ func codexEnvironment(env []string, denied []string) []string {
 	config["permissions"] = permissions
 	config["default_permissions"] = codexProfile
 	config["shell_environment_policy"] = map[string]any{"inherit": "core"}
+	if pin != "" {
+		config["model"] = pin
+		config["model_reasoning_effort"] = effort
+	}
 	data, _ := json.Marshal(config)
 	return append(env, "CODEX_CONFIG="+string(data))
 }

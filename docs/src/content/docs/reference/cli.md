@@ -365,8 +365,10 @@ must finish for a clean review), `review.secondPass` (`true` asks reviewers
 to [look again](/checks/read-a-report/#the-second-pass) on the first review of
 a large change; off by default), `review.provider` (`copilot` runs
 `terra`, `sol`, `haiku`, `sonnet` and `opus` through GitHub Copilot CLI),
-`review.models.<ollama|openrouter>` (the model an opt-in family that takes one
-reviews on: an installed model for `ollama`, a `vendor/model` for `openrouter`),
+`review.models.<family>` (the model an opt-in family that takes one
+reviews on: an installed model for `ollama`, a `vendor/model` for `openrouter`;
+for any other family, a model of that family to run instead of the newest its
+adapter lists, see [Pin a reviewer model](/reference/configuration/#pin-a-reviewer-model)),
 `review.dsh.apiKeyFile` (a file holding the DeepSeek key for `flash`), and
 `review.prices.<model, family or adapter>` and `review.billing.<adapter>` (what a
 review's model calls cost; see [What a review costs](/reference/configuration/#what-a-review-costs)). Adapter command

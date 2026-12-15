@@ -246,7 +246,7 @@ alike, from the same check. It needs `security-events: write`.
 | `review` | `false` | also run the LLM review |
 | `review-provider` | | provider the reviewers run through, such as `copilot` |
 | `reviewers` | | reviewers, such as `sol` or `terra,sol` |
-| `review-models` | | `family=model` pairs for reviewers that do not choose their own model, such as `openrouter=vendor/model` |
+| `review-models` | | `family=model` pairs for reviewers that do not choose their own model, such as `openrouter=vendor/model`, or that [pin a model](/reference/configuration/#pin-a-reviewer-model), such as `sol=gpt-5.6-sol` |
 | `review-blocks` | `false` | fail the job on review findings too |
 | `intent-from-pull-request` | `true` | tell the reviewers what the pull request is for |
 | `comment` | `true` | comment on the pull request; `false` keeps to the job summary |

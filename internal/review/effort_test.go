@@ -57,7 +57,7 @@ func TestUnsupportedEffortsDoNotRetry(t *testing.T) {
 	if !errors.Is(err, errEffort) || retryable(ctx, err) || !strings.Contains(err.Error(), "ollama does not support") {
 		t.Fatal(err)
 	}
-	_, err = startKimi(ctx, "", reviewTrees{}, nil, Kimi, "test", "", time.Second, "medium")
+	_, err = startKimi(ctx, "", reviewTrees{}, nil, Kimi, "", "test", "", time.Second, "medium")
 	if !errors.Is(err, errEffort) || retryable(ctx, err) {
 		t.Fatal(err)
 	}

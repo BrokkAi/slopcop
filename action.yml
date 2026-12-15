@@ -43,7 +43,7 @@ inputs:
     required: false
     default: ''
   review-models:
-    description: 'Model of each reviewer that does not choose its own, as family=model pairs separated by commas or newlines, such as openrouter=vendor/model.'
+    description: 'Model of each reviewer that does not choose its own, or a pinned model for one that does, as family=model pairs separated by commas or newlines, such as openrouter=vendor/model or sol=gpt-5.6-sol.'
     required: false
     default: ''
   review-blocks:

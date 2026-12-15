@@ -187,37 +187,37 @@ func TestCopilotPick(t *testing.T) {
 	c := newCopilotCatalog(nil)
 	// A fast mode is the same model at a higher price, so opus skips it.
 	for f, want := range map[Family]string{Terra: "gpt-6.1-terra", Sol: "gpt-6.2-sol", Haiku: "claude-haiku-5.5", Sonnet: "claude-sonnet-5.5", Opus: "claude-opus-5.5"} {
-		if got, auto, err := c.pick(f, paid); got != want || auto || err != nil {
+		if got, auto, err := c.pick(f, "", paid); got != want || auto || err != nil {
 			t.Errorf("pick(%s) = %q %v %v, want %s", f, got, auto, err, want)
 		}
 	}
 	// A family Copilot lists but has not enabled does not land on Auto.
-	if _, _, err := c.pick(Sol, opts("auto", "gpt-6.2-sol!")); err == nil || !strings.Contains(err.Error(), "not enabled") {
+	if _, _, err := c.pick(Sol, "", opts("auto", "gpt-6.2-sol!")); err == nil || !strings.Contains(err.Error(), "not enabled") {
 		t.Errorf("disabled sol: %v", err)
 	}
-	if _, _, err := c.pick(Haiku, opts("gpt-6.2-sol")); err == nil || !strings.Contains(err.Error(), "no haiku model") {
+	if _, _, err := c.pick(Haiku, "", opts("gpt-6.2-sol")); err == nil || !strings.Contains(err.Error(), "no haiku model") {
 		t.Errorf("no haiku and no auto: %v", err)
 	}
 	free := opts("auto")
-	if got, auto, err := c.pick(Terra, free); got != copilotAuto || !auto || err != nil {
+	if got, auto, err := c.pick(Terra, "", free); got != copilotAuto || !auto || err != nil {
 		t.Fatalf("free terra = %q %v %v", got, auto, err)
 	}
 	// The same family keeps Auto for its retry; another family may not
 	// share it.
-	if _, auto, err := c.pick(Terra, free); !auto || err != nil {
+	if _, auto, err := c.pick(Terra, "", free); !auto || err != nil {
 		t.Errorf("terra retry: %v %v", auto, err)
 	}
-	if _, _, err := c.pick(Sol, free); err == nil || !strings.Contains(err.Error(), "only Auto") {
+	if _, _, err := c.pick(Sol, "", free); err == nil || !strings.Contains(err.Error(), "only Auto") {
 		t.Errorf("second Auto reviewer: %v", err)
 	}
 	// A failed Auto reviewer frees Auto for another family.
 	c.release(Terra)
-	if _, auto, err := c.pick(Sol, free); !auto || err != nil {
+	if _, auto, err := c.pick(Sol, "", free); !auto || err != nil {
 		t.Errorf("after release: %v %v", auto, err)
 	}
 	// Where the account has a named model, Auto could run that same
 	// model, so a family without one does not fall back to it.
-	if _, _, err := newCopilotCatalog(nil).pick(Haiku, opts("auto", "gpt-6.2-sol")); err == nil || !strings.Contains(err.Error(), "no haiku model") {
+	if _, _, err := newCopilotCatalog(nil).pick(Haiku, "", opts("auto", "gpt-6.2-sol")); err == nil || !strings.Contains(err.Error(), "no haiku model") {
 		t.Errorf("haiku beside sol: %v", err)
 	}
 }
