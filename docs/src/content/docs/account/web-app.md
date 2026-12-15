@@ -30,13 +30,18 @@ prints opens it with the code filled in.
 ## Repositories
 
 Lists every repository of the active workspace. Repositories join with their
-first check, or when someone runs `slopcop enable` in their checkout; the page
-has no way to add one. Each row links
+first check, when someone runs `slopcop enable` in their checkout, or when
+whoever connected GitHub
+[chooses them](/account/repositories/#choose-repositories-from-github) here.
+Each row links
 to the repository's page and its settings, says whether it is disabled, and for
 the owner offers **Disable** and **Enable**.
 
 When one of the workspace's GitHub, GitLab, or Bitbucket connections needs to
-be reconnected, the page names it with a link to the workspace's settings.
+be reconnected, the page names it with a link to the workspace's settings. For
+the owner it also lists the repositories SlopCop
+[can no longer reach](/account/repositories/#remove-repositories-slopcop-can-no-longer-reach),
+to remove them.
 
 A repository's settings hold what the CLI leaves to the web app: pull request
 checks and deleting the repository's records. Custom rules are not a web app

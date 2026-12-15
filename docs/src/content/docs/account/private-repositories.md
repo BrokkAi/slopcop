@@ -21,7 +21,10 @@ on pull requests, which needs its Checks permission (see
 [Check pull requests](/checks/pull-requests/)), and optionally it can be
 granted issues access so the web app can file findings as issues.
 
-The workspace connects to the App from its settings in the web app. Each member
+The workspace connects to the App from its settings in the web app. Connecting
+adds no repository: you then
+[choose which ones join](/account/repositories/#choose-repositories-from-github),
+or let each join with its first check. Each member
 who checks a private repository also authorizes SlopCop with their own GitHub
 account once, so the service can confirm they may read it: a manager or owner
 role in the workspace does not substitute for the member's own repository
