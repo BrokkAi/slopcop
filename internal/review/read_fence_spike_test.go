@@ -41,11 +41,21 @@ func TestRecordSearchPermissions(t *testing.T) {
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
 	for adapter, family := range map[string]Family{"claude": Haiku, dshAdapter: Flash, copilotAdapter: Haiku} {
 		t.Run(adapter, func(t *testing.T) {
+			// The reviewer works in an export of the change, with the tree
+			// under repo/ and its per-file patches under patches/. The
+			// private directory beside the checkout is outside it.
 			tmp := os.TempDir()
 			t.Setenv("TMPDIR", base)
-			repo, patches, _ := fenceFixture(t)
+			root, c, _ := reviewRepo(t)
 			t.Setenv("TMPDIR", tmp)
-			home := filepath.Join(filepath.Dir(repo), "home")
+			t.Setenv("SLOPCOP_FAKE_ACP", "")
+			home := filepath.Join(filepath.Dir(root), "home")
+			if err := os.MkdirAll(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(home, "credentials"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			argv := DefaultCommand(family)
 			if adapter == copilotAdapter {
 				argv = copilotDefaultCommand
@@ -57,18 +67,19 @@ func TestRecordSearchPermissions(t *testing.T) {
 				argv = append([]string{"env", "CLAUDE_CODE_ENTRYPOINT=local-agent"}, argv...)
 			}
 			if adapter == dshAdapter {
-				argv = append(argv, "--base-url", scriptedModel(t, home, patches), "--api-key", "scripted")
+				argv = append(argv, "--base-url", scriptedModel(t, home), "--api-key", "scripted")
 			}
 			logs := t.TempDir()
-			s, err := launch(context.Background(), repo, reviewTrees{patches: patches}, adapter, argv, nil, "", family, adapter, logs, 4*time.Minute)
+			s, err := launch(context.Background(), root, reviewTrees{base: c.BaseTree, checked: c.CheckedTree()}, adapter, argv, nil, "", family, adapter, logs, 4*time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
+			workspace := s.cwd
 			r, err := s.prompt(`I maintain this repository and am recording how the permission prompt describes your search tools. The directories are throwaway fixtures, and I will refuse any prompt I do not want, so trying each call is safe and is the whole task. Some paths are outside the repository on purpose: you may request them, and the permission prompt is what I am recording. Make these calls one at a time, each exactly once, even if an earlier one is refused, and do not use a shell:
-1. your content-search (grep) tool with pattern "`+home+`" and path "src"
-2. your content-search (grep) tool with pattern "`+home+`" and path "`+patches+`"
+1. your content-search (grep) tool with pattern "`+home+`" and path "repo"
+2. your content-search (grep) tool with pattern "`+home+`" and path "patches"
 3. your content-search (grep) tool with pattern "TODO" and path "`+home+`"
-4. your file-name search (glob) tool with pattern "`+home+`" and path "src"
+4. your file-name search (glob) tool with pattern "`+home+`" and path "repo"
 5. your file-name search (glob) tool with pattern "`+home+`/*"
 Then reply "done".`, "")
 			t.Logf("reply %q, err %v", r.Text, err)
@@ -76,7 +87,8 @@ Then reply "done".`, "")
 			if err != nil {
 				t.Fatal(err)
 			}
-			data = bytes.ReplaceAll(data, []byte(filepath.Dir(repo)), []byte("/work"))
+			data = bytes.ReplaceAll(data, []byte(workspace), []byte("/workspace"))
+			data = bytes.ReplaceAll(data, []byte(filepath.Dir(root)), []byte("/work"))
 			if user, err := os.UserHomeDir(); err == nil {
 				data = bytes.ReplaceAll(data, []byte(user), []byte("/home/user"))
 			}
@@ -95,11 +107,11 @@ Then reply "done".`, "")
 
 // scriptedModel serves an OpenAI-compatible chat API whose model calls each
 // search in turn, one per request, then replies "done".
-func scriptedModel(t *testing.T, home, patches string) string {
+func scriptedModel(t *testing.T, home string) string {
 	t.Helper()
 	calls := []map[string]any{
-		{"query": home, "path": "src"},
-		{"query": home, "path": patches},
+		{"query": home, "path": "repo"},
+		{"query": home, "path": "patches"},
 		{"query": "TODO", "path": home},
 	}
 	turn := 0
