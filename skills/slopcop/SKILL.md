@@ -701,8 +701,10 @@ Other bounds in the report:
   refactor it, and do that only on their yes. Generated or data files belong
   in `[check] exclude` instead.
 - `health`: present when the repository's code health, measured on its
-  default branch once a day against its own baseline, is in its `watch` or
-  `refactor` band (`state`, with the banded `metrics`), or when the change
+  default branch once a day against its own baseline and a fixed floor, is
+  in its `watch` or `refactor` band (`state`, with the banded `metrics`;
+  `stateBasis` says whether the baseline, the `floor` or both put it there),
+  or when the change
   edits one of its top refactor hotspots (`touchedHotspots`, each with its
   `rank`, `path` and `functionsOverThreshold`). `message` says it in one
   sentence, and a human-format check prints that sentence on stderr at most

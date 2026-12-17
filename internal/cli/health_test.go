@@ -399,3 +399,72 @@ func TestCheckDoesNotWaitLongForHealth(t *testing.T) {
 		t.Errorf("check took %s", waited)
 	}
 }
+
+func TestHealthSaysWhatPutTheRepositoryInItsBand(t *testing.T) {
+	var health service.Health
+	if err := json.Unmarshal([]byte(widgetsHealthBody), &health); err != nil {
+		t.Fatal(err)
+	}
+	floor := &service.HealthFloor{Band: "watch", ComplexityPerFile: 25.7, WatchAt: 20, RefactorAt: 40}
+	refactorBand := "refactor"
+
+	// The floor alone: no metric is in a band.
+	absolute := health
+	absolute.StateBasis = service.HealthBasisAbsolute
+	absolute.Floor = floor
+	absolute.Metrics = []service.HealthMetric{health.Metrics[0]}
+	if got, want := healthStateText(absolute), "watch: 25.7 points of complexity over the limit per file, at or above the watch floor of 20"; got != want {
+		t.Errorf("absolute state = %q\nwant            %q", got, want)
+	}
+	var out strings.Builder
+	writeHealth(&out, absolute)
+	if want := "Floor:      25.7 points of complexity over the limit per file; watch at 20, refactor at 40, whatever the baseline\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
+	}
+	note := healthNote(absolute, nil)
+	if note == nil || note.StateBasis != "absolute" || note.Floor == nil || !strings.Contains(note.Message,
+		"in its watch band (25.7 points of complexity over the limit per file, at or above the watch floor of 20).") {
+		t.Errorf("absolute note = %+v", note)
+	}
+
+	// Both: a metric past its band and the floor.
+	both := health
+	both.State = service.HealthRefactor
+	both.StateBasis = service.HealthBasisBoth
+	both.Floor = &service.HealthFloor{Band: "refactor", ComplexityPerFile: 41, WatchAt: 20, RefactorAt: 40}
+	both.Metrics = []service.HealthMetric{health.Metrics[0], {Key: "functionsOverThreshold", Latest: health.Metrics[1].Latest, Baseline: health.Metrics[1].Baseline, ChangePct: health.Metrics[1].ChangePct, Band: &refactorBand}}
+	if got, want := healthStateText(both), "refactor: a metric is 30% or more above its baseline, and 41 points of complexity over the limit per file, at or above the refactor floor of 40; consider a refactor"; got != want {
+		t.Errorf("both state = %q\nwant        %q", got, want)
+	}
+	// Both, with each half in a different band: the metric reached watch
+	// and the floor refactor, so neither half claims the state's band.
+	mixed := health
+	mixed.State = service.HealthRefactor
+	mixed.StateBasis = service.HealthBasisBoth
+	mixed.Floor = &service.HealthFloor{Band: "refactor", ComplexityPerFile: 41, WatchAt: 20, RefactorAt: 40}
+	if got, want := healthStateText(mixed), "refactor: a metric is 15% or more above its baseline, and 41 points of complexity over the limit per file, at or above the refactor floor of 40; consider a refactor"; got != want {
+		t.Errorf("mixed state = %q\nwant         %q", got, want)
+	}
+	// The baseline gave refactor and the floor only watch.
+	mixed.Metrics = []service.HealthMetric{{Key: "functionsOverThreshold", Band: &refactorBand}}
+	mixed.Floor = &service.HealthFloor{Band: "watch", ComplexityPerFile: 25, WatchAt: 20, RefactorAt: 40}
+	if got, want := healthStateText(mixed), "refactor: a metric is 30% or more above its baseline, and 25 points of complexity over the limit per file, at or above the watch floor of 20; consider a refactor"; got != want {
+		t.Errorf("mixed state = %q\nwant         %q", got, want)
+	}
+	if note := healthNote(mixed, nil); note == nil || !strings.Contains(note.Message, "at or above the watch floor of 20") {
+		t.Errorf("mixed note = %+v", note)
+	}
+
+	note = healthNote(both, nil)
+	if note == nil || !strings.Contains(note.Message, "(functions over the complexity limit +17% against its baseline; 41 points of complexity over the limit per file, at or above the refactor floor of 40)") {
+		t.Errorf("both note = %+v", note)
+	}
+
+	// A service that sends no basis judged by the baseline alone, and there
+	// is no Floor line.
+	out.Reset()
+	writeHealth(&out, health)
+	if strings.Contains(out.String(), "Floor:") || healthStateText(health) != "watch: a metric is 15% or more above its baseline" {
+		t.Errorf("relative output:\n%s", out.String())
+	}
+}

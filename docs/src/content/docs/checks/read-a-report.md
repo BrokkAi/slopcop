@@ -293,7 +293,9 @@ large source file by responsibility, or keep a generated one out of checks with
 
 The workspace measures each repository's default branch once a day and
 compares it with the repository's own baseline: change reach, modules in
-dependency cycles, and functions over the complexity limit. A check reads that
+dependency cycles, and functions over the complexity limit. A fixed floor on
+the complexity over the limit per file applies as well, so a repository that
+was already complex when its baseline formed still reaches a band. A check reads that
 measurement while its static half runs. It says something only when the
 repository is in its `watch` or `refactor` band, or when the change edits one
 of the repository's top ten refactor hotspots, files that change often, that

@@ -13,6 +13,11 @@ type Health struct {
 	// baseline, or another the service names.
 	State string              `json:"state"`
 	Bands service.HealthBands `json:"bands"`
+	// StateBasis and Floor say what put the repository in its band, as
+	// `slopcop health` reads them; absent from a service that does not
+	// send them.
+	StateBasis string               `json:"stateBasis,omitempty"`
+	Floor      *service.HealthFloor `json:"floor,omitempty"`
 	// Metrics are the metrics in the watch or refactor band, each against
 	// the repository's baseline. `slopcop health` lists every metric.
 	Metrics []service.HealthMetric `json:"metrics,omitempty"`

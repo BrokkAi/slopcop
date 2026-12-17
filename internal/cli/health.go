@@ -37,9 +37,11 @@ workspace measures it on the default branch once a day.
 
 Each metric is compared with the repository's own baseline, the median of its
 first measurements. A metric 15% or more above its baseline is in the watch
-band, and 30% or more in the refactor band; the state is the highest band of
-any metric. Until the baseline is complete the state is baseline, and no
-metric has a band.
+band, and 30% or more in the refactor band. A fixed floor applies as well,
+whatever the baseline says: enough complexity over the limit per measured
+file puts the repository in its watch or refactor band on its own. The state
+is the highest band either gives, and the State line says which put it
+there. Until the baseline is complete only the floor can give a band.
 
 Hotspots are the files to start a refactor with: changed often, depended on by
 many files, and complex. They are listed highest first. The human format lists
@@ -121,6 +123,10 @@ func writeHealth(out io.Writer, health service.Health) {
 	}
 	fmt.Fprintf(table, "Bands:\twatch at %s%% above the baseline, refactor at %s%%\n",
 		formatHealthNumber(health.Bands.WatchPct), formatHealthNumber(health.Bands.RefactorPct))
+	if floor := health.Floor; floor != nil {
+		fmt.Fprintf(table, "Floor:\t%s points of complexity over the limit per file; watch at %s, refactor at %s, whatever the baseline\n",
+			formatHealthNumber(floor.ComplexityPerFile), formatHealthNumber(floor.WatchAt), formatHealthNumber(floor.RefactorAt))
+	}
 	_ = table.Flush()
 
 	if len(health.Metrics) > 0 {
@@ -172,9 +178,9 @@ func healthStateText(health service.Health) string {
 	case service.HealthOK:
 		text = fmt.Sprintf("ok: no metric is %s%% or more above its baseline", formatHealthNumber(health.Bands.WatchPct))
 	case service.HealthWatch:
-		text = fmt.Sprintf("watch: a metric is %s%% or more above its baseline", formatHealthNumber(health.Bands.WatchPct))
+		text = "watch: " + healthBandReason(health)
 	case service.HealthRefactor:
-		text = fmt.Sprintf("refactor: a metric is %s%% or more above its baseline; consider a refactor", formatHealthNumber(health.Bands.RefactorPct))
+		text = "refactor: " + healthBandReason(health) + "; consider a refactor"
 	default:
 		text = health.State
 	}
@@ -182,6 +188,73 @@ func healthStateText(health service.Health) string {
 		text += " (gathering history)"
 	}
 	return text
+}
+
+// healthBandReason says what put the repository in its watch or refactor
+// band, by health.StateBasis: a metric past a band above its baseline, the
+// complexity over the limit per file past the floor, or both. Each half
+// names the band it gives itself, which with both can be lower than the
+// state.
+func healthBandReason(health service.Health) string {
+	relativeBand := highestMetricBand(health.Metrics)
+	if relativeBand == "" {
+		relativeBand = health.State
+	}
+	relative := relativeReason(health.Bands, relativeBand)
+	floorBand := health.State
+	if health.Floor != nil && health.Floor.Band != "" {
+		floorBand = health.Floor.Band
+	}
+	switch health.StateBasis {
+	case service.HealthBasisAbsolute:
+		if floor := floorReason(health.Floor, floorBand); floor != "" {
+			return floor
+		}
+	case service.HealthBasisBoth:
+		if floor := floorReason(health.Floor, floorBand); floor != "" {
+			return relative + ", and " + floor
+		}
+	}
+	return relative
+}
+
+// relativeReason says a metric is past band above its baseline.
+func relativeReason(bands service.HealthBands, band string) string {
+	pct := bands.WatchPct
+	if band == service.HealthRefactor {
+		pct = bands.RefactorPct
+	}
+	return fmt.Sprintf("a metric is %s%% or more above its baseline", formatHealthNumber(pct))
+}
+
+// highestMetricBand is the highest watch or refactor band of any metric,
+// or "" when none is in one.
+func highestMetricBand(metrics []service.HealthMetric) string {
+	highest := ""
+	for _, metric := range metrics {
+		switch {
+		case metric.Band == nil:
+		case *metric.Band == service.HealthRefactor:
+			return service.HealthRefactor
+		case *metric.Band == service.HealthWatch:
+			highest = service.HealthWatch
+		}
+	}
+	return highest
+}
+
+// floorReason says that the repository's complexity per file is at or
+// above the floor's threshold for band, or "" without a floor.
+func floorReason(floor *service.HealthFloor, band string) string {
+	if floor == nil {
+		return ""
+	}
+	threshold := floor.WatchAt
+	if band == service.HealthRefactor {
+		threshold = floor.RefactorAt
+	}
+	return fmt.Sprintf("%s points of complexity over the limit per file, at or above the %s floor of %s",
+		formatHealthNumber(floor.ComplexityPerFile), band, formatHealthNumber(threshold))
 }
 
 // healthMetricName is a metric's key in words.
