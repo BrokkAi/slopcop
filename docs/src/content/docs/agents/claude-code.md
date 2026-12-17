@@ -132,7 +132,17 @@ Python or Node code that starts no process, such as an edit script from a
 heredoc or one the command writes with `cat > edit.py <<'EOF'` and then runs.
 Code that can run a command
 does count: `bash -c`, `eval`, a heredoc fed to a shell, or interpreter code
-that starts a process. Pushes from
+that starts a process. So does such text when the line puts it where another
+command on the line could run it: in a variable, a loop's list, or a file.
+Notes in a plain document (`.md`, `.txt`, `.log`) count only beside a command
+that could run them: one that names the file, as `sh notes.txt` does, or may
+through a glob or a variable; one that runs code the line gives it
+(`bash -c`, `python3 -c`, `eval`); or one that sweeps up files (`find`,
+`xargs`). A script, a Makefile, a source file or a test file counts beside any
+program the gate does not know, as `make` or `go test` may load it unasked. When the gate blocks
+a line that has no push command of its own, the block message says which text
+it read as one, why, and how to run the line if it pushes nothing: most often
+as separate command lines. Pushes from
 your own terminal are not affected.
 It also blocks any command that could write, remove or read `refs/slopcop/` or
 `.git/slopcop`, where approvals and gate state are kept, so the agent cannot

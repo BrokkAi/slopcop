@@ -1014,7 +1014,10 @@ fine: a `grep` pattern, `echo`, a `gh` body, a commit message, an override's
 `f=/tmp/out.txt; grep refs/slopcop $f` is blocked, because the gate cannot
 read `$f`, and `grep refs/slopcop /tmp/out.txt` is not. Naming `git push` or `slopcop override --accept` is fine too in a Python or
 Node edit script that starts no process, whether it comes from a heredoc or a file the command writes with
-`cat > edit.py <<'EOF'` just before running it.
+`cat > edit.py <<'EOF'` just before running it. Notes that name `git push`, written to a `.md`, `.txt` or `.log` file,
+are fine beside other commands that neither name that file (by name, a glob or a variable) nor run inline code
+(`bash -c`, `python3 -c`, `eval`, `find`, `xargs`). If the gate blocks a line that pushes nothing, its
+message says which text it read as a push and how to run the line: most often as separate command lines.
 After checking a dirty tree, commit exactly that state,
 including untracked files, before pushing. To leave an untracked file out, remove it
 or add it to the file `git rev-parse --git-path info/exclude` names, then check again; a passing check lists the
