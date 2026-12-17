@@ -617,6 +617,9 @@ type targetEval struct {
 	// limited says the reader hit one of its bounds (function calls,
 	// depth, code read) and may have lost where a push runs.
 	limited bool
+	// said is what each piece of code read says of the pushes its commands
+	// do not spell (see indirect).
+	said map[*cmdCollector]*indirect
 	// exports is whether the line may export a variable: export, declare,
 	// typeset, set -a.
 	exports bool
@@ -1103,6 +1106,21 @@ func (e *targetEval) movesShell(n syntax.Node) bool {
 // move it anywhere or set what later commands do.
 var inShellCode = map[string]bool{"eval": true, "source": true, ".": true, "trap": true, "alias": true, "enable": true}
 
+// indirect is what the code being read says of the pushes its commands do
+// not spell (see newIndirect), read once for each piece of code.
+func (e *targetEval) indirect() *indirect {
+	if in, ok := e.said[e.c]; ok {
+		return in
+	}
+	cmds, _ := parseShell(e.c.src, false)
+	in := newIndirect(e.c.src, cmds)
+	if e.said == nil {
+		e.said = map[*cmdCollector]*indirect{}
+	}
+	e.said[e.c] = in
+	return in
+}
+
 // call reads a simple command: a cd that moves the commands after it, a push,
 // and code it runs that this does not follow.
 func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flow {
@@ -1216,8 +1234,16 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 			}
 		}
 	}
+	// A push under another subcommand (git subtree push, an alias the line
+	// sets) runs where a plain one would, and sends what this does not read.
+	// gitDir reads the words up to its subcommand as those of a plain push.
+	said := e.indirect()
+	place, sub := said.gitPush(cmd)
+	if place == pushHere {
+		words = append(slices.Clone(words[:len(lit.assigns)+1+sub]), "push")
+	}
 	switch {
-	case gitPush.MatchString(cmd.masked) || gitPushes:
+	case gitPush.MatchString(cmd.masked) || gitPushes || place == pushHere:
 		var repos []string
 		for _, dir := range dirs {
 			repos = union(repos, []string{gitDir(dir, words)})
@@ -1268,10 +1294,12 @@ func (e *targetEval) call(s *syntax.Stmt, x *syntax.CallExpr, dirs []string) flo
 			}
 		}
 		e.readCode(append(codes, e.bodies...), dirs)
-	} else if e.placed == before && pushIn(e.stmtText(s), 1) {
+	} else if e.placed == before && (pushIn(e.stmtText(s), 1) || said.runsPush(cmd)) {
 		// A push the push check sees here that this has not placed, as
-		// in find -exec git push or awk '{system($0)}' <<EOF: it may run
-		// anywhere. The line's heredocs are read for where it may go.
+		// in find -exec git push or awk '{system($0)}' <<EOF, or one the
+		// rest of the line makes of this command (echo push | xargs git,
+		// a hook it wrote): it may run anywhere. The line's heredocs are
+		// read for where it may go.
 		e.add(dirs)
 		e.unsure = unsureShell
 		e.readCode(e.bodies, dirs)

@@ -39,15 +39,18 @@ func headMoverBeforePush(command string) string {
 		return ""
 	}
 	mover := ""
+	said := newIndirect(command, cmds)
 	for _, cmd := range cmds {
 		if len(cmd.words) == 0 {
 			continue
 		}
 		name := cmd.name()
 		// A push behind a wrapper (env git push) counts as one, as the
-		// gate's own push match does; quoted text, such as a commit
+		// gate's own push match does, and so does one under another
+		// subcommand (git subtree push); quoted text, such as a commit
 		// message, does not.
-		if (name == "git" || name == "gh") && pushWords(name, cmd.args().vals) || gitPush.MatchString(cmd.masked) || ghPRCreate.MatchString(cmd.masked) {
+		place, _ := said.gitPush(cmd)
+		if (name == "git" || name == "gh") && pushWords(name, cmd.args().vals) || gitPush.MatchString(cmd.masked) || ghPRCreate.MatchString(cmd.masked) || place != pushNone {
 			if mover != "" {
 				return mover
 			}
