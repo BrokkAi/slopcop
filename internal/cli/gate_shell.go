@@ -46,6 +46,9 @@ type shellCmd struct {
 	redirs []string
 	// redirDyn says a redirection's file holds an expansion.
 	redirDyn []bool
+	// outs are the files among redirs that a redirection writes (>, >>, >|,
+	// &>, &>>, <>, >& file).
+	outs []string
 	// heredocs are the bodies of the command's heredocs.
 	heredocs []string
 	// heredocSpans are where in the source each heredoc's body and
@@ -64,8 +67,10 @@ type shellCmd struct {
 	// its heredocs ends: a delimiter that is not a plain word, or an
 	// unquoted body that continues a line with a backslash.
 	unsure bool
-	// at is where the command's statement starts in the source.
-	at int
+	// at is where the command's statement starts in the source, and end
+	// where its own words and redirections end, before any heredoc body
+	// (see ownEnd).
+	at, end int
 	// stdinFile says a redirection gives the command a file or descriptor
 	// on stdin (< x.py, <&3), which it reads instead of a heredoc before it.
 	stdinFile bool
@@ -242,7 +247,7 @@ func (c *cmdCollector) stmt(s *syntax.Stmt, pipe bool) {
 // (nil when it has none); and whether the commands inside it read a pipe
 // or the compound command's heredoc or here-string.
 func (c *cmdCollector) simple(s *syntax.Stmt, pipe bool) (*shellCmd, bool) {
-	cmd := &shellCmd{pipe: pipe, at: int(s.Pos().Offset())}
+	cmd := &shellCmd{pipe: pipe, at: int(s.Pos().Offset()), end: ownEnd(s)}
 	var raw []string
 	for _, r := range s.Redirs {
 		raw = append(raw, c.redirect(cmd, r))
@@ -387,11 +392,18 @@ func (c *cmdCollector) redirect(cmd *shellCmd, r *syntax.Redirect) string {
 		if text, dyn := c.word(r.Word); dyn || !isDigits(text) && text != "-" {
 			cmd.redirs = append(cmd.redirs, text)
 			cmd.redirDyn = append(cmd.redirDyn, dyn)
+			if r.Op == syntax.DplOut {
+				// >& file writes the file, as &> does.
+				cmd.outs = append(cmd.outs, text)
+			}
 		}
 	default:
 		text, dyn := c.word(r.Word)
 		cmd.redirs = append(cmd.redirs, text)
 		cmd.redirDyn = append(cmd.redirDyn, dyn)
+		if r.Op != syntax.RdrIn {
+			cmd.outs = append(cmd.outs, text)
+		}
 	}
 	return raw
 }

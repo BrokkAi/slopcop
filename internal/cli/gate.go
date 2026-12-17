@@ -96,10 +96,15 @@ func pushScan(command string, depth int, carried bool) bool {
 	// subcommand of a git or gh command is in an expansion, which that
 	// variable may make a push: O=--no-pager; git $O push.
 	assigned, unread := false, false
+	said := newIndirect(command, cmds)
 	for _, cmd := range cmds {
 		body := cmd.stdin()
 		// A heredoc whose end is unclear may hide a push.
 		if cmd.unsure && (gitPush.MatchString(body) || ghPRCreate.MatchString(body)) {
+			return true
+		}
+		// A push its own words do not spell: git subtree push, $G push.
+		if said.pushes(cmd) {
 			return true
 		}
 		// Quoted text and a heredoc of data are skipped only for commands
@@ -320,7 +325,8 @@ var expandedOption = regexp.MustCompile(`^(?:-[\w-]*)?\$[^\s=]*=`)
 // gitRunsArgument reports whether a git command runs one of its arguments as
 // a command: git rebase --exec, git bisect run, git submodule foreach, git
 // for-each-repo, git filter-branch, git difftool --extcmd, git grep -O, and
-// --upload-pack or --receive-pack.
+// --upload-pack or --receive-pack, with their other names: --exec for
+// ls-remote, archive, fetch-pack, send-pack and push, and -u for clone.
 func gitRunsArgument(args argv) bool {
 	i, ok := gitSubcommand(args)
 	if !ok || i == len(args.vals) {
@@ -347,6 +353,16 @@ func gitRunsArgument(args argv) bool {
 	case "grep":
 		// Its expansions are paths and patterns far more often than -O.
 		return named("-O", "--open-files-in-pager")
+	case "ls-remote", "archive", "fetch-pack", "send-pack", "push":
+		// --exec is the same option under another name. It is read only
+		// here, and as the option itself: git commit -m "--exec: ..." names
+		// it in a message.
+		return slices.ContainsFunc(args.vals[i+1:], func(a string) bool {
+			return a == "--exec" || strings.HasPrefix(a, "--exec=")
+		})
+	case "clone":
+		// -u is clone's short --upload-pack.
+		return named("-u")
 	case "rebase":
 		return has("-x", "--exec")
 	case "difftool":

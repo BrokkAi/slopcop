@@ -116,7 +116,14 @@ so it may come before the push.
 
 The gate is a guard for the agent's workflow, not a security boundary. It
 checks HEAD in each repository the push runs in, following `cd`, `git -C` and
-`--git-dir` on the command line; it does not expand shell aliases. A
+`--git-dir` on the command line; it does not expand shell aliases. A push
+that does not spell `git push` counts too, where the line shows it:
+`git subtree push`, `git lfs push`, a git alias the same line sets
+(`git config alias.p push && git p`), a subcommand that an expansion or
+`xargs` supplies (`git ${ACTION:-push}`, `echo push | xargs git`), `git` named
+through an expansion (`G=git; $G push`), and a git hook the line writes a push
+into and then runs git. The gate judges HEAD's tree for these, or asks for a
+plain `git push` when it cannot tell where one runs. A
 `git push` that names its refspecs is judged on the commits it sends instead:
 a tag or branch whose commit the remote already has passes (such as a release
 tag of a merged commit, pushed from a checkout whose HEAD is elsewhere), and
