@@ -487,6 +487,7 @@ unless this machine maps the repository to another of your workspaces.
 ```console
 slopcop whoami                     # account, this login's workspace, its plan, the service URL
 slopcop status                     # this checkout's repository, and whether the workspace checks it
+slopcop health                     # its code health trend, and the files to start a refactor with
 slopcop enable                     # optional: add this checkout's repository now, and say which workspace
 slopcop workspace list             # the account's workspaces; * marks this login's
 slopcop workspace map "Acme team"  # check this checkout's repository there from now on, at a terminal

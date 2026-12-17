@@ -149,6 +149,10 @@ type Options struct {
 	// LargeFiles is the checked tree's source files near or over the 1 MiB
 	// per-file limit, measured locally; nil when there are none.
 	LargeFiles *largefiles.Report
+	// Health is the repository's code health note, when the check found one
+	// worth saying: see Health. Only the JSON report carries it; the human
+	// format leaves it to the CLI's line on stderr.
+	Health *Health
 	// Source reads the checked tree's files, so the human format can quote
 	// each finding's span. Nil quotes none.
 	Source Source
@@ -1401,6 +1405,10 @@ type jsonReport struct {
 	// Credits is what funds the workspace's next checks, as the service sent
 	// it. It is set only for a workspace that is charged for checks.
 	Credits *service.Credits `json:"credits,omitempty"`
+	// Health is set only when the repository's code health is in its watch
+	// or refactor band, or the change edits one of its top refactor
+	// hotspots. It never changes the status.
+	Health *Health `json:"health,omitempty"`
 }
 
 // LowCreditsLine is the one line to print when the service says the
@@ -1466,6 +1474,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		LargeFiles:                options.LargeFiles,
 		OrgRules:                  response.OrgRules,
 		Credits:                   response.Credits,
+		Health:                    options.Health,
 	}, "json report")
 }
 

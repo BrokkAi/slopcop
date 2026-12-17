@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -48,6 +49,11 @@ func TestMain(m *testing.M) {
 		return statusRepository{State: statusActive, Enabled: true, Active: true}, nil
 	}
 	unmappedNotice = func(*cobra.Command, *service.Client, workspaceChoice) {}
+	// A check's code health lookup asks no test's service; the tests about
+	// it answer it themselves.
+	fetchHealth = func(context.Context, *service.Client, string) (service.Health, error) {
+		return service.Health{}, errors.New("no code health in tests")
+	}
 	ignoreElsewhereNotice = func(*cobra.Command, *service.Client, string) {}
 	// Tests print the same remedies on every OS; the Windows shell note has
 	// its own test.

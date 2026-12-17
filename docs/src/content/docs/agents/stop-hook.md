@@ -117,7 +117,8 @@ because the [default was changed](/account/sign-in/#the-service-url) or
 `SLOPCOP_SERVICE` is set, it says so once in the session: `slopcop: the
 automatic check uses service <url>, not https://slopcop.com.`
 
-Hook runs never print the [upgrade notice](/get-started/install/#upgrade-notices).
+Hook runs never print the [upgrade notice](/get-started/install/#upgrade-notices)
+or the [code health line](/checks/read-a-report/#code-health).
 
 ## Turn it off
 

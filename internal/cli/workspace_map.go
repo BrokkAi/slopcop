@@ -332,19 +332,11 @@ func workspaceNoticesPath() (string, error) {
 }
 
 func loadWorkspaceNotices() map[string]workspaceNotice {
-	notices := map[string]workspaceNotice{}
 	path, err := workspaceNoticesPath()
 	if err != nil {
-		return notices
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return notices
-	}
-	if json.Unmarshal(data, &notices) != nil || notices == nil {
 		return map[string]workspaceNotice{}
 	}
-	return notices
+	return readJSONMap[workspaceNotice](path)
 }
 
 func saveWorkspaceNotices(notices map[string]workspaceNotice) {

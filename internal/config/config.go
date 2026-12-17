@@ -295,6 +295,16 @@ func NoticePath() (string, error) {
 	return filepath.Join(filepath.Dir(path), "update-notice"), nil
 }
 
+// HealthNoticePath returns the file, next to the configuration, that
+// records when a check last printed each repository's code health note.
+func HealthNoticePath() (string, error) {
+	path, err := Path()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), "health-notice"), nil
+}
+
 // SkillBackupDir returns the directory, next to the configuration, that
 // keeps a copy of a skill with local edits before an update replaces it.
 // It is outside every skills directory, so no harness loads a copy as a
