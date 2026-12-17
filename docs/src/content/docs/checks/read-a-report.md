@@ -289,6 +289,30 @@ The note is advice: it changes neither the status nor the exit code. Split a
 large source file by responsibility, or keep a generated one out of checks with
 `[check] exclude`. In `json` the list is `largeFiles`.
 
+## Code health
+
+The workspace measures each repository's default branch once a day and
+compares it with the repository's own baseline: change reach, modules in
+dependency cycles, and functions over the complexity limit. A check reads that
+measurement while its static half runs. It says something only when the
+repository is in its `watch` or `refactor` band, or when the change edits one
+of the repository's top ten refactor hotspots, files that change often, that
+many files depend on, and that have functions over the complexity limit:
+
+```text
+slopcop: you're editing internal/report/report.go, this repository's top refactor hotspot (6 functions over the limit). Consider simplifying it, or propose a separate refactor.
+```
+
+In `human` the line goes to stderr, at most once a day per repository. In
+`json` the same note is the `health` block of every report that has one, with
+the line in `message`. The note is advice: it changes neither the status nor
+the exit code, and a lookup that fails or takes over three seconds leaves it
+out. A hotspot is a reason to keep the change small there, or to refactor in a
+change of its own, not a reason to grow this one.
+[`slopcop health`](/reference/cli/#slopcop-health) shows every metric and
+hotspot. The Stop hook never prints the line, and `SLOPCOP_NO_HEALTH_NOTICE`
+turns it off.
+
 ## What each reviewer opened
 
 A reviewer decides for itself which files to read, so `No findings.` can come

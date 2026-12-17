@@ -347,6 +347,12 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 			reviewDone <- v
 		}()
 	}
+	// The repository's code health is read beside the static half, so it
+	// adds no time to the check unless the lookup outlasts it.
+	health := noHealth
+	if gate == gateSend && format != report.FormatSARIF {
+		health = startHealthLookup(cmd.Context(), prepared.client, prepared.repositoryID, prepared.repoRoot, prepared.request.BaseCommit, prepared.snapshot.Tree)
+	}
 	switch {
 	case gate != gateSend:
 	case prepared.onlyOmitted():
@@ -636,6 +642,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if static.response != nil {
 		reportOptions.AddedTo = static.addedTo
 		reportOptions.PullRequestChecksTurnedOn = static.pullRequestsTurnedOn
+		reportOptions.Health = health()
 	}
 	render := func(w io.Writer, format string) error {
 		switch {
@@ -678,6 +685,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	}
 	if format == report.FormatHuman {
 		warnLowCredits(cmd, static.response)
+		printHealthNotice(cmd.ErrOrStderr(), reportOptions.Health, prepared.request.RepoURL, time.Now())
 	}
 	// In every format: an agent reads json, where the same notes are under
 	// "setup", and a person reads this.
@@ -850,6 +858,7 @@ func gateCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCheck, 
 	// The listing names the workspace the check runs in, which the change
 	// key is a hash of, whether or not that workspace tracks reviews.
 	prepared.workspaceID = firstWorkspaceID(client.Workspace, repository.listedIn)
+	prepared.repositoryID = repository.ID
 	setChangeLink(&prepared.request, prepared.workspaceID, prepared.repoRoot, prepared.snapshot.Branch)
 	prepared.pullRequestsWarned = warnPullRequestChecksElsewhere(cmd, client, repository)
 	// Adding is not turning back on: a disabled repository stays the
@@ -1464,6 +1473,10 @@ type preparedCheck struct {
 	// workspaceID is the id of the workspace the check runs in, once a
 	// repository listing or the choice names it; "" until then.
 	workspaceID string
+	// repositoryID is the repository's id in that workspace's listing, once
+	// gateCheck has read it; "" before, and for one the workspace has not
+	// added.
+	repositoryID string
 	// fingerprint names the check without its attribution, in that
 	// workspace, so the Stop hook can tell a check it already has the
 	// result of.

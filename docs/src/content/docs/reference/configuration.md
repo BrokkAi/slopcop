@@ -31,6 +31,7 @@ Support/slopcop/` on macOS, `%AppData%\slopcop\` on Windows.
 | --- | --- |
 | `config.json` | default service URL, one login per service, the workspace each mapped repository checks in (`repositoryWorkspaces`), mode (unset: `both` where reviewers are configured and not in CI, otherwise `static`), and review settings, written owner-only; logout revokes and forgets one service's login |
 | `workspace-notices.json` | the repositories the once-only note about an unmapped checkout was considered for |
+| `health-notice` | when a check last printed each repository's [code health line](/checks/read-a-report/#code-health), so it prints at most once a day per repository |
 | `update-notice` | the time of the last [upgrade notice](/get-started/install/#upgrade-notices), so it prints at most once a day |
 | `skill-backups/<harness>-<time>/` | a copy of a skill with local edits that an update replaced; see [The agent skill](/agents/skill/) |
 

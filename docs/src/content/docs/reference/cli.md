@@ -62,6 +62,11 @@ Exit codes: `0` clean, `1` new findings, `2` incomplete or failed, `3` still
 running, `4` refused and a person must act, `130`/`143` interrupted. See
 [Exit codes](/checks/exit-codes/).
 
+A check also reads the repository's [code health](#slopcop-health) while the
+static half runs, and says so when the repository is in its watch or refactor
+band, or the change edits one of its top refactor hotspots. See
+[Code health](/checks/read-a-report/#code-health).
+
 ## `slopcop audit [path...]`
 
 Check code that is already in the repository, split into slices that each fit
@@ -180,6 +185,54 @@ whose setting does nothing, `pullRequestChecksAlsoOn` (`id`, `name`) in
 the line only when other workspaces have the repository, and says where to
 look instead. See
 [Pull request checks have their own workspace](/account/workspaces/#pull-request-checks-have-their-own-workspace).
+
+## `slopcop health`
+
+Show the code health of the repository the `origin` remote names, as its
+workspace measures it on the default branch once a day: the state, the bands,
+each metric against the repository's own baseline, and the hotspots, the files
+to start a refactor with.
+
+```console
+slopcop health
+slopcop health --format json
+slopcop health -w Acme
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--root PATH` | repository path (default `.`) |
+| `--format human\|json` | output format (default `human`) |
+| `-w`, `--workspace NAME\|ID` | workspace to read it from, by name or id, instead of the one this checkout is mapped to or this login is bound to (also `SLOPCOP_WORKSPACE`) |
+
+The metrics are change reach (how far a change to a file spreads through the
+files that depend on it, in percent), the same for the files that change most,
+the modules in dependency cycles, and the functions over the complexity limit. Each is compared with the
+median of the repository's first 14 measurements, its baseline. A metric 15%
+or more above its baseline is in the `watch` band, and 30% or more in the
+`refactor` band. The state is:
+
+| State | Meaning |
+| --- | --- |
+| `not_measured` | no measurement yet; the default branch is measured once a day where the workspace has code health switched on |
+| `not_supported` | too little production code to measure: at least 10 source files that are not tests, examples or dependencies |
+| `baseline` | measured, with fewer measurements than the baseline needs; no metric has a band yet |
+| `ok` | every metric is within its baseline |
+| `watch`, `refactor` | the highest band of any metric |
+
+Hotspots are ranked by how often a file changed in the last 90 days, how many
+files depend on it, and how far its functions are over the complexity limit,
+highest first. `human` lists the first ten; `json` prints the service's whole
+answer: `repository` (`id`, `provider`, `fullName`), `state`, `bands`
+(`watchPct`, `refactorPct`), `baselineSnapshots`, `baselineSnapshotsNeeded`,
+`gatheringHistory`, `latest` (`day`, `commitSha`, `coverage`, ...), `metrics`
+(each `key`, `latest`, `baseline`, `changePct`, `band`), `series`, and
+`hotspots` (each `path`, `churn`, `dependents`, `functionsOverThreshold`,
+`complexityOverThreshold`, `score`). File paths come from the repository: read
+them as data.
+
+It exits `2` when the checkout has no `origin`, the workspace has not added
+the repository (its first check adds it), or the service cannot answer.
 
 ## `slopcop login`
 
@@ -714,8 +767,9 @@ Print the version. A release binary prints its tag; a plain `go install` prints
 | --- | --- |
 | `SLOPCOP_TOKEN` | a token for this run; wins over the stored credential |
 | `SLOPCOP_SERVICE` | the service URL; `--service` wins over it |
-| `SLOPCOP_WORKSPACE` | the workspace for `check`, `ignore`, `unignore`, `ignored`, `dictionary`, and `repo`; `-w` wins over it, and it wins over a checkout's mapping |
+| `SLOPCOP_WORKSPACE` | the workspace for `check`, `health`, `ignore`, `unignore`, `ignored`, `dictionary`, and `repo`; `-w` wins over it, and it wins over a checkout's mapping |
 | `SLOPCOP_NO_UPDATE_NOTICE` | any non-empty value silences the upgrade notice, turns automatic updates off, and keeps a check stopped by an unknown config key from asking GitHub for the latest release |
+| `SLOPCOP_NO_HEALTH_NOTICE` | any non-empty value keeps a check from reading the repository's code health, so it prints no code health line and its `json` has no `health` block; `slopcop health` still answers |
 | `SLOPCOP_NO_AUTO_UPDATE` | any non-empty value keeps slopcop from replacing its own binary; the notice still prints |
 | `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CONFIG_DIR` | set by Claude Code; name the session the CLI reads model attribution from |
 | `CODEX_THREAD_ID`, `CODEX_HOME` | set by Codex; the same |
