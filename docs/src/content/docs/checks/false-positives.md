@@ -160,6 +160,11 @@ clone:
   (`match: words`). A short finding, such as a title alone, is left out only
   when its text is the same. The same text far from the overridden lines is
   another instance and is reported.
+- An override leaves out each reviewer's finding that repeats it. Several
+  reviewers' findings shown as one are left out together when each repeats
+  it, as reviewers that word a point alike do. A reviewer's finding in it
+  that does not, one only loosely worded like it, may be another defect at
+  the same lines: it stays, as a finding of its own with its own id.
 - An override follows its lines when they move. It keeps a fingerprint of each
   line the finding cited, and before a review SlopCop looks for those lines in
   the reviewed file and treats the override as being where they are now, so

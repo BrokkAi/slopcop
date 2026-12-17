@@ -39,6 +39,16 @@ const (
 	// nearMatch is the share of their words two findings at the same place
 	// must have in common to be the same finding.
 	nearMatch = 0.4
+	// reviewMatch is the share of their words two findings of different
+	// reviewers in one review, at overlapping lines, must have in common to
+	// be shown as one. Two models word one bug differently: of 108 such
+	// repeats in 100 reviews none reached nearMatch, the median was 0.33,
+	// and 102 reach this bar, which merged 3 of 35 different bugs at the
+	// same lines (BrokkAi/slopcop#404). A merged finding keeps every
+	// reviewer's text, so a wrong merge loses no finding. Overrides and
+	// earlier rounds keep nearMatch: a looser bar there would hide a new
+	// finding behind an old one.
+	reviewMatch = 0.2
 	// minMatchWords is how many words each of two findings must have for
 	// their words to match them. Shorter findings, such as a title alone,
 	// match only by id: a word or two apart can be another defect.
@@ -458,17 +468,42 @@ func (v *Verdict) applyOverrides(overrides []FindingOverride, accepted []accepte
 		return
 	}
 	for _, group := range groupFindings(v.parsed()) {
-		// A merged finding is overridden when any reviewer's finding in it
-		// is, so an override stored under either reviewer's id still holds.
-		f := mergeGroup(group)
-		if id, match := matchGroup(group, func(g Finding) (string, string) { return matchOverride(overrides, g) }); id != "" {
-			left := OverriddenFinding{Finding: f, OverrideID: id, Match: match}
+		// Each reviewer's finding is left out when it matches an override,
+		// with the others of its group that match the same one. Findings of
+		// one review merge at a lower bar than an override matches at
+		// (reviewMatch), so a group may hold another reviewer's distinct
+		// defect at the same lines: one the override does not match stays
+		// open, as a finding of its own.
+		var ids []string
+		matched := map[string][]Finding{}
+		how := map[string]string{}
+		var rest []Finding
+		for _, f := range group {
+			id, match := matchOverride(overrides, f)
+			if match == "" {
+				rest = append(rest, f)
+				continue
+			}
+			if _, seen := matched[id]; !seen {
+				ids = append(ids, id)
+			}
+			matched[id] = append(matched[id], f)
+			if how[id] != MatchText {
+				how[id] = match
+			}
+		}
+		for _, id := range ids {
+			left := OverriddenFinding{Finding: mergeGroup(matched[id]), OverrideID: id, Match: how[id]}
 			if i := slices.IndexFunc(overrides, func(o FindingOverride) bool { return o.ID == id }); i >= 0 {
 				left.attribute(overrides[i])
 			}
 			v.Overridden = append(v.Overridden, left)
-		} else if a, match := matchAcceptedGroup(accepted, group); match != "" {
-			v.Overridden = append(v.Overridden, OverriddenFinding{Finding: f, OverrideID: a.finding.ID, Match: match, Round: a.round})
+		}
+		if len(rest) == 0 {
+			continue
+		}
+		if a, match := matchAcceptedGroup(accepted, rest); match != "" {
+			v.Overridden = append(v.Overridden, OverriddenFinding{Finding: mergeGroup(rest), OverrideID: a.finding.ID, Match: match, Round: a.round})
 		}
 	}
 	if v.Status == StatusFindings && len(v.Overridden) > 0 && len(v.Findings()) == 0 {
@@ -504,19 +539,6 @@ func (v Verdict) unreadChange() string {
 		}
 	}
 	return ""
-}
-
-// matchGroup is match of the first finding of group it holds for, by its
-// text if any holds so, else by its words.
-func matchGroup(group []Finding, match func(Finding) (string, string)) (id, how string) {
-	for _, f := range group {
-		if i, m := match(f); m == MatchText {
-			return i, m
-		} else if m != "" && how == "" {
-			id, how = i, m
-		}
-	}
-	return id, how
 }
 
 // matchAcceptedGroup is matchAccepted for the findings of a merged group:

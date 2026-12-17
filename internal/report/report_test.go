@@ -1411,6 +1411,11 @@ func TestReviewJSONListsTheReviewersOfAMergedFinding(t *testing.T) {
 				Reviewer  string   `json:"reviewer"`
 				Reviewers []string `json:"reviewers"`
 				Priority  string   `json:"priority"`
+				Also      []struct {
+					Reviewer string `json:"reviewer"`
+					Title    string `json:"title"`
+					Message  string `json:"message"`
+				} `json:"alsoReported"`
 			} `json:"findings"`
 		} `json:"review"`
 	}
@@ -1418,7 +1423,9 @@ func TestReviewJSONListsTheReviewersOfAMergedFinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	findings := got.Review.Findings
-	if got.Summary.ReviewFindings != 1 || len(findings) != 1 || findings[0].Reviewer != "1-terra" || !reflect.DeepEqual(findings[0].Reviewers, []string{"1-terra", "2-sol"}) || findings[0].Priority != "P1" || !review.IsFindingID(findings[0].ID) {
+	if got.Summary.ReviewFindings != 1 || len(findings) != 1 || findings[0].Reviewer != "1-terra" || !reflect.DeepEqual(findings[0].Reviewers, []string{"1-terra", "2-sol"}) || findings[0].Priority != "P1" || !review.IsFindingID(findings[0].ID) ||
+		len(findings[0].Also) != 1 || findings[0].Also[0].Reviewer != "2-sol" || findings[0].Also[0].Title != "Check the installed package's channel for updates" ||
+		!strings.HasPrefix(findings[0].Also[0].Message, "When the npm package is published") {
 		t.Fatalf("%s", data)
 	}
 }
@@ -1427,7 +1434,8 @@ func TestReviewSARIFListsTheReviewersOfAMergedFinding(t *testing.T) {
 	run := sarifLogWithReview(Options{Review: samePointTwice()}, sarifRun{}).Runs
 	results := run[len(run)-1].Results
 	if len(results) != 1 || results[0].RuleID != "1-terra" || results[0].Level != "error" ||
-		!reflect.DeepEqual(results[0].Properties["slopcop.reviewers"], []string{"1-terra", "2-sol"}) {
+		!reflect.DeepEqual(results[0].Properties["slopcop.reviewers"], []string{"1-terra", "2-sol"}) ||
+		!strings.Contains(results[0].Message.Text, "\n\nAlso reported by 2-sol: Check the installed package's channel for updates\nWhen the npm package") {
 		t.Fatalf("%+v", results)
 	}
 }
@@ -1435,7 +1443,7 @@ func TestReviewSARIFListsTheReviewersOfAMergedFinding(t *testing.T) {
 func TestReviewHumanListsTheReviewersOfAMergedFinding(t *testing.T) {
 	var out bytes.Buffer
 	writeReviewHuman(&out, *samePointTwice())
-	if !strings.Contains(out.String(), "  1 finding reported\n") || !strings.Contains(out.String(), "[P1] setup.sh:40-42 npm can publish a newer version than the latest GitHub release (1-terra, 2-sol)\n") {
+	if !strings.Contains(out.String(), "  1 finding reported\n") || !strings.Contains(out.String(), "[P1] setup.sh:40-42 npm can publish a newer version than the latest GitHub release (1-terra, 2-sol)\n      also 2-sol: [P1] Check the installed package's channel for updates (rv-") {
 		t.Fatalf("%q", out.String())
 	}
 }

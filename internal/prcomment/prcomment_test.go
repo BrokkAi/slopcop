@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/BrokkAi/slopcop/internal/review"
 	"github.com/BrokkAi/slopcop/internal/service"
 )
 
@@ -530,5 +531,35 @@ func TestAMergedReviewFindingNamesEveryReviewer(t *testing.T) {
 	all := items(r)
 	if len(all) != 1 || !reflect.DeepEqual(all[0].reviewers, []string{"1-sol", "2-terra"}) {
 		t.Fatalf("items = %+v", all)
+	}
+}
+
+func TestAMergedReviewFindingShowsEveryReviewersWords(t *testing.T) {
+	it := item{kind: reviewKind, reviewers: []string{"1-terra", "2-sol"}, review: review.Finding{
+		ID: "rv-0123456789ab", Reviewer: "1-terra", Title: "Determine status from the installed plugin", Message: "A plugin missing from the catalog raises KeyError.",
+		AlsoReported: []review.ReviewerFinding{{Reviewer: "2-sol", ID: "rv-ba9876543210", Title: "Missing catalog key empties <the> updater", Message: "Ping @someone: the list is empty."}},
+	}}
+	got := it.detail()
+	want := "`2-sol` also reported: **Missing catalog key empties &lt;the&gt; updater** Ping @​someone: the list is empty.\n\n<sub>From the local LLM review"
+	if !strings.Contains(got, want) || !strings.HasPrefix(got, "A plugin missing from the catalog raises KeyError.\n\n") {
+		t.Fatalf("detail = %q", got)
+	}
+}
+
+func TestAMergedReviewFindingIsCommentedUntilEachOfItsIDsIs(t *testing.T) {
+	it := item{key: "rv-000000000001", kind: reviewKind, merged: []string{"rv-000000000002"}}
+	if keys := markedKeys(it.inlineBody()); len(keys) != 2 || keys[0] != "rv-000000000001" || keys[1] != "rv-000000000002" {
+		t.Fatalf("markers = %v", keys)
+	}
+	// An earlier comment of the first reviewer's finding alone does not cover
+	// a later review that merged another reviewer's into it.
+	if it.commentedIn(map[string]bool{"rv-000000000001": true}) {
+		t.Fatal("a comment of one id covers the merged finding")
+	}
+	if !it.commentedIn(map[string]bool{"rv-000000000001": true, "rv-000000000002": true}) {
+		t.Fatal("comments of every id do not cover the merged finding")
+	}
+	if (item{key: "rv-000000000001"}).commentedIn(map[string]bool{"rv-000000000001": true}) != true {
+		t.Fatal("a finding of one reviewer is not covered by its comment")
 	}
 }
