@@ -164,7 +164,11 @@ func healthMessage(note *report.Health) string {
 			reasons = append(reasons, strings.Join(metrics, ", ")+" against its baseline")
 		}
 		if note.StateBasis == service.HealthBasisAbsolute || note.StateBasis == service.HealthBasisBoth {
-			if floor := floorReason(note.Floor, note.State); floor != "" {
+			floorBand := note.State
+			if note.Floor != nil && note.Floor.Band != "" {
+				floorBand = note.Floor.Band
+			}
+			if floor := floorReason(note.Floor, floorBand); floor != "" {
 				reasons = append(reasons, floor)
 			}
 		}
