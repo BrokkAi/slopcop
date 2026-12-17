@@ -57,6 +57,29 @@ func reviewRepoWith(t *testing.T, content string) (string, Capture, *Store) {
 func fakeAdapter(mode, model, trace string) []string {
 	return []string{os.Args[0], "-test.run=^TestFakeAgent$", "--", "--fake-mode=" + mode, "--fake-model=" + model, "--fake-trace=" + trace}
 }
+
+// A dsh turn that fails after a finished model call still reports the tokens
+// that call used, from the session dsh saved, and marks the figure partial.
+func TestFailedDSHTurnReportsSavedUsage(t *testing.T) {
+	// Each attempt saves in its own data directory, not one a developer set.
+	t.Setenv("DSH_ACP_DATA_DIR", "")
+	root, c, store := reviewRepo(t)
+	o := Options{Root: root, Settings: Settings{Reviewers: []Family{Flash}, MinCompleted: 1, Adapters: map[string][]string{"dsh": fakeAdapter("dsh-fail-after-call", "deepseek-flash", "")}}}
+	v := Run(context.Background(), store, c, o)
+	if len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusFailed {
+		t.Fatalf("%+v", v)
+	}
+	u := v.Reviewers[0].Usage
+	if u == nil || u.Prompts == 0 {
+		t.Fatalf("usage %+v", u)
+	}
+	n := int64(u.Prompts)
+	// dsh counts cache hits in its prompt tokens; the report keeps them apart.
+	if u.Unreported != 0 || !u.Partial || u.InputTokens != 200*n || u.CachedReadTokens != 800*n || u.OutputTokens != 50*n {
+		t.Fatalf("usage %+v", *u)
+	}
+}
+
 func TestConfiguredReviewersNoFallback(t *testing.T) {
 	root, c, store := reviewRepo(t)
 	trace := filepath.Join(t.TempDir(), "trace")
