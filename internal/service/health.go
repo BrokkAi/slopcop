@@ -23,6 +23,17 @@ const (
 	HealthRefactor = "refactor"
 )
 
+// What put a repository in its band, as Health.StateBasis names it.
+const (
+	// HealthBasisRelative: a metric is past a band above its baseline.
+	HealthBasisRelative = "relative"
+	// HealthBasisAbsolute: the complexity over the limit per measured file
+	// is past a fixed floor, whatever the baseline says.
+	HealthBasisAbsolute = "absolute"
+	// HealthBasisBoth: both of the above.
+	HealthBasisBoth = "both"
+)
+
 // Health is the GET /v1/repositories/{id}/health body: a repository's code
 // health, measured on its default branch once a day, each metric against
 // the repository's own baseline. Fields this version does not know are kept
@@ -36,6 +47,13 @@ type Health struct {
 	BaselineSnapshots       int  `json:"baselineSnapshots"`
 	BaselineSnapshotsNeeded int  `json:"baselineSnapshotsNeeded"`
 	GatheringHistory        bool `json:"gatheringHistory"`
+	// StateBasis says what put the repository in its watch or refactor
+	// band: relative, absolute or both. Empty from a service that does not
+	// send it, which judged by the baseline alone.
+	StateBasis string `json:"stateBasis,omitempty"`
+	// Floor is the fixed threshold that applies whatever the baseline
+	// says, absent from a service that does not send it.
+	Floor *HealthFloor `json:"floor,omitempty"`
 	// Latest is the newest measurement, absent before the first.
 	Latest   *HealthLatest   `json:"latest,omitempty"`
 	Metrics  []HealthMetric  `json:"metrics"`
@@ -56,6 +74,17 @@ type HealthRepository struct {
 type HealthBands struct {
 	WatchPct    float64 `json:"watchPct"`
 	RefactorPct float64 `json:"refactorPct"`
+}
+
+// HealthFloor is the fixed threshold under the baseline-relative bands: a
+// repository with ComplexityPerFile points of complexity over the limit per
+// measured file at or above WatchAt is in its watch band, and at or above
+// RefactorAt in its refactor band. Band is the band the floor alone gives.
+type HealthFloor struct {
+	Band              string  `json:"band,omitempty"`
+	ComplexityPerFile float64 `json:"complexityPerFile"`
+	WatchAt           float64 `json:"watchAt"`
+	RefactorAt        float64 `json:"refactorAt"`
 }
 
 // HealthLatest is the newest measurement.

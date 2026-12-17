@@ -210,22 +210,29 @@ files that depend on it, in percent), the same for the files that change most,
 the modules in dependency cycles, and the functions over the complexity limit. Each is compared with the
 median of the repository's first 14 measurements, its baseline. A metric 15%
 or more above its baseline is in the `watch` band, and 30% or more in the
-`refactor` band. The state is:
+`refactor` band. A fixed floor applies as well, whatever the baseline says,
+even while it is still forming: enough complexity over the limit per measured
+file puts the repository in its `watch` or `refactor` band on its own. The
+`Floor` line shows the repository's reading and both thresholds, and the
+`State` line says whether the baseline, the floor or both put it in its band.
+The state is:
 
 | State | Meaning |
 | --- | --- |
 | `not_measured` | no measurement yet; the default branch is measured once a day where the workspace has code health switched on |
 | `not_supported` | too little production code to measure: the repository has fewer than 10 source files that are not tests, examples or dependencies |
-| `baseline` | measured, with fewer measurements than the baseline needs; no metric has a band yet |
-| `ok` | no metric is 15% or more above its baseline |
-| `watch`, `refactor` | the highest band of any metric |
+| `baseline` | measured, with fewer measurements than the baseline needs, and under the floor; no metric has a band yet |
+| `ok` | no metric is 15% or more above its baseline, and the repository is under the floor |
+| `watch`, `refactor` | the highest band any metric or the floor gives |
 
 Hotspots are ranked by how often a file changed in the last 90 days, how many
 files depend on it, and how far its functions are over the complexity limit,
 highest first. File paths are printed with control characters replaced. `human` lists the first ten; `json` prints the service's whole
 answer: `repository` (`id`, `provider`, `fullName`), `state`, `bands`
 (`watchPct`, `refactorPct`), `baselineSnapshots`, `baselineSnapshotsNeeded`,
-`gatheringHistory`, `latest` (`day`, `commitSha`, `coverage`, ...), `metrics`
+`gatheringHistory`, `stateBasis` (`relative`, `absolute` or `both`: what put
+the repository in its band), `floor` (`band`, `complexityPerFile`, `watchAt`,
+`refactorAt`), `latest` (`day`, `commitSha`, `coverage`, ...), `metrics`
 (each `key`, `latest`, `baseline`, `changePct`, `band`), `series`, and
 `hotspots` (each `path`, `churn`, `dependents`, `functionsOverThreshold`,
 `complexityOverThreshold`, `score`). File paths come from the repository: read

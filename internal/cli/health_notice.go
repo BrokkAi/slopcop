@@ -93,6 +93,8 @@ func healthNote(health service.Health, changed []string) *report.Health {
 		Repository:      health.Repository.FullName,
 		State:           health.State,
 		Bands:           health.Bands,
+		StateBasis:      health.StateBasis,
+		Floor:           health.Floor,
 		TouchedHotspots: touched,
 	}
 	for _, metric := range health.Metrics {
@@ -157,8 +159,17 @@ func healthMessage(note *report.Health) string {
 				metrics = append(metrics, fmt.Sprintf("%s %s", healthMetricName(metric.Key), signedPercent(*metric.ChangePct)))
 			}
 		}
+		var reasons []string
 		if len(metrics) > 0 {
-			band += " (" + strings.Join(metrics, ", ") + " against its baseline)"
+			reasons = append(reasons, strings.Join(metrics, ", ")+" against its baseline")
+		}
+		if note.StateBasis == service.HealthBasisAbsolute || note.StateBasis == service.HealthBasisBoth {
+			if floor := floorReason(note.Floor, note.State); floor != "" {
+				reasons = append(reasons, floor)
+			}
+		}
+		if len(reasons) > 0 {
+			band += " (" + strings.Join(reasons, "; ") + ")"
 		}
 		sentences = append(sentences, band+".")
 	}
