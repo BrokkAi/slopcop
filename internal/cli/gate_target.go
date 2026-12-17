@@ -538,11 +538,12 @@ func (e *targetEval) readFlow(src string, dirs []string) (bool, flow) {
 		})
 	}
 	f := e.stmts(stmts, dirs)
-	if e.writes && e.runner && slices.ContainsFunc(e.bodies, namesPush) {
+	if e.writes && e.runner && slices.ContainsFunc(e.bodies, namesPush) && carriedReaches(src) {
 		// A heredoc that names a push may be written to a file that a
 		// command not known to read only text then runs (awk
-		// '{system($0)}' file, make -f file). Its bodies are read for
-		// the repositories it may push.
+		// '{system($0)}' file, make -f file), unless the line shows it
+		// reaches none (see scanCarried). Its bodies are read for the
+		// repositories it may push.
 		e.unsure = unsureShell
 		e.readCode(e.bodies, union(dirs, f.any))
 	}
@@ -1635,10 +1636,11 @@ func writesNone(cmd *shellCmd) bool {
 		return gitWritesNone(cmd.args())
 	case name == "gh":
 		// An alias may run shell code (gh alias set --shell); one cannot
-		// shadow a builtin.
+		// shadow a builtin. An expansion before the subcommand may make it
+		// another; one after it is only an argument (--body "$(cat x)").
 		args := cmd.args().vals
 		i := slices.IndexFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") })
-		return i >= 0 && ghQuiet[args[i]] && !slices.ContainsFunc(cmd.dyn, func(d bool) bool { return d })
+		return i >= 0 && ghQuiet[args[i]] && !slices.Contains(cmd.dyn[:i+2], true)
 	case plainReaders[name], shellMoves[name], quietCommands[name], shells[name], interpreter(name):
 		return true
 	}

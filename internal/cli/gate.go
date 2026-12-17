@@ -43,7 +43,8 @@ var ghPRCreate = regexp.MustCompile(`\bgh\b[^\n;&|]*\bpr\s+create\b`)
 // script), a heredoc body that is only data, a comment. Code the line runs
 // does: bash -c and eval code, a heredoc fed to a shell, a command
 // substitution, a pipe into a shell, and interpreter code that spawns a
-// process and names git push.
+// process and names git push. So does text a command writes to a file that
+// another command on the line may run (see scanCarried).
 func pushCommand(command string) bool {
 	return pushIn(command, 0)
 }
@@ -55,6 +56,13 @@ func namesPush(text string) bool {
 
 // pushIn is pushCommand for a command line or code a shell in one runs.
 func pushIn(command string, depth int) bool {
+	return pushScan(command, depth, true)
+}
+
+// pushScan is pushIn. Without carried, it leaves out the pushes found only
+// in text one command writes to a file and another may run, so that the gate
+// can say that is why it read a line as a push (see carriedHint).
+func pushScan(command string, depth int, carried bool) bool {
 	if depth > 8 {
 		return namesPush(command)
 	}
@@ -68,8 +76,22 @@ func pushIn(command string, depth int) bool {
 	// quiet says every command so far only reads its words as text: an
 	// inert command, or interpreter code that starts no process. Quoted
 	// text is skipped only on a quiet line; anywhere else a command could
-	// run what another one wrote or printed, so the line is matched whole.
+	// run what another one wrote, so the line is read for where the text
+	// that names a push goes.
 	quiet := true
+	// reach reports whether such text may reach a command that could run
+	// it: sink, or any command that is not quiet.
+	var scan *carriedScan
+	reach := func(sink *shellCmd) bool {
+		if !carried {
+			return false
+		}
+		if scan == nil {
+			scan = scanCarried(command)
+		}
+		_, ok := scan.reaches(sink)
+		return ok
+	}
 	// assigned says the line sets a variable on its own, and unread that the
 	// subcommand of a git or gh command is in an expansion, which that
 	// variable may make a push: O=--no-pager; git $O push.
@@ -97,7 +119,7 @@ func pushIn(command string, depth int) bool {
 			text = cmd.raw + "\n" + body
 		}
 		if gitPush.MatchString(text) || ghPRCreate.MatchString(text) || quotedPush(cmd) ||
-			pushRuns(cmd, body, command, depth) {
+			pushRuns(cmd, body, command, depth, carried, reach) {
 			return true
 		}
 		// A command that may run what a pipe carries (sed -n e, awk)
@@ -109,7 +131,10 @@ func pushIn(command string, depth int) bool {
 		assigned = assigned || len(cmd.words) == 0 && len(cmd.assigns) > 0
 		unread = unread || unreadSubcommand(cmd)
 	}
-	return (!quiet || assigned && unread) && pipedPush.MatchString(command)
+	if !pipedPush.MatchString(command) {
+		return false
+	}
+	return assigned && unread || !quiet && reach(nil)
 }
 
 // quietCommand reports whether a command only reads its words and stdin as
@@ -356,15 +381,16 @@ func (c *shellCmd) runner() string {
 // pushRuns reports whether one command runs code that pushes: a shell's -c
 // code, heredoc or eval arguments, a shell reading a pipe from a line that
 // names a push, or interpreter code that spawns git push. line is the whole
-// command line.
-func pushRuns(cmd *shellCmd, body, line string, depth int) bool {
+// command line, and reach reports whether text on it that names a push may
+// reach a command that runs a file (see pushScan).
+func pushRuns(cmd *shellCmd, body, line string, depth int, carried bool, reach func(*shellCmd) bool) bool {
 	if len(cmd.words) == 0 || cmd.words[0] == "" {
 		return false
 	}
 	if cmd.words[0] == "source" || cmd.words[0] == "." {
 		// source runs a file, stdin included, as shell code, and the
 		// file may be one the line wrote.
-		return pipedPush.MatchString(cmd.raw+"\n"+body) || pipedPush.MatchString(line)
+		return pipedPush.MatchString(cmd.raw+"\n"+body) || pipedPush.MatchString(line) && reach(cmd)
 	}
 	args := cmd.args()
 	name := cmd.name()
@@ -383,29 +409,29 @@ func pushRuns(cmd *shellCmd, body, line string, depth int) bool {
 	raw := pipedPush.MatchString
 	switch {
 	case name == "eval":
-		return pushIn(strings.Join(args.vals, " "), depth+1)
+		return pushScan(strings.Join(args.vals, " "), depth+1, carried)
 	case shells[name]:
 		code, _, inline, script, _ := codeArgs(args, shellCodeOption, "oO", map[string]bool{"--rcfile": true, "--init-file": true}, false)
 		if inline {
 			// The code may run its stdin: a pipe, or a here-string or
 			// heredoc in body.
-			return pushIn(code, depth+1) || cmd.pipe && raw(line) || raw(body)
+			return pushScan(code, depth+1, carried) || cmd.pipe && raw(line) || raw(body)
 		}
 		for _, code := range append(slices.Clone(cmd.heredocs), cmd.hereStrings...) {
-			if pushIn(code, depth+1) {
+			if pushScan(code, depth+1, carried) {
 				return true
 			}
 		}
 		// A script file may be one the line wrote: printf ... > x.sh; sh
 		// x.sh. The shell expands an unquoted heredoc before the code
 		// runs, so $(printf 'git push') in it is code too.
-		return (cmd.pipe || script || cmd.heredocExpands) && raw(line)
+		return (cmd.pipe || cmd.heredocExpands) && raw(line) || script && raw(line) && reach(cmd)
 	case interpreter(name):
 		// The whole command, not only the -c value, so glued code such
 		// as -c"..." counts too.
 		code := interpreterText(cmd, body)
 		_, _, _, script, _ := codeArgs(args, interpreterCodeOption(name), interpreterValueShort(name), interpreterValueLong, true)
-		if script && (raw(line) || interpreterPush.MatchString(line)) && writtenScriptRuns(name, args, line, cmd.at) {
+		if script && (raw(line) || interpreterPush.MatchString(line)) && writtenScriptRuns(name, args, line, cmd.at) && reach(cmd) {
 			// A script file may be one the line wrote, with a push as a
 			// command string or a list of arguments.
 			return true
@@ -1209,6 +1235,24 @@ func gateDecision(hook string, input gateInput) error {
 	default:
 		return nil
 	}
+	err := gatePush(hook, input, shape, why)
+	if err != nil && shellTools[input.ToolName] {
+		// A line read as a push only for text it carries may push
+		// nothing: the reason says so first, and how to run it (#414).
+		if hint := carriedHint(input.ToolInput.Command); hint != "" {
+			const blocked = "slopcop: push blocked: "
+			if rest, ok := strings.CutPrefix(err.Error(), blocked); ok {
+				return fmt.Errorf("%s%s. If it does push: %s", blocked, hint, rest)
+			}
+			return fmt.Errorf("%w (%s)", err, hint)
+		}
+	}
+	return err
+}
+
+// gatePush judges a call that pushes: a shell command line pushCommand read
+// as a push, with what overrideBeforePush made of it, or a GitHub MCP tool.
+func gatePush(hook string, input gateInput, shape overrideShape, why string) error {
 	if input.CWD == "" {
 		return fmt.Errorf("slopcop: %s hook input is missing cwd", hook)
 	}

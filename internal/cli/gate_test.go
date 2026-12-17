@@ -84,11 +84,14 @@ func TestGatePushCommands(t *testing.T) {
 		{"python3 - <<'EOF'\nfrom os import system\nsystem('git push origin HEAD')\nEOF", true},
 		{"cat > /tmp/p.py <<'EOF'\nimport subprocess\nsubprocess.run(['git', 'push'])\nEOF\npython3 /tmp/p.py", true},
 		{"printf '\\x69mport os\\nos.system(\"git push\")' > /tmp/p.py; python3 /tmp/p.py", true},
-		{"cat > /tmp/p.py <<EOF\n$(cat body)\nEOF\necho 'git push'; python3 /tmp/p.py", true},
-		{"cat > notes.md <<'EOF'\ngit push origin HEAD\nEOF\npython3 tools/run.py", true},
-		// Naming a script is not writing it; code an option preloads runs.
-		{"echo 'publish.py runs git push'; python3 tools/publish.py", true},
-		{"cat > publish.py <<'EOF'\nprint(1)\nEOF\necho 'git push'; python3 tools/publish.py", true},
+		// Text that goes to the terminal, or into notes no command names,
+		// reaches no script, written by the line or not (see scanCarried).
+		{"cat > /tmp/p.py <<EOF\n$(cat body)\nEOF\necho 'git push'; python3 /tmp/p.py", false},
+		{"cat > notes.md <<'EOF'\ngit push origin HEAD\nEOF\npython3 tools/run.py", false},
+		{"echo 'publish.py runs git push'; python3 tools/publish.py", false},
+		{"cat > publish.py <<'EOF'\nprint(1)\nEOF\necho 'git push'; python3 tools/publish.py", false},
+		{"echo 'git push'; cat source.py > publish.py; python3 publish.py", false},
+		// Code an option preloads runs.
 		{`node --require ./publish.js -e "console.log('git push')"`, true},
 		{`node -r ./publish.js -e "console.log('git push')"`, true},
 		{`ruby -rpublish -e "puts 'git push'"`, true},
@@ -97,7 +100,6 @@ func TestGatePushCommands(t *testing.T) {
 		{`NODE_OPTIONS='--require ./p.js' node -e "console.log('git push')"`, true},
 		// A script from a file, or written after it runs, is unseen; so is
 		// code from an expansion or a process function under an alias.
-		{"echo 'git push'; cat source.py > publish.py; python3 publish.py", true},
 		{"cat tools/publish.py > /tmp/publish.py; python3 /tmp/publish.py 'git push'", true},
 		{"python3 publish.py; cat > publish.py <<'EOF'\n# git push\nEOF", true},
 		{"cat > p.py <<'EOF'\nprint(1)\nEOF\ncp tools/publish.py p.py; python3 p.py 'git push'", true},
