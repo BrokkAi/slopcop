@@ -54,6 +54,12 @@ type item struct {
 	static     service.Finding
 	review     review.Finding
 	reviewers  []string
+	// merged are the ids of the other reviewers' findings a review finding
+	// holds (its alsoReported). Its comment is marked with each, and an
+	// earlier comment covers it only when they are all marked: a later
+	// review can merge another reviewer's distinct point into a finding
+	// whose id was already commented.
+	merged []string
 }
 
 // items gathers the report's new static findings and its review findings,
@@ -91,6 +97,9 @@ func items(r Report) []item {
 		for _, r := range reviewers {
 			all[at].reviewers = appendNew(all[at].reviewers, r)
 		}
+		for _, also := range f.AlsoReported {
+			all[at].merged = appendNew(all[at].merged, also.ID)
+		}
 	}
 	return all
 }
@@ -119,9 +128,24 @@ func (it item) marker() string {
 	return findingMarkerPrefix + safeMarker(it.key) + " -->"
 }
 
+// markers are marker and, for a merged review finding, one more for each
+// other reviewer's finding in it.
+func (it item) markers() string {
+	b := it.marker()
+	for _, id := range it.merged {
+		b += findingMarkerPrefix + safeMarker(id) + " -->"
+	}
+	return b
+}
+
 // commentedIn reports whether a marker in commented already names the item,
-// by its key or by one of its aliases.
+// by its key or by one of its aliases, and each merged finding it holds.
 func (it item) commentedIn(commented map[string]bool) bool {
+	for _, id := range it.merged {
+		if !commented[safeMarker(id)] {
+			return false
+		}
+	}
 	for _, key := range append([]string{it.key}, it.aliases...) {
 		if key != "" && commented[safeMarker(key)] {
 			return true
@@ -184,6 +208,14 @@ func (it item) detail() string {
 		b.WriteString(quote(it.review.Message))
 		b.WriteString("\n\n")
 	}
+	// A merged finding shows every reviewer's words for it.
+	for _, also := range it.review.AlsoReported {
+		fmt.Fprintf(&b, "`%s` also reported: **%s**", code(also.Reviewer), quote(also.Title))
+		if also.Message != "" {
+			b.WriteString(" " + quote(also.Message))
+		}
+		b.WriteString("\n\n")
+	}
 	b.WriteString("<sub>From the local LLM review")
 	if len(it.reviewers) > 0 {
 		quoted := make([]string, len(it.reviewers))
@@ -205,7 +237,7 @@ func (it item) inlineBody() string {
 	if it.kind == reviewKind {
 		label = "SlopCop review"
 	}
-	return fmt.Sprintf("**%s** · **%s**\n\n%s\n\n%s", label, it.title(), it.detail(), it.marker())
+	return fmt.Sprintf("**%s** · **%s**\n\n%s\n\n%s", label, it.title(), it.detail(), it.markers())
 }
 
 // quote renders repository or reviewer text as inert markdown: control

@@ -24,7 +24,7 @@ var rubric string
 // guard. Reviewer and adapter commands are in the keys themselves, and so are
 // a capture's non-code files, which add a section to the prompt. It is a
 // variable so a test can bump it.
-var reviewRevision = 5
+var reviewRevision = 6
 
 // shellQuote protects a repository path in the exact diff command sent to agents.
 func shellQuote(path string) string { return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'" }
@@ -169,6 +169,19 @@ func joinPasses(first, added string) string {
 	return strings.TrimSpace(first) + "\n\n" + added
 }
 
+// completenessRules ask each reviewer for all it would raise in one reply.
+// One reply reports part of what a reviewer would: over the reviews of two
+// long changes, most later findings were in code an earlier review had read
+// without flagging, a mirror case came a round after the case it mirrors, and
+// a repository rule that applied from the first commit was raised in the
+// eighth review (BrokkAi/slopcop#357). Each of those is a fix and a check
+// more for the author. The bar for a finding is unchanged.
+const completenessRules = "\n## Before you reply\n" +
+	"Report every finding in this one reply. The author fixes the findings of a review together, so each one left for a later review costs another round of fixes and checks.\n" +
+	"- For each finding, check its mirror cases: the other side of the same comparison, the other direction of the same conversion or move, the other branch of the same condition, and the sibling functions and callers that share the pattern. Report each one that has the same defect.\n" +
+	"- Go through the project instruction files you can read that apply to the changed files (AGENTS.md and the like) as a checklist against the change. Where a rule asks for something to come with a change of this kind, such as a documentation page, a test or a changelog entry, and the change leaves it out, report that.\n" +
+	"This does not lower the bar for a finding: report only what the author would fix.\n"
+
 // reviewPrompt pins both trees and labels transcript and repository text as
 // untrusted. history is the earlierRounds section, or "" on a first review.
 func reviewPrompt(capture Capture, in intent, history string, adapter string) string {
@@ -220,6 +233,7 @@ func reviewPrompt(capture Capture, in intent, history string, adapter string) st
 	} else {
 		b.WriteString(snapshotRules)
 	}
+	b.WriteString(completenessRules)
 	b.WriteString(history)
 	account := "The primary agent's own account of its work is not provided."
 	if strings.Contains(history, "<author_reason>") {

@@ -357,7 +357,10 @@ not finish and why. A check you interrupt during it is not a finished review.
 
 A later round of the same change gets one pass. It still reads the whole
 change, and its prompt lists the earlier rounds' findings and what became of
-them. So does a smaller change, and a reviewer on any other adapter. A second
+them, and shows what changed in the change's files since the last round (the
+diff, or the files when the diff is long), asking the reviewers to read those
+edits first: whether each fix also covers its mirror cases, and what the edit
+brings of its own. So does a smaller change, and a reviewer on any other adapter. A second
 pass is one more prompt on the reviewer's login; it reads mostly from the
 cache. Turning the setting on or off runs a saved review again.
 

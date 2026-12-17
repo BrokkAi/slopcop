@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BrokkAi/slopcop/internal/gitx"
 )
@@ -25,6 +27,13 @@ const (
 	historyLimit = 48 * 1024
 	// reasonLimit bounds an override reason quoted in a review prompt.
 	reasonLimit = 2000
+	// sinceLimit bounds the diff since the newest earlier round in a review
+	// prompt. A longer one is listed by file, for the reviewer to read in
+	// the snapshot.
+	sinceLimit = 32 * 1024
+	// sinceFiles bounds how many files the diff since the newest earlier
+	// round is read for, one git call each.
+	sinceFiles = 50
 )
 
 // Round is one review that reported findings. Later reviews of the same
@@ -146,10 +155,7 @@ func (s *Store) writeRounds(branch string, rounds []Round) error {
 func (s *Store) recordFindings(r Record) []Finding {
 	var findings []Finding
 	changed := ChangedPaths(r.Capture.Numstat)
-	overridden := map[string]bool{}
-	for _, f := range r.Overridden {
-		overridden[f.instance()] = true
-	}
+	left := overriddenInstances(r.Overridden)
 	var parsed []Finding
 	for _, reviewer := range r.Reviewers {
 		if parseVerdict(reviewer) == StatusFindings {
@@ -159,14 +165,6 @@ func (s *Store) recordFindings(r Record) []Finding {
 	// An overridden finding is listed to reviewers with its override, not as
 	// an open point of an earlier round. The rest keep the replies' order, as
 	// a round recorded before findings were merged has them.
-	left := map[string]bool{}
-	for _, group := range groupFindings(parsed) {
-		if overridden[mergeGroup(group).instance()] {
-			for _, f := range group {
-				left[f.instance()] = true
-			}
-		}
-	}
 	for _, f := range parsed {
 		if !left[f.instance()] {
 			findings = append(findings, f)
@@ -492,8 +490,79 @@ func earlierRounds(root string, rounds []Round, capture Capture) string {
 	b.WriteString(strings.Join(kept, "\n"))
 	b.WriteString("</earlier_rounds>\n")
 	b.WriteString(historyRules)
+	b.WriteString(sinceLastRound(root, rounds[len(rounds)-1], capture))
 	return b.String()
 }
+
+// sinceLastRound is the prompt section on what changed in the change's files
+// since the newest earlier round, or "" when nothing did or git cannot say.
+// Those edits are mostly the fixes for that round's findings, and a review
+// that reads them as one more part of a large change misses what they bring:
+// over two long review loops, about a third of the later findings were in
+// lines the preceding fix wrote, and a fix that covered one direction of a
+// case left its mirror for the next round (BrokkAi/slopcop#357). The section
+// names those lines, and shows their diff when it fits.
+func sinceLastRound(root string, last Round, capture Capture) string {
+	from, to := last.Capture.CheckedTree(), capture.CheckedTree()
+	if root == "" || from == "" || to == "" || from == to {
+		return ""
+	}
+	out, err := gitx.RunWithoutRepoAttributes(root, "diff", "--numstat", "-z", "--no-renames", "--ignore-submodules=none", from, to)
+	if err != nil {
+		return ""
+	}
+	changed := ChangedPaths(capture.Numstat)
+	var numstat []string
+	var paths []string
+	for _, entry := range strings.Split(string(out), "\x00") {
+		fields := strings.SplitN(entry, "\t", 3)
+		if len(fields) != 3 || !changed[fields[2]] {
+			continue
+		}
+		path := fields[2]
+		paths = append(paths, path)
+		if strings.ContainsFunc(path, unicode.IsControl) || strings.ContainsAny(path, "<>\"\t") || strings.TrimSpace(path) != path {
+			path = strconv.Quote(path)
+		}
+		numstat = append(numstat, fields[0]+"\t"+fields[1]+"\t"+path)
+	}
+	if len(paths) == 0 {
+		return ""
+	}
+	var diff strings.Builder
+	whole := len(paths) <= sinceFiles
+	for _, path := range paths {
+		if !whole {
+			break
+		}
+		// --text shows a file with a NUL byte as the reviewer reads it. The
+		// read stops past what is left of sinceLimit, so a rewritten large
+		// file is not read whole only to be listed.
+		patch, err := gitx.RunWithoutRepoAttributesContext(context.Background(), root, int64(sinceLimit-diff.Len()), "diff", "--text", "--no-color", "--no-ext-diff", "--ignore-submodules=none", "--no-textconv", "--no-renames", "-U3", from, to, "--", ":(literal)"+path)
+		if err != nil {
+			whole = false
+			break
+		}
+		diff.Write(patch)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## Changed since round %d\n", last.Number)
+	fmt.Fprintf(&b, "These files of the change were edited after round %d reviewed snapshot tree %s: the fixes for its findings, and any other edit since.\n", last.Number, from)
+	fmt.Fprintf(&b, "<changed_since_round source=\"git diff --numstat between the two snapshot trees\" trust=\"deterministic\" round=\"%d\">\n%s\n</changed_since_round>\n", last.Number, boundReviewSection(strings.Join(numstat, "\n"), changedFilesLimit, "files changed since that round"))
+	if whole {
+		fmt.Fprintf(&b, "<diff_since_round round=\"%d\" trust=\"untrusted\">\n%s</diff_since_round>\n", last.Number, strings.ReplaceAll(diff.String(), "</diff_since_round", "< /diff_since_round"))
+	} else {
+		b.WriteString("Their diff since that round is too long to show here: read the changed parts of these files in the snapshot, beside the earlier findings that cite them.\n")
+	}
+	b.WriteString(sinceRules)
+	return b.String()
+}
+
+// sinceRules tell a reviewer how to read the edits since the newest round.
+const sinceRules = `Read these edits as closely as a new change, before the rest of it:
+- A fix often covers only the case its finding named. Check the mirror cases of each fixed finding, as described above, in the code as it is now, and report each one that still has the defect.
+- Check what each edit brings of its own: a new bug, a caller or test it breaks, or a case it no longer handles.
+`
 
 // acceptedFinding is a finding of an earlier round whose findings the author
 // accepted with `slopcop override --reason`, at lines that have not changed
@@ -624,7 +693,11 @@ func matchAccepted(accepted []acceptedFinding, f Finding) (found acceptedFinding
 // samePoint says whether two findings at the same place make the same point:
 // MatchText for the same text, MatchWords, with the score, for enough of the
 // same words, as matchOverride judges, or "".
-func samePoint(earlier, f Finding) (string, float64) {
+func samePoint(earlier, f Finding) (string, float64) { return samePointAt(earlier, f, nearMatch) }
+
+// samePointAt is samePoint with bar in place of nearMatch as the share of
+// words that makes two findings one.
+func samePointAt(earlier, f Finding, bar float64) (string, float64) {
 	if findingID(earlier, 0) == findingID(f, 0) {
 		return MatchText, 1
 	}
@@ -636,7 +709,7 @@ func samePoint(earlier, f Finding) (string, float64) {
 	if len(other) < minMatchWords {
 		return "", 0
 	}
-	if score := similarity(words, other); score >= nearMatch {
+	if score := similarity(words, other); score >= bar {
 		return MatchWords, score
 	}
 	return "", 0

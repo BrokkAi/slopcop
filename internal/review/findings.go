@@ -29,6 +29,11 @@ type Finding struct {
 	// findings as this one, with the first reviewer's text and the most
 	// urgent priority. It is empty for a finding one reviewer reported.
 	Reviewers []string `json:"reviewers,omitempty"`
+	// AlsoReported is, for a finding merged from several reviewers, each
+	// other reviewer's finding as it wrote it, in reviewer order. Two
+	// reviewers may word one bug differently, or, rarely, the merge may join
+	// two bugs at the same lines: their text is kept either way.
+	AlsoReported []ReviewerFinding `json:"alsoReported,omitempty"`
 	// Priority is the reviewer's tag, "P0" (most urgent) to "P3". It is
 	// empty when the reviewer did not tag the finding.
 	Priority string `json:"priority,omitempty"`
@@ -52,6 +57,18 @@ type Finding struct {
 	// a report, or part of the finding's id.
 	Category string `json:"-"`
 	API      string `json:"-"`
+}
+
+// ReviewerFinding is one reviewer's own finding within a merged Finding: the
+// file is the merged finding's.
+type ReviewerFinding struct {
+	Reviewer  string `json:"reviewer"`
+	ID        string `json:"id"`
+	Priority  string `json:"priority,omitempty"`
+	StartLine *int   `json:"startLine,omitempty"`
+	EndLine   *int   `json:"endLine,omitempty"`
+	Title     string `json:"title"`
+	Message   string `json:"message,omitempty"`
 }
 
 // FindingCategories is the closed list of category tags the rubric offers.
@@ -500,16 +517,13 @@ func (v Verdict) Findings() []Finding {
 }
 
 // openGroups are the groups of Findings, each with every reviewer's finding
-// in it as its reply has it.
+// in it as its reply has it: those of each group no override left out.
 func (v Verdict) openGroups() [][]Finding {
-	overridden := map[string]bool{}
-	for _, f := range v.Overridden {
-		overridden[f.instance()] = true
-	}
+	left := overriddenInstances(v.Overridden)
 	var open [][]Finding
 	for _, group := range groupFindings(v.parsed()) {
-		if !overridden[mergeGroup(group).instance()] {
-			open = append(open, group)
+		if rest := slices.DeleteFunc(slices.Clone(group), func(f Finding) bool { return left[f.instance()] }); len(rest) > 0 {
+			open = append(open, rest)
 		}
 	}
 	return open
@@ -518,6 +532,26 @@ func (v Verdict) openGroups() [][]Finding {
 // instance names one reported finding: two reviewers may give findings at
 // different places the same id, but one reply never repeats an id.
 func (f Finding) instance() string { return f.Reviewer + "\x00" + f.ID }
+
+// instances names every reviewer's finding that f, merged or not, holds.
+func (f Finding) instances() []string {
+	names := []string{f.instance()}
+	for _, also := range f.AlsoReported {
+		names = append(names, also.Reviewer+"\x00"+also.ID)
+	}
+	return names
+}
+
+// overriddenInstances names every reviewer's finding an override left out.
+func overriddenInstances(overridden []OverriddenFinding) map[string]bool {
+	left := map[string]bool{}
+	for _, o := range overridden {
+		for _, name := range o.instances() {
+			left[name] = true
+		}
+	}
+	return left
+}
 
 // reported is every finding the reviewers reported, overridden or not, with
 // those of different reviewers that make the same point merged.
@@ -543,13 +577,19 @@ func (v Verdict) parsed() []Finding {
 }
 
 // shownAs maps the instance of each finding a reviewer reported to the
-// finding the review shows for it: itself, or the merged finding of its group.
+// finding the review shows for it: itself, or the merged finding of its group,
+// or of the part of its group an override left out.
 func (v Verdict) shownAs() map[string]Finding {
 	shown := map[string]Finding{}
-	for _, group := range groupFindings(v.parsed()) {
+	for _, group := range v.openGroups() {
 		merged := mergeGroup(group)
 		for _, f := range group {
 			shown[f.instance()] = merged
+		}
+	}
+	for _, o := range v.Overridden {
+		for _, name := range o.instances() {
+			shown[name] = o.Finding
 		}
 	}
 	return shown
@@ -598,29 +638,35 @@ func joins(group []Finding, f Finding) (float64, bool) {
 
 // sameReviewPoint reports whether two findings of one review make the same
 // point, by the rule an override or an earlier round's finding is matched
-// with (samePoint), at a stricter place: the same file, at overlapping
-// lines. A finding without a file or lines, or a malformed one, is its own.
+// with (samePoint), at a stricter place and a lower bar: the same file, at
+// overlapping lines, with reviewMatch of their words in common. A finding
+// without a file or lines, or a malformed one, is its own.
 func sameReviewPoint(a, b Finding) (float64, bool) {
 	if a.Malformed || b.Malformed || a.Path == "" || !samePath(a.Path, b.Path) || !rangesWithin(a, b, 0) {
 		return 0, false
 	}
-	how, score := samePoint(a, b)
+	how, score := samePointAt(a, b, reviewMatch)
 	return score, how != ""
 }
 
 // mergeGroup is the one finding a review shows for a group: the first
 // reviewer's, with the most urgent priority of any, and, for a group of more
-// than one, every reviewer that raised it.
+// than one, every reviewer that raised it and the other reviewers' findings
+// as they wrote them.
 func mergeGroup(group []Finding) Finding {
 	merged := group[0]
 	if len(group) == 1 {
 		return merged
 	}
 	merged.Reviewers = nil
-	for _, f := range group {
+	merged.AlsoReported = nil
+	for i, f := range group {
 		merged.Reviewers = append(merged.Reviewers, f.Reviewer)
 		if moreUrgent(f.Priority, merged.Priority) {
 			merged.Priority = f.Priority
+		}
+		if i > 0 {
+			merged.AlsoReported = append(merged.AlsoReported, ReviewerFinding{Reviewer: f.Reviewer, ID: f.ID, Priority: f.Priority, StartLine: f.StartLine, EndLine: f.EndLine, Title: f.Title, Message: f.Message})
 		}
 	}
 	return merged

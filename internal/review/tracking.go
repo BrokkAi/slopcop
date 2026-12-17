@@ -184,7 +184,9 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 	changed := ChangedPaths(v.Capture.Numstat)
 	left := make(map[string]OverriddenFinding, len(v.Overridden))
 	for _, f := range v.Overridden {
-		left[f.instance()] = f
+		for _, name := range f.instances() {
+			left[name] = f
+		}
 	}
 	shown := v.shownAs()
 	for i, r := range v.Reviewers[:min(len(v.Reviewers), maxReportReviewers)] {

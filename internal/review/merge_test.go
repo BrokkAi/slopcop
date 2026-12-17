@@ -306,3 +306,91 @@ func TestARecordedRoundKeepsTheRepliesOrder(t *testing.T) {
 		t.Fatalf("order = %v", order)
 	}
 }
+
+// Two reviewers' words for one KeyError at the same line, which share fewer
+// than nearMatch of their words (BrokkAi/slopcop#404).
+const (
+	catalogTerra = "- [P2] Determine system-wide status from the installed plugin `plugin_updater.py:198`\n" +
+		"The updater looks up the plugin's name in the catalog to decide whether it is installed system-wide, so a plugin missing from the catalog raises a KeyError and the updater shows an empty list."
+	catalogSol = "- [P1] Missing catalog key empties the plugin updater `plugin_updater.py:198`\n" +
+		"When an installed plugin has no entry in the downloaded catalog, indexing the catalog by its name raises a KeyError, and the dialog catches it and lists no plugins at all."
+)
+
+func TestDifferentlyWordedRepeatsOfOneBugMergeAndKeepEachText(t *testing.T) {
+	terra, sol := parsedOne(t, "1-terra", catalogTerra), parsedOne(t, "2-sol", catalogSol)
+	score := similarity(contentWords(terra), contentWords(sol))
+	if score >= nearMatch || score < reviewMatch {
+		t.Fatalf("fixture scores %.2f, want between reviewMatch %.2f and nearMatch %.2f", score, reviewMatch, nearMatch)
+	}
+	findings := reviewOf([]string{"1-terra", "2-sol"}, catalogTerra, catalogSol).Findings()
+	if len(findings) != 1 {
+		t.Fatalf("findings = %s", describe(findings))
+	}
+	f := findings[0]
+	if f.ID != terra.ID || f.Title != terra.Title || f.Message != terra.Message || f.Priority != "P1" || !slices.Equal(f.Reviewers, []string{"1-terra", "2-sol"}) {
+		t.Fatalf("merged = %+v", f)
+	}
+	if len(f.AlsoReported) != 1 {
+		t.Fatalf("also reported = %+v", f.AlsoReported)
+	}
+	also := f.AlsoReported[0]
+	if also.Reviewer != "2-sol" || also.ID != sol.ID || also.Priority != "P1" || also.Title != sol.Title || also.Message != sol.Message ||
+		*also.StartLine != 198 || *also.EndLine != 198 {
+		t.Fatalf("also reported = %+v", also)
+	}
+	// A finding one reviewer reported lists no other.
+	if one := reviewOf([]string{"1-terra"}, catalogTerra).Findings(); len(one) != 1 || one[0].AlsoReported != nil {
+		t.Fatalf("one reviewer's finding = %+v", one)
+	}
+}
+
+func TestTheLowerReviewBarDoesNotMatchOverridesOrEarlierRounds(t *testing.T) {
+	terra, sol := parsedOne(t, "1-terra", catalogTerra), parsedOne(t, "2-sol", catalogSol)
+	if how, _ := samePoint(terra, sol); how != "" {
+		t.Fatalf("samePoint matched by %q below nearMatch: an override or earlier round would hide the other finding", how)
+	}
+	if _, ok := sameReviewPoint(terra, sol); !ok {
+		t.Fatal("sameReviewPoint did not match")
+	}
+}
+
+func TestDifferentBugsAtTheSameLinesStayApart(t *testing.T) {
+	// Two defects at one line, worded with little in common.
+	first := "- [P2] Restrict enum conversion to enum values `main.py:684-687`\n" +
+		"The new branch converts every value of a field whose annotation is an enum, including None and plain integers the model allows, so serializing such a model raises a ValueError."
+	second := "- [P2] Literal fields cause unrelated scalar values to fail serialization `main.py:684-687`\n" +
+		"A field typed as a Literal of strings now goes through the same path, and a str subclass value that compares equal is rejected, so dumping models that worked before fails."
+	if findings := reviewOf([]string{"1-terra", "2-sol"}, first, second).Findings(); len(findings) != 2 {
+		t.Fatalf("findings = %s", describe(findings))
+	}
+}
+
+func TestAnOverrideOfOneFindingLeavesALooselyMergedOneOpen(t *testing.T) {
+	terra, sol := parsedOne(t, "1-terra", catalogTerra), parsedOne(t, "2-sol", catalogSol)
+	// The merged finding has terra's id, so overriding it names terra's
+	// finding. Sol's merged at the lower review bar, which an override does
+	// not match at, so it may be another defect: it stays open on its own.
+	merged := reviewOf([]string{"1-terra", "2-sol"}, catalogTerra, catalogSol).Findings()[0]
+	v := reviewOf([]string{"1-terra", "2-sol"}, catalogTerra, catalogSol)
+	v.applyOverrides([]FindingOverride{{ID: merged.ID, Finding: merged, Reason: "x"}}, nil)
+	findings := v.Findings()
+	if len(v.Overridden) != 1 || v.Overridden[0].ID != terra.ID || len(v.Overridden[0].Reviewers) != 0 || v.Status != StatusFindings ||
+		len(findings) != 1 || findings[0].ID != sol.ID || findings[0].Reviewer != "2-sol" || findings[0].AlsoReported != nil {
+		t.Fatalf("status %s, findings %s, overridden %+v", v.Status, describe(findings), v.Overridden)
+	}
+	// Tracking sends each finding under the one it is shown as.
+	shown := v.shownAs()
+	if shown[terra.instance()].ID != terra.ID || shown[sol.instance()].ID != sol.ID {
+		t.Fatalf("shown as %+v", shown)
+	}
+	// An override of each leaves both out, each under its own override.
+	v = reviewOf([]string{"1-terra", "2-sol"}, catalogTerra, catalogSol)
+	v.applyOverrides([]FindingOverride{{ID: terra.ID, Finding: terra, Reason: "x"}, {ID: sol.ID, Finding: sol, Reason: "y"}}, nil)
+	if len(v.Overridden) != 2 || len(v.Findings()) != 0 || v.Status != StatusClean ||
+		v.Overridden[0].OverrideID != terra.ID || v.Overridden[1].OverrideID != sol.ID {
+		t.Fatalf("status %s, findings %s, overridden %+v", v.Status, describe(v.Findings()), v.Overridden)
+	}
+	if used := v.usedOverrides(); !slices.Contains(used, terra.ID) || !slices.Contains(used, sol.ID) {
+		t.Fatalf("used overrides = %v", used)
+	}
+}

@@ -2545,6 +2545,9 @@ func reviewSARIFResult(finding review.Finding) sarifResult {
 	if finding.Message != "" {
 		text = strings.TrimSpace(text + "\n\n" + finding.Message)
 	}
+	for _, also := range finding.AlsoReported {
+		text += "\n\nAlso reported by " + also.Reviewer + ": " + strings.TrimSpace(also.Title+"\n"+also.Message)
+	}
 	// The rubric asks reviewers to flag only what the change introduced.
 	result := sarifResult{RuleID: finding.Reviewer, Level: reviewSARIFLevel(finding.Priority), Message: sarifMessage{Text: text}, Locations: []sarifLocation{}, BaselineState: "new"}
 	result.Properties = map[string]any{"slopcop.findingId": finding.ID}
@@ -2636,6 +2639,16 @@ func ReviewFindingLine(f review.Finding) string {
 	}
 	parts = append(parts, printable(f.Title), "("+strings.Join(reviewers, ", ")+")")
 	return strings.Join(parts, " ")
+}
+
+// alsoReportedLine is another reviewer's own finding within a merged one,
+// so a reader sees each reviewer's words for it.
+func alsoReportedLine(f review.ReviewerFinding) string {
+	parts := []string{"also", printable(f.Reviewer) + ":"}
+	if f.Priority != "" {
+		parts = append(parts, "["+printable(f.Priority)+"]")
+	}
+	return strings.Join(append(parts, printable(f.Title), "("+printable(f.ID)+")"), " ")
 }
 
 // usd writes a dollar amount, with the cents of a small one.
@@ -2814,6 +2827,9 @@ func writeReviewWithOverride(w io.Writer, v review.Verdict, override *review.Ove
 			line += fmt.Sprintf(" (still open since round %d)", r.Round)
 		}
 		fmt.Fprintf(w, "    %s\n", line)
+		for _, also := range f.AlsoReported {
+			fmt.Fprintf(w, "      %s\n", alsoReportedLine(also))
+		}
 	}
 	// A shared override may be another member's, so then it is not "you".
 	whose := "you"
