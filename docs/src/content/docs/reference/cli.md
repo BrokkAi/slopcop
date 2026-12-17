@@ -1,6 +1,6 @@
 ---
 title: CLI reference
-description: "Every slopcop command and flag: check, audit, enable, status, login, logout, service, whoami, workspace, repo, ignore, unignore, ignored, dictionary, init, doctor, hook, config, override, review show, comment, update, and version, and the environment variables it reads."
+description: "Every slopcop command and flag: check, audit, enable, status, health, login, logout, service, whoami, workspace, repo, ignore, unignore, ignored, dictionary, init, doctor, hook, config, override, review show, comment, update, and version, and the environment variables it reads."
 sidebar:
   order: 1
 ---
@@ -215,14 +215,14 @@ or more above its baseline is in the `watch` band, and 30% or more in the
 | State | Meaning |
 | --- | --- |
 | `not_measured` | no measurement yet; the default branch is measured once a day where the workspace has code health switched on |
-| `not_supported` | too little production code to measure: at least 10 source files that are not tests, examples or dependencies |
+| `not_supported` | too little production code to measure: the repository has fewer than 10 source files that are not tests, examples or dependencies |
 | `baseline` | measured, with fewer measurements than the baseline needs; no metric has a band yet |
-| `ok` | every metric is within its baseline |
+| `ok` | no metric is 15% or more above its baseline |
 | `watch`, `refactor` | the highest band of any metric |
 
 Hotspots are ranked by how often a file changed in the last 90 days, how many
 files depend on it, and how far its functions are over the complexity limit,
-highest first. `human` lists the first ten; `json` prints the service's whole
+highest first. File paths are printed with control characters replaced. `human` lists the first ten; `json` prints the service's whole
 answer: `repository` (`id`, `provider`, `fullName`), `state`, `bands`
 (`watchPct`, `refactorPct`), `baselineSnapshots`, `baselineSnapshotsNeeded`,
 `gatheringHistory`, `latest` (`day`, `commitSha`, `coverage`, ...), `metrics`

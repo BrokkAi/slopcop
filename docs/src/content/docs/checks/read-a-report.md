@@ -306,8 +306,8 @@ slopcop: you're editing internal/report/report.go, this repository's top refacto
 In `human` the line goes to stderr, at most once a day per repository. In
 `json` the same note is the `health` block of every report that has one, with
 the line in `message`. The note is advice: it changes neither the status nor
-the exit code, and a lookup that fails or takes over three seconds leaves it
-out. A hotspot is a reason to keep the change small there, or to refactor in a
+the exit code, and a lookup that fails, takes over three seconds, or is still
+running half a second after the check has its result leaves it out. A hotspot is a reason to keep the change small there, or to refactor in a
 change of its own, not a reason to grow this one.
 [`slopcop health`](/reference/cli/#slopcop-health) shows every metric and
 hotspot. The Stop hook never prints the line, and `SLOPCOP_NO_HEALTH_NOTICE`

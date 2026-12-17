@@ -13,6 +13,7 @@ import (
 
 	"github.com/BrokkAi/slopcop/internal/config"
 	"github.com/BrokkAi/slopcop/internal/gitx"
+	"github.com/BrokkAi/slopcop/internal/report"
 	"github.com/BrokkAi/slopcop/internal/service"
 )
 
@@ -113,7 +114,7 @@ func runHealth(cmd *cobra.Command, opts *healthOptions, serviceFlag, version str
 // writeHealth prints the human format of `slopcop health`.
 func writeHealth(out io.Writer, health service.Health) {
 	table := tabwriter.NewWriter(out, 0, 0, 1, ' ', 0)
-	fmt.Fprintf(table, "Repository:\t%s\n", health.Repository.FullName)
+	fmt.Fprintf(table, "Repository:\t%s\n", report.Printable(health.Repository.FullName))
 	fmt.Fprintf(table, "State:\t%s\n", healthStateText(health))
 	if latest := health.Latest; latest != nil {
 		fmt.Fprintf(table, "Measured:\t%s, commit %s, %d files\n", latest.Day, shortSHA(latest.CommitSHA), latest.Coverage.MeasuredFiles)
@@ -149,7 +150,7 @@ func writeHealth(out io.Writer, health service.Health) {
 			if i == listedHotspots {
 				break
 			}
-			fmt.Fprintf(table, "%d\t%s\t%d\t%d\t%d\t%d\n", i+1, hotspot.Path, hotspot.Churn, hotspot.Dependents, hotspot.FunctionsOverThreshold, hotspot.ComplexityOverThreshold)
+			fmt.Fprintf(table, "%d\t%s\t%d\t%d\t%d\t%d\n", i+1, report.Printable(hotspot.Path), hotspot.Churn, hotspot.Dependents, hotspot.FunctionsOverThreshold, hotspot.ComplexityOverThreshold)
 		}
 		_ = table.Flush()
 		if more := len(health.Hotspots) - listedHotspots; more > 0 {
@@ -169,7 +170,7 @@ func healthStateText(health service.Health) string {
 	case service.HealthBaseline:
 		text = fmt.Sprintf("baseline, %d of %d measurements: no metric has a band until it is complete", health.BaselineSnapshots, health.BaselineSnapshotsNeeded)
 	case service.HealthOK:
-		text = "ok: every metric is within its baseline"
+		text = fmt.Sprintf("ok: no metric is %s%% or more above its baseline", formatHealthNumber(health.Bands.WatchPct))
 	case service.HealthWatch:
 		text = fmt.Sprintf("watch: a metric is %s%% or more above its baseline", formatHealthNumber(health.Bands.WatchPct))
 	case service.HealthRefactor:

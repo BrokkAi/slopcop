@@ -17,7 +17,7 @@ edited in the config file.
 | --- | --- |
 | Service URL | `--service`, `SLOPCOP_SERVICE`, the default stored by `slopcop login --default` or `slopcop service use`, `https://slopcop.com` |
 | Token | `SLOPCOP_TOKEN`, the login stored for that service |
-| Workspace (`check`, `enable`, `status`, `ignore`, `unignore`, `ignored`, `dictionary`, `repo`) | `-w`/`--workspace`, `SLOPCOP_WORKSPACE`, the one this machine maps the checkout's repository to ([A workspace per repository](/account/workspaces/#a-workspace-per-repository)), the one the login is bound to |
+| Workspace (`check`, `enable`, `status`, `health`, `ignore`, `unignore`, `ignored`, `dictionary`, `repo`) | `-w`/`--workspace`, `SLOPCOP_WORKSPACE`, the one this machine maps the checkout's repository to ([A workspace per repository](/account/workspaces/#a-workspace-per-repository)), the one the login is bound to |
 | Base commit (`check`) | `--base-exact`, `--base`, merge base with the upstream, merge base with `origin/HEAD`, `HEAD` |
 | Policy selection (`check`) | `--policy` files, plus `.slopcop/policies/**/*.rqlp` unless `--no-policy-discovery` |
 

@@ -23,6 +23,9 @@ const (
 	// healthLookupTimeout bounds the code health lookup a check runs beside
 	// its static half. A lookup still running then is dropped.
 	healthLookupTimeout = 3 * time.Second
+	// healthLookupGrace is the longest a check that has its result waits
+	// for a lookup still running; one that answers later is dropped.
+	healthLookupGrace = 500 * time.Millisecond
 	// healthTopHotspots is how many of the repository's hotspots, highest
 	// first, count as its top ones.
 	healthTopHotspots = 10
@@ -65,7 +68,16 @@ func startHealthLookup(ctx context.Context, client *service.Client, repositoryID
 		}
 		done <- healthNote(health, changed)
 	}()
-	return func() *report.Health { return <-done }
+	return func() *report.Health {
+		grace := time.NewTimer(healthLookupGrace)
+		defer grace.Stop()
+		select {
+		case note := <-done:
+			return note
+		case <-grace.C:
+			return nil
+		}
+	}
 }
 
 // healthNote is the note a check gives about the repository's code health:
@@ -124,7 +136,7 @@ func healthMessage(note *report.Health) string {
 			place = fmt.Sprintf("refactor hotspot #%d", hotspot.Rank)
 		}
 		sentences = append(sentences, fmt.Sprintf("You're editing %s, this repository's %s (%s over the limit).",
-			hotspot.Path, place, functionCount(hotspot.FunctionsOverThreshold)))
+			report.Printable(hotspot.Path), place, functionCount(hotspot.FunctionsOverThreshold)))
 	default:
 		var named []string
 		for i, hotspot := range note.TouchedHotspots {
@@ -132,7 +144,7 @@ func healthMessage(note *report.Health) string {
 				named = append(named, fmt.Sprintf("and %d more", len(note.TouchedHotspots)-i))
 				break
 			}
-			named = append(named, fmt.Sprintf("%s (#%d, %s over the limit)", hotspot.Path, hotspot.Rank, functionCount(hotspot.FunctionsOverThreshold)))
+			named = append(named, fmt.Sprintf("%s (#%d, %s over the limit)", report.Printable(hotspot.Path), hotspot.Rank, functionCount(hotspot.FunctionsOverThreshold)))
 		}
 		sentences = append(sentences, fmt.Sprintf("You're editing %d of this repository's top refactor hotspots: %s.",
 			len(note.TouchedHotspots), strings.Join(named, ", ")))
@@ -221,17 +233,33 @@ func recordHealthNotice(stamp, repoURL string, now time.Time) {
 	if err := os.MkdirAll(filepath.Dir(stamp), 0o700); err != nil {
 		return
 	}
-	_ = os.WriteFile(stamp, append(data, '\n'), 0o600)
+	// Written whole and renamed into place, so a check running beside this
+	// one reads the old record or the new one, never a torn one. Two checks
+	// that start together may each print the line once.
+	temp, err := os.CreateTemp(filepath.Dir(stamp), ".health-notice-*")
+	if err != nil {
+		return
+	}
+	_, writeErr := temp.Write(append(data, '\n'))
+	if closeErr := temp.Close(); writeErr != nil || closeErr != nil || os.Rename(temp.Name(), stamp) != nil {
+		_ = os.Remove(temp.Name())
+	}
 }
 
 func readHealthNotices(stamp string) map[string]string {
-	notices := map[string]string{}
-	data, err := os.ReadFile(stamp)
+	return readJSONMap[string](stamp)
+}
+
+// readJSONMap reads a JSON object of notice records from path; a file that
+// is missing or unreadable reads as empty.
+func readJSONMap[V any](path string) map[string]V {
+	notices := map[string]V{}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return notices
 	}
 	if json.Unmarshal(data, &notices) != nil || notices == nil {
-		return map[string]string{}
+		return map[string]V{}
 	}
 	return notices
 }
