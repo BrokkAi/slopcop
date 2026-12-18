@@ -201,7 +201,7 @@ func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice w
 		workspace.ID, workspace.Name = found.ID, found.Name
 		// The service reports credits for the login's own workspace only.
 		if found.ID == whoami.Workspace.ID {
-			workspace.Credits = whoami.Credits
+			workspace.Credits, workspace.Changes = whoami.Credits, whoami.Changes
 		}
 	}
 	return workspace
@@ -210,8 +210,18 @@ func resolveAuditWorkspace(ctx context.Context, client *service.Client, choice w
 // auditCostText says what checks of an audit cost the workspace, after a
 // space: free checks come first and an audit usually fits in them, so it
 // costs nothing. Empty when the service did not say.
-func auditCostText(checks int, workspace *auditWorkspace) string {
-	if checks <= 0 || workspace == nil || workspace.Credits == nil {
+//
+// Where the service prices by reviewed change it says that instead: largest
+// is the most bytes one of the checks sends, which bounds what the audit's
+// change is sized by.
+func auditCostText(checks int, largest int64, workspace *auditWorkspace) string {
+	if checks <= 0 || workspace == nil {
+		return ""
+	}
+	if workspace.Changes != nil {
+		return auditChangesText(checks, largest, workspace.Changes)
+	}
+	if workspace.Credits == nil {
 		return ""
 	}
 	credits := workspace.Credits
@@ -228,6 +238,83 @@ func auditCostText(checks int, workspace *auditWorkspace) string {
 	return fmt.Sprintf(" The workspace has %s left this %s, until %s; the other %s cost %g credits each, %g in all, from %g credits available.",
 		plural(int(free), "free check"), credits.Period, resets, plural(int(paid), "check"),
 		credits.CheckPriceCredits, credits.CheckPriceCredits*float64(paid), credits.AvailableCredits)
+}
+
+// The rules of the published per-change price list that an audit's estimate
+// reads. The service keeps the price list and may publish a new version, so
+// the estimate is said to be one; what a change was charged is on the
+// workspace's Credits page.
+const (
+	// smallChangeBytes: a change with less analysed text counts half.
+	smallChangeBytes = 2 * 1024
+	// changeBandBytes: otherwise a change counts once per started band.
+	changeBandBytes = 250 * 1024
+	// checksPerChange: a change includes this many checks, and each further
+	// block of them counts once more.
+	checksPerChange = 8
+)
+
+// auditChangeEstimate is about what an audit of checks checks, the largest
+// sending largest bytes, adds to a change no earlier check counted (earlier
+// checks of the branch can bring the next block of 8 sooner, one more): its
+// largest check sets the size, since every slice is checked against the
+// same base commit, and the checks past each block count once more. The
+// service measures the text it analyses, which leaves out binary, generated
+// and lockfile content, so it is at most this.
+func auditChangeEstimate(checks int, largest int64) float64 {
+	size := 0.5
+	if largest >= smallChangeBytes {
+		size = float64((largest + changeBandBytes - 1) / changeBandBytes)
+	}
+	return size + float64((checks-1)/checksPerChange)
+}
+
+// auditChangesText is auditCostText for a workspace priced by reviewed
+// change: an audit is one change of the branch it runs on (on the default
+// branch, of the day's pushes), so what it costs follows its largest slice
+// and its number of checks, not one price a check.
+func auditChangesText(checks int, largest int64, changes *service.Changes) string {
+	if changes.Paused() {
+		return " The workspace's plan is paused, so the service would refuse these checks until a workspace owner picks a plan."
+	}
+	text := fmt.Sprintf(" On the workspace's plan an audit counts as one change of the branch it runs on, however many slices it sends: its largest slice (%s) sets the size and every %d checks after the first %d count once more, so on a branch not checked before %s %s to at most about %s.",
+		auditSize(largest), checksPerChange, checksPerChange, plural(checks, "check"), map[bool]string{true: "comes", false: "come"}[checks == 1],
+		service.CountNoun(auditChangeEstimate(checks, largest), "change"))
+	end := changes.PeriodEnd()
+	switch {
+	case changes.RunOut:
+		text += " The workspace has no changes left this period, so the service would refuse the checks that add to the change"
+		if end != "" {
+			text += " until " + end
+		}
+		if changes.Plan == "free" {
+			text += ", or until a workspace owner moves to a paid plan."
+		} else {
+			text += ", or until a workspace owner adds change credits or changes the plan."
+		}
+	case changes.Unlimited():
+		text += " The plan has no fixed allowance."
+	default:
+		text += fmt.Sprintf(" The workspace has %s of its %s left this period", service.Count(*changes.ChangesLeft), service.CountNoun(*changes.ChangesIncluded, "change"))
+		if end != "" {
+			text += ", until " + end
+		}
+		if changes.CreditsSpendable > 0 {
+			text += fmt.Sprintf(", and %s it may spend", service.CountNoun(changes.CreditsSpendable, "change credit"))
+		}
+		text += "."
+	}
+	return text
+}
+
+// largestSlice is the most bytes one check of slices sends: a slice's files
+// and the working-tree change every slice carries.
+func largestSlice(slices []auditSlice, changeBytes int) int64 {
+	var largest int64
+	for _, slice := range slices {
+		largest = max(largest, slice.Bytes)
+	}
+	return largest + int64(changeBytes)
 }
 
 // auditWorkspaceText names a workspace for a person.
@@ -318,6 +405,10 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 		// A plan sends no check. With a login it asks the service the
 		// workspace's name, which bills nothing.
 		plan.Workspace = resolveAuditWorkspace(cmd.Context(), prepared.client, prepared.choice, true)
+		if plan.Workspace != nil && plan.Workspace.Changes != nil && len(plan.Slices) > 0 {
+			estimate := auditChangeEstimate(len(plan.Slices), largestSlice(plan.Slices, plan.ChangeBytes))
+			plan.ChangesEstimate = &estimate
+		}
 		// Without a client (no origin, or a bad service URL) the plan still
 		// prints; it only cannot say which slices were sent.
 		ledger := &auditLedger{}
@@ -418,7 +509,7 @@ func runAudit(cmd *cobra.Command, opts *auditOptions, paths []string, serviceFla
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "slopcop: auditing %s in workspace %s on %s, %d at a time. Each is one check.%s\n",
 		plural(len(selected), "slice"), auditWorkspaceText(workspace), reportedService(prepared.client.BaseURL), min(opts.parallel, len(selected)),
-		auditCostText(len(selected), workspace))
+		auditCostText(len(selected), largestSlice(selected, plan.ChangeBytes), workspace))
 
 	outcomes := make([]staticOutcome, len(selected))
 	work := make(chan int)
@@ -726,7 +817,7 @@ func writeAuditPlan(w io.Writer, plan *auditPlan, format string) error {
 		shortSHA(plan.Base), plural(plan.Files, "file"), auditSize(plan.Bytes), plural(plan.Checks, "check"))
 	if plan.Workspace != nil {
 		fmt.Fprintf(w, "Workspace: %s, chosen by %s. Each slice is one check.%s\n", auditWorkspaceText(plan.Workspace), sourceText(plan.Workspace.Source),
-			auditCostText(len(plan.Slices), plan.Workspace))
+			auditCostText(len(plan.Slices), largestSlice(plan.Slices, plan.ChangeBytes), plan.Workspace))
 	}
 	sent := 0
 	for _, slice := range plan.Slices {

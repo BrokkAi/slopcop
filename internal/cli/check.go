@@ -388,7 +388,7 @@ func runCheck(cmd *cobra.Command, opts *checkOptions, serviceFlag, version strin
 	if outOfChecks(static) {
 		// Said once the review has ended, so the line claims a review only
 		// when one finished.
-		static.skipped.Message = noChecksLeftMessage(mode, verdict.Status, prepared.reviewBaseTree != "")
+		static.skipped.Message = noChecksLeftMessage(mode, verdict.Status, prepared.reviewBaseTree != "", static.skipped.Changes)
 		fmt.Fprintln(cmd.ErrOrStderr(), "slopcop: "+static.skipped.Message+" "+static.skipped.Remedy)
 	}
 	// A review-only check approves nothing where the static half could have
@@ -993,7 +993,7 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 			return staticOutcome{exit: service.ExitInterrupted, status: "failed"}
 		}
 		if skipOutOfChecks && errors.As(err, &rejected) && rejected.Body.Code == insufficientCreditsCode {
-			return noChecksLeftOutcome(request.RepoURL, rejected)
+			return noChecksLeftOutcome(request.RepoURL, rejected, refusedPlan(cmd.Context(), client))
 		}
 		return staticFailure(cmd, err)
 	}
@@ -1044,23 +1044,81 @@ func runStaticCheck(cmd *cobra.Command, opts *checkOptions, prepared *preparedCh
 // not failed: the local review costs the service nothing, so it still decides
 // the check, and a person adds checks when they choose to. Every other
 // refusal, a billing one included, stays a failure.
-func noChecksLeftOutcome(repoURL string, refusal *service.Error) staticOutcome {
+func noChecksLeftOutcome(repoURL string, refusal *service.Error, changes *service.Changes) staticOutcome {
 	topUp := strings.TrimSpace(refusal.Body.TopUpURL)
+	if topUp == "" && changes != nil {
+		topUp = strings.TrimSpace(changes.PlanURL)
+	}
 	remedy := "A workspace owner can add checks or upgrade the plan in SlopCop; for help, write to " + supportContact + "."
 	if topUp != "" {
 		remedy = "Add checks or upgrade at " + topUp
 	}
+	if changes != nil {
+		remedy = changesRemedy(changes, topUp)
+	}
 	return staticOutcome{status: "skipped", skipped: &report.Skipped{
 		Code: report.NoChecksLeftCode, State: "out-of-checks", Repository: repoURL,
-		Message: noChecksLeftMessage(modeStatic, "", false), Remedy: remedy, TopUpURL: topUp,
+		Message: noChecksLeftMessage(modeStatic, "", false, changes), Remedy: remedy, TopUpURL: topUp,
+		Changes: changes,
 	}}
+}
+
+// refusedPlanTimeout bounds the lookup of the plan behind a refusal, which
+// only words the skip.
+const refusedPlanTimeout = 10 * time.Second
+
+// refusedPlan is the plan of the workspace whose check was refused for
+// having nothing left, when the service prices by change and the workspace
+// is the login's own: whoami reports no other's. Nil otherwise, or when the
+// lookup fails, and the skip then reads as it always did.
+func refusedPlan(ctx context.Context, client *service.Client) *service.Changes {
+	if client == nil || client.Token == "" {
+		return nil
+	}
+	whoami, err := client.BestEffort(refusedPlanTimeout).Whoami(ctx)
+	if err != nil || whoami.Changes == nil {
+		return nil
+	}
+	if client.Workspace != "" && !strings.EqualFold(client.Workspace, whoami.Workspace.ID) {
+		return nil
+	}
+	return whoami.Changes
+}
+
+// changesRemedy says what a person can do about a plan with nothing left:
+// pick a plan when it is paused, otherwise wait for the next period, add
+// change credits or change the plan.
+func changesRemedy(changes *service.Changes, url string) string {
+	where := "in SlopCop"
+	if url != "" {
+		where = "at " + url
+	}
+	if changes.Paused() {
+		return "A workspace owner picks a plan " + where + "; for help, write to " + supportContact + "."
+	}
+	text := "A workspace owner can add change credits or change the plan " + where
+	if changes.Plan == "free" {
+		// Free has no change credits: a paid plan, or the next period.
+		text = "A workspace owner can move to a paid plan " + where
+	}
+	if end := changes.PeriodEnd(); end != "" {
+		text += ", or the next period's changes arrive on " + end
+	}
+	return text + "."
 }
 
 // noChecksLeftMessage says the static half was skipped for a workspace out
 // of checks, and what of the local review, whose verdict is reviewed, checked
-// the change all the same.
-func noChecksLeftMessage(mode string, reviewed review.Status, partial bool) string {
+// the change all the same. changes, when the service prices by change, words
+// why: the plan has no changes left this period, or is paused.
+func noChecksLeftMessage(mode string, reviewed review.Status, partial bool, changes *service.Changes) string {
 	message := "Your SlopCop workspace has no checks left, so the static check was skipped."
+	switch {
+	case changes.Paused():
+		message = "Your SlopCop workspace's plan is paused, so the static check was skipped."
+	case changes != nil:
+		message = "Your SlopCop workspace has no changes left on its plan this period, so the static check of this change was skipped."
+	}
 	switch {
 	case mode == modeStatic:
 		return message + " No local review runs in static mode, so nothing checked this change."
@@ -3102,13 +3160,14 @@ func treeSource(root, tree string) report.Source {
 }
 
 // warnLowCredits says on stderr, at the point of use and before a check is
-// refused, that the workspace's free checks and credits are running low.
-// JSON carries the same figures in its credits block instead.
+// refused, that the workspace's free checks and credits, or its plan's
+// changes, are running low or have run out. JSON carries the same figures in
+// its credits or changes block instead.
 func warnLowCredits(cmd *cobra.Command, response *service.Response) {
 	if response == nil {
 		return
 	}
-	if line := report.LowCreditsLine(response.Credits); line != "" {
+	if line := report.LowBalanceLine(response.Credits, response.Changes); line != "" {
 		fmt.Fprintln(cmd.ErrOrStderr(), line)
 	}
 }

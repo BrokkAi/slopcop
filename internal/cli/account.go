@@ -64,6 +64,15 @@ func writeJSON(out io.Writer, value any) error {
 	return encoder.Encode(value)
 }
 
+// planText is a workspace's plan for a person: the plan priced by change,
+// with its state, when the service sent one, else the older plan label.
+func planText(legacy string, changes *service.Changes) string {
+	if changes != nil {
+		return changes.PlanText()
+	}
+	return planName(legacy)
+}
+
 // planName is the plan as the product names it.
 func planName(plan string) string {
 	switch plan {
@@ -83,9 +92,12 @@ func newWhoamiCommand(serviceURL *string, version string) *cobra.Command {
 		Short: "Show the account and the workspace checks run in and bill",
 		Long: `Show the account behind this login, the workspace it is bound to (the one
 its checks and ignores run in, and bill, unless the checkout is mapped to
-another), that workspace's plan, and the service URL. In a checkout this
-machine maps to a workspace, a Checkout line names that workspace. Run
-'slopcop status' before a check when it matters which workspace pays.`,
+another), that workspace's plan, and the service URL. Where plans are priced by
+reviewed change, a Changes line says how many of the plan's changes are left
+this period, when the next allowance starts, and the change credits held. In
+a checkout this machine maps to a workspace, a Checkout line names that
+workspace. Run 'slopcop status' before a check when it matters which
+workspace pays.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := checkFormat(format); err != nil {
@@ -117,9 +129,10 @@ machine maps to a workspace, a Checkout line names that workspace. Run
 					Account   service.Account   `json:"account"`
 					Workspace service.Workspace `json:"workspace"`
 					Plan      string            `json:"plan"`
+					Changes   *service.Changes  `json:"changes,omitempty"`
 					Checkout  *checkoutMapping  `json:"checkout,omitempty"`
 					Services  []storedService   `json:"services"`
-				}{client.BaseURL, whoami.Account, whoami.Workspace, whoami.Plan, checkout, services})
+				}{client.BaseURL, whoami.Account, whoami.Workspace, whoami.Plan, whoami.Changes, checkout, services})
 			}
 			account := whoami.Account.Username
 			if whoami.Account.Email != "" {
@@ -127,7 +140,10 @@ machine maps to a workspace, a Checkout line names that workspace. Run
 			}
 			fmt.Fprintf(out, "Account:   %s\n", account)
 			fmt.Fprintf(out, "Workspace: %s (%s, %s)\n", whoami.Workspace.Name, whoami.Workspace.Kind, whoami.Workspace.Role)
-			fmt.Fprintf(out, "Plan:      %s\n", planName(whoami.Plan))
+			fmt.Fprintf(out, "Plan:      %s\n", planText(whoami.Plan, whoami.Changes))
+			if whoami.Changes != nil {
+				fmt.Fprintf(out, "Changes:   %s\n", whoami.Changes.Standing())
+			}
 			if checkout != nil {
 				fmt.Fprintf(out, "Checkout:  %s\n", checkout.text())
 			}
@@ -359,8 +375,8 @@ func newRepoCommand(serviceURL *string, version string) *cobra.Command {
 		Long: `List the repositories of this login's workspace, or of the one --workspace
 names, or enable or disable one.
 
-Repositories are free; checks use the workspace's free checks for the month,
-then credits. A disabled repository is not checked, and keeps its reports,
+Repositories are free; checks are paid for by the workspace's plan, and
+'slopcop status' says what it has left. A disabled repository is not checked, and keeps its reports,
 findings and settings. Only the workspace's owner enables or disables. A check adds a
 repository the workspace has never added; 'slopcop enable' turns a disabled
 one back on.`,

@@ -1405,6 +1405,10 @@ type jsonReport struct {
 	// Credits is what funds the workspace's next checks, as the service sent
 	// it. It is set only for a workspace that is charged for checks.
 	Credits *service.Credits `json:"credits,omitempty"`
+	// Changes is the workspace's plan when it is priced by reviewed change,
+	// as the service sent it, in place of Credits. It is set only by a
+	// service that prices by change.
+	Changes *service.Changes `json:"changes,omitempty"`
 	// Health is set only when the repository's code health is in its watch
 	// or refactor band, or the change edits one of its top refactor
 	// hotspots. It never changes the status.
@@ -1426,6 +1430,55 @@ func LowCreditsLine(credits *service.Credits) string {
 		noun = "check"
 	}
 	return fmt.Sprintf("slopcop: %d %s left on this workspace's free checks and credits; add credits %s", credits.ChecksLeft, noun, where)
+}
+
+// LowChangesLine is the one line to print when the service says the
+// workspace's plan is running low on changes, has run out, or is paused, and
+// empty otherwise.
+func LowChangesLine(changes *service.Changes) string {
+	if changes == nil {
+		return ""
+	}
+	where := "on the Credits page in SlopCop"
+	if changes.PlanURL != "" {
+		where = "at " + changes.PlanURL
+	}
+	end := changes.PeriodEnd()
+	act := "a workspace owner can add change credits or change the plan "
+	if changes.Plan == "free" {
+		// Free has no change credits.
+		act = "a workspace owner can move to a paid plan "
+	}
+	switch {
+	case changes.Paused():
+		return "slopcop: this workspace's plan is paused, so the static check of a change is skipped (neutral, not failed); a workspace owner picks a plan " + where
+	case changes.RunOut:
+		until := "until the next period"
+		if end != "" {
+			until = "until " + end
+		}
+		return fmt.Sprintf("slopcop: this workspace has no changes left on its plan this period: the static check of a new change is skipped (neutral, not failed) %s; %s%s", until, act, where)
+	case changes.Low && changes.ChangesLeft != nil:
+		text := fmt.Sprintf("slopcop: %s left on this workspace's plan this period", service.CountNoun(*changes.ChangesLeft, "change"))
+		if end != "" {
+			text += " (until " + end + ")"
+		}
+		if changes.CreditsSpendable > 0 {
+			text += fmt.Sprintf(", and %s", service.CountNoun(changes.CreditsSpendable, "change credit"))
+		}
+		return text + "; " + act + where
+	}
+	return ""
+}
+
+// LowBalanceLine is the one line about what funds the workspace's next
+// checks, from whichever of credits and changes the service sent: changes
+// under per-change pricing, credits otherwise. Empty when neither is low.
+func LowBalanceLine(credits *service.Credits, changes *service.Changes) string {
+	if changes != nil {
+		return LowChangesLine(changes)
+	}
+	return LowCreditsLine(credits)
 }
 
 func writeJSON(w io.Writer, response service.Response, options Options) error {
@@ -1474,6 +1527,7 @@ func writeJSON(w io.Writer, response service.Response, options Options) error {
 		LargeFiles:                options.LargeFiles,
 		OrgRules:                  response.OrgRules,
 		Credits:                   response.Credits,
+		Changes:                   response.Changes,
 		Health:                    options.Health,
 	}, "json report")
 }
@@ -1564,6 +1618,9 @@ type Skipped struct {
 	Remedy string
 	// TopUpURL is where to add checks or upgrade, when the service named it.
 	TopUpURL string
+	// Changes is the workspace's plan, for a workspace priced by change
+	// whose check was skipped because its plan ran out or is paused.
+	Changes *service.Changes
 	// Exclusions is set on a check whose every changed file .bifrostignore
 	// or [check] exclude keeps out of checks: what the CLI found locally,
 	// with OnlyExcluded set, in the shape the service reports it.
@@ -1588,6 +1645,9 @@ type skippedReport struct {
 	// workspace out of checks.
 	Remedy   string `json:"remedy,omitempty"`
 	TopUpURL string `json:"topUpUrl,omitempty"`
+	// Changes is set on a skip of a workspace priced by change whose plan
+	// ran out or is paused.
+	Changes *service.Changes `json:"changes,omitempty"`
 	// EmptyChange marks a skip with nothing left to send.
 	EmptyChange bool `json:"emptyChange,omitempty"`
 	// Exclusions is set when every changed file was excluded from checks.
@@ -1622,6 +1682,7 @@ func writeSkippedBase(w io.Writer, skipped Skipped, format string, options Optio
 			Message:       skipped.Message,
 			Remedy:        skipped.Remedy,
 			TopUpURL:      skipped.TopUpURL,
+			Changes:       skipped.Changes,
 			EmptyChange:   options.EmptyChange,
 			Exclusions:    skipped.Exclusions,
 			SkillUpdated:  options.SkillUpdated,

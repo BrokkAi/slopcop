@@ -304,6 +304,10 @@ type Response struct {
 	// Credits is what funds the workspace's next checks. Nil for a workspace
 	// that is never charged for a check, and from a service from before it.
 	Credits *Credits `json:"credits,omitempty"`
+	// Changes is the workspace's plan when it is priced by reviewed change,
+	// in place of Credits. Nil for a service that prices by check, and from
+	// a service from before plans.
+	Changes *Changes `json:"changes,omitempty"`
 	// PullRequestOverlap is set when the request named a workflow's pull
 	// request head and the SlopCop GitHub App also started a static check
 	// of it. A service from before it, and every other check, omit it.

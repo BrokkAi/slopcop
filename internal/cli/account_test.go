@@ -97,6 +97,13 @@ type accountCall struct {
 // call. answer, when set, replaces the answer to a POST.
 func accountService(t *testing.T, answer func(w http.ResponseWriter, r *http.Request, body map[string]any)) (*httptest.Server, *[]accountCall) {
 	t.Helper()
+	return accountServiceAnswering(t, whoamiBody, answer)
+}
+
+// accountServiceAnswering is accountService with whoami answering whoami,
+// such as whoamiBody with a plan priced by change.
+func accountServiceAnswering(t *testing.T, whoami string, answer func(w http.ResponseWriter, r *http.Request, body map[string]any)) (*httptest.Server, *[]accountCall) {
+	t.Helper()
 	calls := &[]accountCall{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if answerSharingOff(w, r) {
@@ -117,7 +124,7 @@ func accountService(t *testing.T, answer func(w http.ResponseWriter, r *http.Req
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/whoami":
-			_, _ = w.Write([]byte(whoamiBody))
+			_, _ = w.Write([]byte(whoami))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/repositories":
 			_, _ = w.Write([]byte(repositoriesBody(call.workspace)))
 		case r.Method == http.MethodPost && answer != nil:
