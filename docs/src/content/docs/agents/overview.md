@@ -44,9 +44,9 @@ For the hosted static check, sign in once with `slopcop login` and run
 `slopcop init` once to install the user-level skills, Stop hooks and push gates.
 
 Then open your agent in any repository you want checked: its first check adds
-the repository to your workspace. Repositories are free; a check uses one of the
-workspace's free checks for the month, and runs at no charge past those while
-paid plans are coming soon. To add one ahead of its
+the repository to your workspace. Repositories are free; checks count toward
+the workspace's [plan](/account/credits/), by change, with 8
+checks of each included. To add one ahead of its
 first check, or to pick its workspace:
 
 ```console
@@ -91,7 +91,7 @@ checkouts do not need another install. See the
 | `1` | Static or review findings. | Fixes them and checks again. |
 | `2` | A half failed or was incomplete. | Reports which rules did not complete. Never reads it as all clear. |
 | `3` | Still running when `--timeout` ran out. | Runs the same check again; it picks up the same analysis. |
-| `4` | The check was refused and only a person can clear it: sign in, credits, access, or enabling the repository. | Stops and tells you the code and remedy. |
+| `4` | The check was refused and only a person can clear it: sign in, the workspace's plan, access, or enabling the repository. | Stops and tells you the code and remedy. |
 
 [Exit codes](/checks/exit-codes/) has the full table, including interrupts.
 

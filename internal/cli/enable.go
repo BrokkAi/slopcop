@@ -25,8 +25,8 @@ workspace has never added by itself, so opening your agent in the checkout is
 enough. Use 'enable' to add one up front, to pick its workspace, or to turn a
 disabled one back on.
 
-Repositories are free; a check uses one of the workspace's free checks for the
-month, then credits.
+Repositories are free; checks are paid for by the workspace's plan, and
+'slopcop status' says what it has left.
 
 The workspace is the one --workspace names, else the one this checkout is
 mapped to, else the login's. 'enable' adds the repository there without asking,

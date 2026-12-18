@@ -9,8 +9,9 @@ A check reports findings on the lines a change writes. An audit names files
 instead: `slopcop audit` checks each one as it stands, and every line counts
 as written, so the findings already in the code come back as new. The CLI
 splits the files into **slices** that each fit one hosted check and sends
-them. Every slice is one check, paid from the workspace's free checks first,
-so an audit usually costs nothing.
+them. Every slice is one check, and the whole audit counts toward the
+workspace's plan as one reviewed change of the branch it runs on, sized by its
+largest slice.
 
 An audit is for the day an existing codebase starts using SlopCop. After
 that, the Stop hook, the push gate and pull request checks cover each change
@@ -103,8 +104,10 @@ slopcop audit --plan --format json > <run>/plan.json
 | Field | Meaning |
 | --- | --- |
 | `checks` | How many checks the whole audit takes |
-| `workspace` | The workspace those checks count against: `name`, `id`, the `source` that chose it, and `credits` |
-| `workspace.credits` | What pays for them: `freeChecksLeft` of `freeChecksPerPeriod` this `period` until `resetsAt`, then `checkPriceCredits` each from `availableCredits`. Absent when the service did not say: no login, another workspace than the login's own, or a workspace never charged for a check |
+| `workspace` | The workspace those checks count against: `name`, `id`, the `source` that chose it, and `changes` (or, from an older service, `credits`) |
+| `workspace.changes` | The workspace's plan: `plan`, `status` (`paused` means no slice would run), `changesLeft` of `changesIncluded` this period until `periodEndsAt`, `creditsSpendable` change credits, and `runOut`. Absent when the service did not say: no login, another workspace than the login's own |
+| `changesEstimate` | With `workspace.changes`: about the most the whole audit counts on a branch with no earlier checks, in changes (the largest slice sets the size, one change per started 250 KB of analysed text or half under 2 KB, and every 8 checks after the first 8 add one) |
+| `workspace.credits` | From an older service that prices by check: `freeChecksLeft` of `freeChecksPerPeriod` this `period` until `resetsAt`, then `checkPriceCredits` each from `availableCredits` |
 | `byExtension`, `byDirectory` | Where the audited bytes are; each directory has the `pattern` that would exclude it |
 | `excludedFiles`, `exclude` | What `.bifrostignore` and `[check] exclude` already leave out |
 | `embeddedExcluded` | Excluded files that code the audit keeps embeds (`//go:embed`, `include_str!`, a `?raw` import), with where. These ship, so they must stay |
@@ -340,14 +343,26 @@ slopcop audit --plan --format json [paths...] [--modules <file>] [--exclude <pat
 
 `checks` is how many checks the audit takes, and `workspace.name` is whose
 they are. With a person there, say both before sending anything, and stop if
-the workspace is not the one they expect. Say what the checks cost from
-`workspace.credits`, and keep it in proportion: when `checks` is at most
-`freeChecksLeft`, the audit is free, so say so, with the free checks left this
-period, for example "10 checks, all from the 812 free checks left this month,
-so no charge. Run them?". Do not call free checks billed or paid, and do not
-ask whether the audit is a bad idea. Only when the checks run past the free
-checks, say how many would cost credits and what they come to. Without
-`credits`, say the number of checks and the workspace, and nothing about
+the workspace is not the one they expect. With `workspace.changes`, say what
+the audit counts, in proportion: it is one change of this branch however many
+slices it sends, so say `changesEstimate` against `changesLeft`, for example
+"10 checks, counted as one change of this branch: about 3 of the 112 changes
+left this month, or 4 if the branch already has checks. Run them?".
+`changesEstimate` is the most for a branch with no earlier checks; when the
+branch has been checked before, add one, since its earlier checks can bring
+the next block of 8 sooner (part of the size may already be counted, so it
+may come to less). When that figure, with the one added for a branch checked
+before, is more than `changesLeft`, say how many would come from
+`creditsSpendable` change credits (Free has none), or that later slices may
+be refused once nothing is left. When `status` is
+`paused`, say that the service would refuse the slices until a workspace
+owner picks a plan, and send nothing. When `runOut` is true, say that slices
+which add to the audit's change would be refused until a workspace owner acts
+or `periodEndsAt`, and ask before sending any. Do not ask
+whether the audit is a bad idea. With `workspace.credits` instead, say the
+checks against `freeChecksLeft`: when they fit, the audit costs nothing, so
+say so, and otherwise say how many would cost credits and what they come to.
+Without either, say the number of checks and the workspace, and nothing about
 cost. A run sends at most 8 checks and lists the rest in
 `remaining`; go on in stages, the riskiest modules first, and ask before each
 stage of a large audit. The CLI remembers which slices earlier runs sent: the

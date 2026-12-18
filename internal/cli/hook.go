@@ -387,7 +387,7 @@ func sendHookCheck(ctx context.Context, prepared preparedCheck, state *hookState
 			repositoryName(prepared.request.RepoURL), workspaceName(workspace.Name, workspace.Name != ""), pullRequestChecksTurnOff)
 		state.added = strings.TrimSpace(state.added + "\n" + line)
 	}
-	if line := report.LowCreditsLine(response.Credits); line != "" && !state.CreditsWarned {
+	if line := report.LowBalanceLine(response.Credits, response.Changes); line != "" && !state.CreditsWarned {
 		state.CreditsWarned = true
 		state.lowCredits = line
 	}

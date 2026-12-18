@@ -175,7 +175,7 @@ contributors without asking.
 | The change is too large | A check takes at most 4 MiB and 2,000 files, and GitHub must produce the diff. Split the pull request, or run `slopcop check` on part of it. |
 | The change cannot be checked | The diff touches a path a check refuses, such as one outside the repository. |
 | GitHub did not return the change | Push again or re-run the check. |
-| Out of credits | Shown only on checks skipped before paid plans were paused. Checks no longer stop for credits; re-run the check. See [Credits](/account/credits/). |
+| Skipped: this workspace has no checks left | The workspace's plan has used its changes this month and has no change credits it may spend, or is paused. A neutral result on GitHub (skipped on GitLab, stopped on Bitbucket), never a failure; on GitLab a skipped status blocks a merge only if the project does not consider skipped pipelines successful. A workspace owner changes the plan on the Credits page, or buys change credits, raises the spend cap, or both there, as the page shows (Free moves to a paid plan), then re-runs the check. See [Plans](/account/credits/#when-the-changes-run-out). |
 | The repository is turned off | A workspace owner turns it on in **Repositories**. See [Repositories](/account/repositories/). |
 | At its limit | Re-run the check later, or raise the workspace's limit. |
 | Need turning on again | The person who turned it on no longer manages the workspace. A manager turns **Check pull requests** on again. |
@@ -391,10 +391,11 @@ with Bitbucket in place of GitHub.
 
 ## What it costs
 
-A pull request check costs what any check costs: it uses one of the
-workspace's free checks for the calendar month. Paid plans are coming soon;
-until then, checks past the free ones run at no charge. The repository itself
-is free. See [Credits and what it costs](/account/credits/).
+A pull request is one change of the workspace's [plan](/account/credits/),
+however many times it is pushed: 8 checks are included, and each
+further 8 count as one more. A `slopcop check` of its branch, before or after
+the pull request opened, counts toward the same change. The repository itself
+is free. See [Plans and what they cost](/account/credits/).
 
 ## Compared with CI
 

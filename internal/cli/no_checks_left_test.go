@@ -35,6 +35,13 @@ type noChecksLeftDoc struct {
 // every check as out of credits, naming topUp when it is not "".
 func noChecksLeftRepo(t *testing.T, fakeMode, topUp string) (repo, serviceURL string) {
 	t.Helper()
+	return noChecksLeftRepoAnswering(t, fakeMode, topUp, whoamiBody)
+}
+
+// noChecksLeftRepoAnswering is noChecksLeftRepo with whoami answering
+// whoami, such as with a plan priced by change.
+func noChecksLeftRepoAnswering(t *testing.T, fakeMode, topUp, whoami string) (repo, serviceURL string) {
+	t.Helper()
 	isolateUserConfig(t)
 	realRepositoryCheck(t)
 	t.Setenv("SLOPCOP_TOKEN", "secret")
@@ -45,7 +52,7 @@ func noChecksLeftRepo(t *testing.T, fakeMode, topUp string) (repo, serviceURL st
 	if _, err := config.Save(cfg); err != nil {
 		t.Fatal(err)
 	}
-	server, _ := accountService(t, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
+	server, _ := accountServiceAnswering(t, whoami, func(w http.ResponseWriter, r *http.Request, _ map[string]any) {
 		if r.URL.Path != "/v1/check" {
 			t.Errorf("unexpected POST %s", r.URL.Path)
 		}
@@ -224,7 +231,7 @@ func TestNoChecksLeftWithAFailedReviewClaimsNoReview(t *testing.T) {
 // an empty one, as of a clean upstream merge the review baseline absorbed,
 // left the merged changes to the static half that did not run.
 func TestNoChecksLeftApprovesOnlyBesideACleanReview(t *testing.T) {
-	skipped := noChecksLeftOutcome("https://github.com/Acme/widgets", &service.Error{Body: service.ErrorBody{Code: insufficientCreditsCode}})
+	skipped := noChecksLeftOutcome("https://github.com/Acme/widgets", &service.Error{Body: service.ErrorBody{Code: insufficientCreditsCode}}, nil)
 	for status, want := range map[review.Status]bool{
 		review.StatusClean: true, review.StatusEmpty: false, review.StatusFindings: false, review.StatusFailed: false,
 	} {
@@ -247,10 +254,10 @@ func TestNoChecksLeftApprovesOnlyBesideACleanReview(t *testing.T) {
 	if staticAccepts(skipped, true, modeBoth, "error") || !staticAccepts(skipped, false, modeBoth, "error") {
 		t.Error("staticAccepts does not refuse only the skip beside a synthetic review base")
 	}
-	if got := noChecksLeftMessage(modeBoth, review.StatusClean, true); !strings.Contains(got, "read only part of the change") {
+	if got := noChecksLeftMessage(modeBoth, review.StatusClean, true, nil); !strings.Contains(got, "read only part of the change") {
 		t.Errorf("partial review message = %q", got)
 	}
-	if got := noChecksLeftMessage(modeBoth, review.StatusEmpty, false); !strings.Contains(got, "nothing checked this change and it is not approved") {
+	if got := noChecksLeftMessage(modeBoth, review.StatusEmpty, false, nil); !strings.Contains(got, "nothing checked this change and it is not approved") {
 		t.Errorf("empty review message = %q", got)
 	}
 }

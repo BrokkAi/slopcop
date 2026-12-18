@@ -105,7 +105,7 @@ rate-limits it anyway, it waits the time the service names and sends again,
 and keeps asking for a slice that is still running, until `--timeout`. A slice
 still rate-limited then never started and counts as pending.
 
-Every slice is one check, from the workspace's free checks first; the plan says what the slices would cost when the service reports the login's own workspace's free checks and credits. An audit runs no local review, never approves
+Every slice is one check, and the whole audit is one [change](/account/credits/#what-a-change-counts) of the branch it runs on: its largest slice sets its size, and every 8 slices after the first 8 count once more. For the login's own workspace the plan says about how many changes that comes to and how many the workspace has left. An audit runs no local review, never approves
 a tree for push, and refuses a repository the workspace has not added: run
 `slopcop enable` first. Exit codes: `0` every slice sent answered in full, `1`
 findings crossed a `--fail-on` you passed, `2` a slice was incomplete or
@@ -165,7 +165,14 @@ of the workspace it is bound to and no other, so when the workspace shown is
 another one (chosen by `--workspace`, `SLOPCOP_WORKSPACE` or a mapping) there
 is no `Plan` line and `json` has no `plan`. A `Login` line names the login's
 own workspace and its plan instead, and `json` carries them as `login`
-(`workspace` and `plan`). `json` no longer has `planOf`.
+(`workspace`, `plan` and `changes`). `json` no longer has `planOf`.
+
+A `Changes` line follows `Plan`: the changes left of the plan's month, when
+the next month's arrive, and the change credits, such as `37.5 of 150 changes
+left this period, until 2027-01-01; 12 change credits`. `json` carries the
+plan as `changes`, the block a check's report has (see
+[Output formats](/checks/output-formats/#json)); `plan` is an older label
+(`free` or `pro`) kept for older readers.
 
 When other workspaces of the account have the repository, an `Also in` line
 names each with its state there, and `json` carries them as `otherWorkspaces`
@@ -286,13 +293,14 @@ List the services this machine is signed in to, or change the default.
 
 Show the account behind this login, the workspace it is bound to (the one its
 checks and ignores run in, and bill, unless the checkout is mapped to
-another), that workspace's plan, and the service URL. In a checkout this
+another), that workspace's plan with a `Changes` line (what is left of its
+month, and its change credits), and the service URL. In a checkout this
 machine maps to a workspace, a `Checkout` line names that workspace. With logins stored for more than one service, it also lists them and
 marks the default. Run it before a check when it matters which workspace pays.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format human\|json` | output format (default `human`); `json` has `service`, `account`, `workspace`, `plan`, `services`, and `checkout` in a mapped checkout |
+| `--format human\|json` | output format (default `human`); `json` has `service`, `account`, `workspace`, `plan`, `changes` (the plan, as in a check's report), `services`, and `checkout` in a mapped checkout |
 
 When the service refuses, as when it rate-limits the login, or cannot be
 reached, `whoami` prints what it knows without it: whether this machine is

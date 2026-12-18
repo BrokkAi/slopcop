@@ -16,7 +16,7 @@ https://slopcop.com/v1/mcp
 ```
 
 Its tools are one more client of the same hosted check: the same findings,
-ignores, rate limits, and [credits](/account/credits/) as `slopcop check` and
+ignores, rate limits, and [plan](/account/credits/) as `slopcop check` and
 `slopcop ignore`. Any MCP client that can call a remote server over streamable
 HTTP with a bearer token can use it the same way.
 
@@ -66,7 +66,7 @@ once it lands. -->
 
 The connector authenticates with a bearer token. Make a named **agent token**
 on the workspace's settings page in the web app, for the workspace whose
-credits the checks should use. The secret starts `slopcop_` and is shown once;
+plan the checks should count toward. The secret starts `slopcop_` and is shown once;
 paste it straight into the connector.
 
 An agent token acts only in the workspace it was made in, with its creator's

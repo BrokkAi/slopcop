@@ -47,6 +47,11 @@ type Whoami struct {
 	// checks left this period, then credits. Nil for a workspace that is
 	// never charged for a check, and from a service from before it.
 	Credits *Credits `json:"credits,omitempty"`
+	// Changes is the bound workspace's plan when it is priced by reviewed
+	// change, in place of Credits: changes used and left this period, and
+	// change credits. Nil for a service that prices by check, and from a
+	// service from before plans.
+	Changes *Changes `json:"changes,omitempty"`
 }
 
 // Repository is one repository of the login's workspace. Enabled is the

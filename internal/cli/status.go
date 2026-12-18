@@ -50,6 +50,11 @@ type statusReport struct {
 	// Plan is Workspace's plan. It is empty when Workspace is not the
 	// login's own: whoami answers only that one's plan.
 	Plan string `json:"plan,omitempty"`
+	// Changes is Workspace's plan when the service prices by reviewed
+	// change: the plan, changes left this period and change credits. Absent
+	// when the service prices by check, and, as Plan is empty, when
+	// Workspace is not the login's own.
+	Changes *service.Changes `json:"changes,omitempty"`
 	// Login is the login's own workspace and its plan, when Workspace is
 	// another one.
 	Login      *statusLogin     `json:"login,omitempty"`
@@ -80,6 +85,8 @@ type statusWorkspaceRef struct {
 type statusLogin struct {
 	Workspace service.Workspace `json:"workspace"`
 	Plan      string            `json:"plan"`
+	// Changes is that workspace's plan when the service prices by change.
+	Changes *service.Changes `json:"changes,omitempty"`
 }
 
 // statusElsewhere is another workspace of the account and the repository's
@@ -129,10 +136,12 @@ the origin remote names is added to that workspace and active.
 then the workspace this machine maps the checkout to ('slopcop workspace
 map'), then the one the login is bound to.
 
-"Plan" is that workspace's plan. The service tells a login the plan of the
-workspace it is bound to and no other, so when the workspace above is another
-one there is no "Plan" line: a "Login" line names the login's own workspace
-and its plan instead.
+"Plan" is that workspace's plan. Where plans are priced by reviewed change, a
+"Changes" line follows it: the changes left of the plan's allowance this
+period, when the next allowance starts, and the change credits held. The
+service tells a login the plan of the workspace it is bound to and no other,
+so when the workspace above is another one there is no "Plan" line: a "Login"
+line names the login's own workspace and its plan instead.
 
 "Also in" names the account's other workspaces that have the repository.
 
@@ -220,9 +229,9 @@ func runStatus(cmd *cobra.Command, opts *statusOptions, serviceFlag, version str
 	}
 	// whoami's plan is the plan of the login's workspace, and of no other.
 	if strings.EqualFold(workspace.ID, whoami.Workspace.ID) {
-		answer.Plan = whoami.Plan
+		answer.Plan, answer.Changes = whoami.Plan, whoami.Changes
 	} else {
-		answer.Login = &statusLogin{Workspace: whoami.Workspace, Plan: whoami.Plan}
+		answer.Login = &statusLogin{Workspace: whoami.Workspace, Plan: whoami.Plan, Changes: whoami.Changes}
 	}
 	owner := repository.pullRequests
 	if repository.State != statusUnsupported && len(whoami.Workspaces) > 1 {
@@ -385,9 +394,12 @@ func writeStatus(out io.Writer, answer statusReport) {
 	}
 	if login := answer.Login; login != nil {
 		fmt.Fprintf(out, "Login:      %s (%s, %s), %s plan\n",
-			login.Workspace.Name, login.Workspace.Kind, login.Workspace.Role, planName(login.Plan))
+			login.Workspace.Name, login.Workspace.Kind, login.Workspace.Role, planText(login.Plan, login.Changes))
 	} else {
-		fmt.Fprintf(out, "Plan:       %s\n", planName(answer.Plan))
+		fmt.Fprintf(out, "Plan:       %s\n", planText(answer.Plan, answer.Changes))
+		if answer.Changes != nil {
+			fmt.Fprintf(out, "Changes:    %s\n", answer.Changes.Standing())
+		}
 	}
 	fmt.Fprintf(out, "Service:    %s\n", answer.Service)
 }

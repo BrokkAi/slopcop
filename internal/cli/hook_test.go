@@ -51,6 +51,9 @@ type fakeService struct {
 	workspaces []string
 	// credits, when set, is the standing every check answer carries.
 	credits *service.Credits
+	// changes, when set, is the plan priced by change every check answer
+	// carries.
+	changes *service.Changes
 	// lastAttribution is the attribution the last check sent.
 	lastAttribution *service.Attribution
 	// lastChangeKey is the change key the last check sent.
@@ -103,7 +106,7 @@ func (f *fakeService) start(t *testing.T, repo string) *httptest.Server {
 			}
 			f.lastAttribution = body.Attribution
 			f.lastChangeKey = body.ChangeKey
-			response := service.Response{WorkspaceID: f.ranIn, Status: service.StatusClean, BaseCommit: base, Applied: true, Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, Credits: f.credits}
+			response := service.Response{WorkspaceID: f.ranIn, Status: service.StatusClean, BaseCommit: base, Applied: true, Findings: []service.Finding{}, Incomplete: []service.IncompletePolicy{}, Credits: f.credits, Changes: f.changes}
 			line := 1
 			for i, path := range f.findings {
 				word := ""

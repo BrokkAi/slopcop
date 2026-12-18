@@ -159,7 +159,13 @@ type auditPlan struct {
 	Unmapped      []string `json:"unmapped,omitempty"`
 	// Workspace is the workspace the audit's checks would be billed to.
 	Workspace *auditWorkspace `json:"workspace,omitempty"`
-	Slices    []auditSlice    `json:"slices"`
+	// ChangesEstimate is, where the workspace's plan is priced by change,
+	// about the most the whole audit adds to its one change, in changes, if
+	// no earlier check counted toward that change: auditChangeEstimate.
+	// Earlier checks of the branch can add one more block of 8.
+	// Absent without workspace.changes.
+	ChangesEstimate *float64     `json:"changesEstimate,omitempty"`
+	Slices          []auditSlice `json:"slices"`
 }
 
 // auditWorkspace names the workspace an audit bills, and how it was chosen.
@@ -173,6 +179,11 @@ type auditWorkspace struct {
 	// the service did not say: no login, another workspace than the login's
 	// own, or a workspace never charged for a check.
 	Credits *service.Credits `json:"credits,omitempty"`
+	// Changes is the workspace's plan when the service prices by reviewed
+	// change, in place of Credits, so a plan can say what is left before
+	// any check is sent. Nil as Credits is, and from a service that prices
+	// by check.
+	Changes *service.Changes `json:"changes,omitempty"`
 }
 
 // auditEmbedded is an excluded file that code the audit keeps embeds.

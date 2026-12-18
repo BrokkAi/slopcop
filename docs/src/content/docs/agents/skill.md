@@ -32,9 +32,11 @@ starts using SlopCop. It drives
   large, so slices follow the architecture. You can check it in as
   `.slopcop/audit-modules.json`.
 - **It tells you the cost before it sends anything.** Every slice is one
-  hosted check, from the workspace's free checks first, so an audit usually
-  costs nothing. When SlopCop reports your login's own workspace's free
-  checks, the agent says how many are left. A run sends at most eight.
+  hosted check, and the whole audit counts as one
+  [change](/account/credits/#what-a-change-counts) of the branch, sized by its
+  largest slice. When SlopCop reports your login's own workspace's plan, the
+  agent says about how many changes the audit comes to and how many are left
+  this month, and waits for your yes. A run sends at most eight.
 - **It triages each finding** as real, with a failure scenario and a fix
   sketch; a false positive; low value; or unsure.
 - **It is careful with ignores.** It ignores only false positives it has read
@@ -71,7 +73,7 @@ fits:
   for your yes. An ordinary library it has checked is named in one line and
   used; what the project already depends on needs no mention.
 
-The skill runs no check, sends nothing to SlopCop and costs no credits.
+The skill runs no check, sends nothing to SlopCop and counts no change.
 
 ## Local review
 

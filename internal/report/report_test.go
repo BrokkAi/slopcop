@@ -3141,3 +3141,29 @@ func TestReviewReportsTheSecondPass(t *testing.T) {
 		t.Fatalf("%s %v", data, err)
 	}
 }
+
+// Under per-change pricing the changes block decides the line, whatever
+// credits say; without it the credits line is as it was.
+func TestLowBalanceLinePrefersChanges(t *testing.T) {
+	credits := &service.Credits{ChecksLeft: 3, Low: true}
+	if got := LowBalanceLine(credits, nil); got != LowCreditsLine(credits) || got == "" {
+		t.Errorf("credits only: %q", got)
+	}
+	left, included := 30.0, 150.0
+	plenty := &service.Changes{Plan: "team", Status: "active", ChangesIncluded: &included, ChangesLeft: &left}
+	if got := LowBalanceLine(credits, plenty); got != "" {
+		t.Errorf("changes not low: %q", got)
+	}
+	paused := &service.Changes{Plan: "team", Status: "paused", RunOut: true, PlanURL: "https://slopcop.test/credits"}
+	if got := LowBalanceLine(nil, paused); got != "slopcop: this workspace's plan is paused, so the static check of a change is skipped (neutral, not failed); a workspace owner picks a plan at https://slopcop.test/credits" {
+		t.Errorf("paused: %q", got)
+	}
+	runOut := &service.Changes{Plan: "free", Status: "active", RunOut: true}
+	if got := LowBalanceLine(nil, runOut); got != "slopcop: this workspace has no changes left on its plan this period: the static check of a new change is skipped (neutral, not failed) until the next period; a workspace owner can move to a paid plan on the Credits page in SlopCop" {
+		t.Errorf("run out: %q", got)
+	}
+	runOut.Plan = "team"
+	if got := LowBalanceLine(nil, runOut); !strings.HasSuffix(got, "; a workspace owner can change the plan, or add change credits, raise the spend cap, or both, as the Credits page shows, on the Credits page in SlopCop") {
+		t.Errorf("run out on a paid plan: %q", got)
+	}
+}

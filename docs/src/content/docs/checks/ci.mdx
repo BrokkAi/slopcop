@@ -9,9 +9,12 @@ import { Aside } from '@astrojs/starlight/components';
 
 The same command that an agent runs gates a change in CI: no prompts in static
 mode, one request, and the [exit code](/checks/exit-codes/) says what happened.
-A check in CI costs what any check costs: it uses one of the workspace's
-free checks for the calendar month, and runs at no charge past those while
-paid plans are coming soon. See [Credits](/account/credits/).
+A check in CI counts as any check does: toward the workspace's
+[plan](/account/credits/), once per change, so CI and an agent checking the
+same branch or pull request count it once. When the plan has used its changes
+and has no change credits it may spend, or is paused, the static check is
+skipped, never failed; see
+[Exit codes](/checks/exit-codes/#a-workspace-with-no-checks-left).
 
 On GitHub, [pull request checks](/checks/pull-requests/) give each pull request
 the same check with no workflow or token: the SlopCop GitHub App posts it. Use

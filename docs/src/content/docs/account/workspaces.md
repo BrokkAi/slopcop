@@ -183,7 +183,7 @@ A team workspace has one **owner**, and any number of **managers** and
 | Choose which repositories are active: `repo enable`, `repo disable` | no | no | yes |
 | Delete a repository and its records | no | no | yes |
 | Invite and remove members; make a member a manager and back | no | no | yes |
-| Billing alerts and an existing Team plan subscription | no | no | yes |
+| The plan, change credits, the spend cap and billing alerts | no | no | yes |
 | Rename or archive the workspace | no | no | yes |
 
 A command that needs the owner answers `owner_required` with a remedy naming
