@@ -1,6 +1,6 @@
 ---
 title: The web app
-description: "What slopcop.com does besides approving a login. Accounts and sign-in, Agent setup, the Repositories and Checks pages, members and workspaces, and credits."
+description: "What slopcop.com does besides approving a login. Accounts and sign-in, Agent setup, the Repositories and Checks pages, members and workspaces, and the plan."
 sidebar:
   order: 6
 ---
@@ -74,18 +74,16 @@ it. [Workspaces](/account/workspaces/) lists what each role may do.
 
 ## Credits
 
-The Credits page shows the workspace's balance, the free checks left this
-month, and where credits went. Paid plans are coming soon, so nothing is sold
-there yet: the page says so and has a **Notify me** button, and checks past the
-free ones run at no charge. The owner sets billing alerts there, and manages a
-team workspace's Team plan subscription if it already has one. A coupon you
-hold can be applied to a workspace from the same page. See
-[Credits and what it costs](/account/credits/).
+The Credits page shows the workspace's plan, the changes left this month, its
+change credits, and every change counted this month with its checks and what
+it used. Any member can read it. The owner picks or changes the plan, buys
+change credits, sets the spend cap and billing alerts, and manages the card
+there. See [Plans and what they cost](/account/credits/).
 
 ## Scans
 
 Besides checks, the web app can scan a whole repository: by hand, on a push or
 pull request through the GitHub App, or over the repository's history. Scans
-use the same monthly free checks as checks, and produce reports with
+are not counted as changes, and produce reports with
 source-linked findings. They are a separate surface from the CLI's checks: a
 check never starts a scan and never needs one to have run.

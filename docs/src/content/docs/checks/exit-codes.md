@@ -272,15 +272,14 @@ clean check. A plain check of such a repository exits `4` instead.
 
 ## A workspace with no checks left
 
-While paid plans are paused, the service refuses no check for credits, so this
-does not happen; see [Credits](/account/credits/#nothing-runs-out). The rest of
-this section is how the CLI handles the refusal if the service sends one: a
-static check refused because the workspace has no checks or credits left.
-`slopcop check` reports that half as
-skipped, not failed. It says so on stderr and in the text report, with where
-to add checks or upgrade, and the machine formats carry `"code":
-"no_checks_left"`, `"state": "out-of-checks"`, a `remedy`, and `topUpUrl` when
-the service sent one.
+When the workspace's [plan](/account/credits/#when-the-changes-run-out) has
+no changes left this month and no change credits it may spend, or the plan is
+paused, the service refuses the static check of a new change. `slopcop check`
+reports that half as skipped, not failed. It says so on stderr and in the text
+report, with what a workspace owner can do and when the next month's changes
+arrive, and the machine formats carry `"code": "no_checks_left"`, `"state":
+"out-of-checks"`, a `remedy`, `topUpUrl` when the service sent one, and the
+plan as `changes` when the workspace is the login's own.
 
 The local review runs on your own model subscription, so it still runs and
 decides the result: the exit code is the review's, and a clean review of the
@@ -302,8 +301,8 @@ tree. `slopcop audit` is static only and still fails with
 When `.bifrostignore` or [`[check] exclude`](/checks/false-positives/#exclude-paths-from-checks)
 keeps every changed file out of checks, there is nothing to check. The CLI says
 so on stderr, for example `all 1 changed file is excluded by
-.slopcop/config.toml; nothing to check`, sends no hosted check (so it spends no
-check credit) and starts no reviewer. The report has `"status": "skipped"`,
+.slopcop/config.toml; nothing to check`, sends no hosted check (so it counts toward no
+change) and starts no reviewer. The report has `"status": "skipped"`,
 `"code": "all_files_excluded"`, `"emptyChange": true`, `exclusions.onlyExcluded`
 set to `true` and `exclusions.excludedFiles` counting the files, and
 `reviewSkipped` is `onlyExcluded`. It exits `0`, and `approved` is `true`: the

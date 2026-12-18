@@ -50,8 +50,10 @@ CLI, and keeps the login the machine has. `SLOPCOP_VERSION`,
 Without a code, `curl -fsSL https://slopcop.com/install | sh` does the same and
 signs in through the browser device flow instead (see [Sign in](#sign-in)).
 Then open your agent in any repository you want checked: its first check adds
-the repository to your workspace (repositories are free; a check uses a free
-check, and runs at no charge past those while paid plans are coming soon). `slopcop enable` is optional; see [Account](#account).
+the repository to your workspace (repositories are free; checks count toward
+the workspace's [plan](https://docs.slopcop.com/account/credits/) by change:
+a pull request or branch is one change however many times it is checked, and
+Free has 20 a month). `slopcop enable` is optional; see [Account](#account).
 
 ### Other channels
 
@@ -502,9 +504,11 @@ slopcop repo enable acme/widgets   # turn it back on, within the workspace's act
 ```
 
 `status`, `whoami`, `workspace list` and `repo list` take `--format human|json`,
-as do `workspace use` and `repo enable|disable` for their answer. Repositories
-are free; checks use the workspace's free checks for the month, and run at no
-charge past those while paid plans are coming soon. A
+as do `workspace use` and `repo enable|disable` for their answer. `status`
+and `whoami` print the workspace's plan and a `Changes:` line, what is left of
+its changes this month and its change credits, and carry them as `changes` in
+`json`. Repositories are free; checks count toward the workspace's
+[plan](https://docs.slopcop.com/account/credits/), by change. A
 disabled repository is not checked and keeps its reports, findings and settings.
 `repo enable` and `repo disable` take one repository or several, ask one `[y/N]`
 question that names them and the workspace, and refuse when stdin is not a terminal: an agent or CI job runs with your
@@ -572,7 +576,7 @@ stopped to ask. A check of one the workspace has disabled exits `4` with
 so the report has no review. A check that adds a repository says `added owner/name to "Workspace"` on stderr, and `json` reports
 `"repositoryAdded": true` and `addedToWorkspace`: the workspace, how it was
 chosen, and how to check the repository in another one instead. `--add-repository` is no longer needed; it is still
-accepted. Deleting repositories, archiving workspaces, members, credits and
+accepted. Deleting repositories, archiving workspaces, members, the plan and
 repository settings stay in the web app. `enable` exits with its first check's
 result; the other account commands exit `0` on success and `2` with the
 service's message and remedy otherwise, as `ignore` does.
@@ -1093,15 +1097,16 @@ refusal (`auth_required`, `auth_expired`, `account_required`,
 `repository_disabled`, `repository_add_unconfirmed`, `repository_not_allowed`,
 `workspace_repository_limit_reached`,
 `active_repository_limit_reached`, `owner_required`, and `browser_required`),
-so a script can stop instead of retrying, and `2` otherwise. While SlopCop's
-paid plans are paused (they are coming soon), the service refuses no check for
-credits and sends no `credits` block or `topUpUrl`; checks past a workspace's
-free checks run at no charge. If the service does refuse one, a check the
-service refuses because the workspace has no checks or credits left
-(`insufficient_credits`) is not a failure: `slopcop check` reports the static
-half as skipped, with `"code": "no_checks_left"`,
-`"state": "out-of-checks"`, a `remedy`, and `topUpUrl` when the service sent one, and says
-so on stderr and in the text report. The local review still runs and decides
+so a script can stop instead of retrying, and `2` otherwise. A check the
+service refuses because the workspace's plan has no changes left this month
+and no change credits it may spend, or is paused (`insufficient_credits`), is
+not a failure: `slopcop check` reports the static half as skipped, with
+`"code": "no_checks_left"`, `"state": "out-of-checks"`, a `remedy`,
+`topUpUrl` when the service sent one, and the plan as `changes` for the
+login's own workspace, and says so on stderr and in the text report. A
+check's answer carries the plan as `changes` too, and when less than a fifth
+of the month's changes is left, or none, the check says so in one line on
+stderr. The local review still runs and decides
 the exit code. `status` is `skipped` beside a clean review and `findings` (with
 `"staticStatus": "skipped"`) beside review findings. A clean review of the
 whole change approves the tree for push; one that read only part of it, as

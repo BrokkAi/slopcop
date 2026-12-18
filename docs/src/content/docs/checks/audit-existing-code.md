@@ -34,7 +34,7 @@ top-level directory, and the slices the audit would send:
 
 ```text
 Audit plan at 71f76b17ba29: 344 files, 3.5 MiB, in 8 checks. No check was sent.
-Workspace: "Acme" (0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check. The workspace has 812 of its 1000 free checks left this month, until 2027-01-01, so 8 checks cost nothing.
+Workspace: "Acme" (0b5e7d2c-4f1a-4c3e-9a8b-6d2f1e0c7a54), chosen by this checkout's mapping (`slopcop workspace map`). Each slice is one check. On the workspace's plan an audit counts as one change of the branch it runs on, however many slices it sends: its largest slice (512.0 KiB) sets the size and every 8 checks after the first 8 count once more, so on a branch not checked before 8 checks come to at most about 3 changes. The workspace has 112 of its 150 changes left this period, until 2027-01-01.
 Each slice holds at most 300 files and 512.0 KiB.
 
 By top-level directory:
@@ -52,15 +52,24 @@ Slices:
 A slice is named for the module, or the directory two levels deep, that
 holds most of its bytes, and for the next one too when the first holds less
 than half. With a login, the plan asks the service the workspace's name and
-its free checks left; that request costs nothing.
+what its plan has left; that request costs nothing.
 
-Every slice is one hosted check, counted like any other: it comes out of the
-workspace's free checks for the month first. Paid plans are coming soon;
-until then, slices past the free checks run at no charge. For the login's own
-workspace, the plan says what the audit costs: an audit usually fits in the
-free checks, and then the plan says it costs nothing. For another workspace, or when the service
-does not say, the plan gives the number of checks only. See
-[Credits](/account/credits/).
+Every slice is one hosted check, but the audit counts toward the workspace's
+[plan](/account/credits/) as one change of the branch it runs on (on the
+default branch, with that day's pushes), however many slices it sends. Every
+slice is checked against the same commit, so its largest slice sets the size,
+one change per started 250 KB of analysed text, and every 8 slices after the
+first 8 count once more. For the login's own workspace, the plan says about
+how many changes that comes to at most on a branch not checked before, and
+how many the workspace has left this month. On a branch checked before, its
+earlier checks can bring the next block of 8 sooner, so count one more. For another workspace, or when the service does not say, the plan
+gives the number of checks only.
+
+When the workspace has used its changes and has no change credits it may
+spend, or its plan is paused, the service refuses the slices that would add
+to the audit's change: `slopcop audit` fails them with `insufficient_credits` and
+exits `4`, so a person decides before the audit goes on. See
+[Plans](/account/credits/#when-the-changes-run-out).
 
 ## Leave out what no rule should check
 
@@ -215,7 +224,7 @@ line for the whole audit. `--format json` prints:
 | Field | Meaning |
 | --- | --- |
 | `status` | `findings`, `failed`, `incomplete`, `pending` or `clean`, for the slices sent; `nothing_sent` when `--rest` found every slice sent by earlier runs, which says nothing of their results |
-| `workspace` | The workspace the checks counted against: `id`, `name`, the `source` that chose it, and, for the login's own workspace, `credits`: its free checks left and its credits |
+| `workspace` | The workspace the checks counted against: `id`, `name`, the `source` that chose it, and, for the login's own workspace, `changes`: its plan and what is left of it this month. The plan's JSON also has `changesEstimate`, about the most the whole audit counts, in changes |
 | `scope` | What the whole plan audits (`files`, `bytes`) and what it leaves out: `excludedFiles`, `skippedFiles`, and `skipped`, the largest of those with the reason |
 | `summary.checks`, `summary.planned` | Checks sent by this run, and checks the whole audit takes |
 | `summary.newFindings` | Findings across the slices sent |

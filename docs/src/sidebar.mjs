@@ -49,7 +49,7 @@ export const sidebar = [
       { label: 'Workspaces', slug: 'account/workspaces' },
       { label: 'Repositories', slug: 'account/repositories' },
       { label: 'Private repositories', slug: 'account/private-repositories' },
-      { label: 'Credits and what it costs', slug: 'account/credits' },
+      { label: 'Plans and what they cost', slug: 'account/credits' },
       { label: 'The web app', slug: 'account/web-app' },
       { label: 'Data and privacy', slug: 'account/privacy' },
     ],

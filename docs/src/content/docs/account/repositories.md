@@ -33,8 +33,8 @@ runs in (the one the checkout is mapped to, the login's, or the one
 `--workspace` names), which then pays for its checks, and says
 `added owner/name to "Workspace"` on stderr. An agent's checks and the Stop
 hook add a repository the same way, so an agent is not stopped to ask.
-Repositories are free; a check uses one of the workspace's free checks for the
-month, and runs at no charge past those while paid plans are coming soon. A public repository works at once; a private one needs the
+Repositories are free; checks count toward the workspace's
+[plan](/account/credits/), by change. A public repository works at once; a private one needs the
 workspace's
 [GitHub App, GitLab, or Bitbucket connection](/account/private-repositories/).
 
@@ -126,7 +126,7 @@ button for the owner to disable it.
 ## Active and disabled
 
 Every repository a workspace has is **active** or **disabled**. Repositories
-are free ([Credits](/account/credits/)); a disabled one is not checked, and
+are free ([Plans](/account/credits/)); a disabled one is not checked, and
 keeps its reports, findings, and settings. A check of a disabled repository
 answers `repository_disabled`; `slopcop whoami` names the workspace that
 disabled it.
@@ -176,7 +176,7 @@ checked: repositories are free and there is no limit on how many are active.
 
 ## What stays in the web app
 
-Deleting a repository and its records, archiving a workspace, members, credits,
+Deleting a repository and its records, archiving a workspace, members, the plan,
 and turning [pull request checks](/checks/pull-requests/) on or off stay in the
 web app. See [The web app](/account/web-app/). A repository's own rules live in
 the repository itself; see [Repository rules](/checks/repository-rules/).
