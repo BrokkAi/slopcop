@@ -99,12 +99,14 @@ may spend (Free has none), or its plan is paused:
   with `code: no_checks_left` and exits as the local review decides; see
   [Exit codes](/checks/exit-codes/#a-workspace-with-no-checks-left).
 - **The local review keeps running**, on your own model logins.
-- **A change already counted keeps its checks** while they add nothing to it:
-  up to its block of 8 checks, at the size it was counted at.
+- **On a plan that ran out, a change already counted keeps its checks** while
+  they add nothing to it: up to its block of 8 checks, at the size it was
+  counted at. A paused plan skips every static check, these included.
 - When the changes ran out, checks start again when the next month's changes
-  arrive, or as soon as the owner buys change credits or moves to a larger
-  plan. When the plan is paused, they start again only once the owner picks a
-  plan.
+  arrive, or as soon as the owner moves to a larger plan or adds change
+  credits the spend cap lets the workspace spend: with the cap reached, the
+  owner raises it or turns it off too. When the plan is paused, checks start
+  again only once the owner picks a plan.
 
 ## See what is left
 
