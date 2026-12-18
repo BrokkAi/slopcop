@@ -101,8 +101,10 @@ may spend (Free has none), or its plan is paused:
 - **The local review keeps running**, on your own model logins.
 - **A change already counted keeps its checks** while they add nothing to it:
   up to its block of 8 checks, at the size it was counted at.
-- Checks start again when the next month's changes arrive, or as soon as the
-  owner buys change credits or moves to a larger plan.
+- When the changes ran out, checks start again when the next month's changes
+  arrive, or as soon as the owner buys change credits or moves to a larger
+  plan. When the plan is paused, they start again only once the owner picks a
+  plan.
 
 ## See what is left
 
