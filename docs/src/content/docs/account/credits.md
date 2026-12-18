@@ -60,7 +60,9 @@ it, and by how many times it is checked:
 - **8 checks are included in each change.** Each further 8 checks of the same
   change count as one more.
 
-A check that fails or that the service cannot run is not counted. Stopping
+A check the service cannot run, or that stops with an error before it
+finishes, is not counted. A check that finishes is counted, even when its
+findings, or the local review, make `slopcop check` exit non-zero. Stopping
 `slopcop check` with Ctrl-C does not stop a check already sent: it finishes,
 and counts, on the service. The local
 review, which runs on your own model logins, is never counted: it costs

@@ -57,12 +57,13 @@ what its plan has left; that request costs nothing.
 Every slice is one hosted check, but the audit counts toward the workspace's
 [plan](/account/credits/) as one change of the branch it runs on (on the
 default branch, with that day's pushes), however many slices it sends. Every
-slice is checked against the same commit, so its largest slice sets the size,
-one change per started 250 KB of analysed text, and every 8 slices after the
-first 8 count once more. For the login's own workspace, the plan says about
+slice is checked against the same commit, so its largest slice sets the size:
+half a change under about 2 KB of analysed text, otherwise one change per
+started 250 KB. Every 8 slices after the first 8 count once more. For the login's own workspace, the plan says about
 how many changes that comes to at most on a branch not checked before, and
 how many the workspace has left this month. On a branch checked before, its
-earlier checks can bring the next block of 8 sooner, so count one more. For another workspace, or when the service does not say, the plan
+earlier checks can bring the next block of 8 sooner, so count one more. For
+another workspace, or when the service does not say, the plan
 gives the number of checks only.
 
 When the workspace has used its changes and has no change credits it may
