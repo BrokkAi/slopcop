@@ -3163,7 +3163,7 @@ func TestLowBalanceLinePrefersChanges(t *testing.T) {
 		t.Errorf("run out: %q", got)
 	}
 	runOut.Plan = "team"
-	if got := LowBalanceLine(nil, runOut); !strings.HasSuffix(got, "; a workspace owner can add change credits or change the plan on the Credits page in SlopCop") {
+	if got := LowBalanceLine(nil, runOut); !strings.HasSuffix(got, "; a workspace owner can add change credits, raise the spend cap, or change the plan on the Credits page in SlopCop") {
 		t.Errorf("run out on a paid plan: %q", got)
 	}
 }

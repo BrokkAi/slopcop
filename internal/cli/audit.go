@@ -290,7 +290,7 @@ func auditChangesText(checks int, largest int64, changes *service.Changes) strin
 		if changes.Plan == "free" {
 			text += ", or until a workspace owner moves to a paid plan."
 		} else {
-			text += ", or until a workspace owner adds change credits or changes the plan."
+			text += ", or until a workspace owner adds change credits, raises the spend cap, or changes the plan."
 		}
 	case changes.Unlimited():
 		text += " The plan has no fixed allowance."

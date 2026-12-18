@@ -67,8 +67,8 @@ another workspace, or when the service does not say, the plan
 gives the number of checks only.
 
 When the workspace has used its changes and has no change credits it may
-spend, or its plan is paused, the service refuses the slices that would add
-to the audit's change: `slopcop audit` fails them with `insufficient_credits` and
+spend, the service refuses the slices that would add to the audit's change;
+when its plan is paused, it refuses every slice: `slopcop audit` fails them with `insufficient_credits` and
 exits `4`, so a person decides before the audit goes on. See
 [Plans](/account/credits/#when-the-changes-run-out).
 

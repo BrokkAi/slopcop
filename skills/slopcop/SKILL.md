@@ -99,8 +99,8 @@ plan, and you never do either.
   plan and a `Changes:` line with what is left this month.
 - When less than a fifth of the plan's changes is left, a check says
   `slopcop: <n> changes left on this workspace's plan this period (until
-  <date>)...; a workspace owner can add change credits or change the plan at
-  <url>` on stderr, and when none is left, `slopcop: this workspace has no
+  <date>)...; a workspace owner can add change credits, raise the spend cap, or
+  change the plan at <url>` on stderr, and when none is left, `slopcop: this workspace has no
   changes left on its plan this period: ...`. In `json` the `changes` block
   has `low: true` or `runOut: true` with the same figures. The Stop hook says
   it once a session. Tell the user once in a session, with the link, and keep
