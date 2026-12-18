@@ -7,7 +7,8 @@ sidebar:
 
 **SlopCop is priced by reviewed change.** Each workspace has a plan, and the
 plan includes a number of changes each month. A change is the work you check,
-not each time you check it: a pull request checked eight times is one change.
+not each time you check it: a pull request checked eight times counts once,
+at its size (see [What a change counts](#what-a-change-counts)).
 Members are unlimited on every plan, and repositories are free.
 
 | Plan | Price a month | Changes a month |
