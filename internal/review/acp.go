@@ -57,6 +57,11 @@ type reviewClient struct {
 	// spent is what SlopCop's own chat agent says its requests used so far.
 	// It sends that as it goes because a prompt that fails returns no usage.
 	spent *chatagent.UsageMeta
+	// dshData is the data directory a dsh reviewer saves its sessions in,
+	// and dshSpent what the saved session said it had used at dsh's last
+	// usage update: a failed turn's only token report (dshusage.go).
+	dshData  string
+	dshSpent *acp.Usage
 	// reads follows the tool calls, for the reviewer's coverage.
 	reads readTracker
 }
@@ -126,6 +131,11 @@ func (c *reviewClient) SessionUpdate(_ context.Context, n acp.SessionNotificatio
 		}
 		if m := chatagent.ReadUsageMeta(u.UsageUpdate.Meta); m != nil {
 			c.spent = m
+		}
+		if c.dshData != "" {
+			if spent := dshSessionUsage(c.dshData, n.SessionId); spent != nil {
+				c.dshSpent = spent
+			}
 		}
 	}
 	if u.AgentMessageChunk != nil && u.AgentMessageChunk.Content.Text != nil {
@@ -538,6 +548,9 @@ func startRunnerWith(ctx context.Context, root string, argv []string, f Family, 
 	}
 	go func() { _ = s.cmd.Wait(); close(s.exited) }()
 	s.client = &reviewClient{stderr: s.stderr, refuseAll: opts.refuseAll, readRoot: opts.readRoot, onRead: opts.onRead}
+	if f == Flash {
+		s.client.dshData = dshDataDir(s.cmd.Env)
+	}
 	if len(opts.readDirs) > 0 {
 		s.client.fence = newReadFence(opts.readDirs...)
 		s.client.tools = &toolNames{}
@@ -947,6 +960,9 @@ func (s *runner) turn(prompt string) (string, *Usage, error) {
 	if s.meter != nil {
 		s.meter.arm()
 	}
+	s.client.mu.Lock()
+	dshBefore := s.client.dshSpent
+	s.client.mu.Unlock()
 	r, err := s.conn.Prompt(s.ctx, acp.PromptRequest{SessionId: s.session, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	if err == nil && r.StopReason != acp.StopReasonEndTurn {
 		err = fmt.Errorf("incomplete turn: %s", r.StopReason)
@@ -962,6 +978,13 @@ func (s *runner) turn(prompt string) (string, *Usage, error) {
 			reported = m.Usage
 		}
 		partial = m.Partial
+	}
+	// dsh reports usage only with a finished turn. A failed one counts what
+	// its saved session gained, which leaves out the call it failed in.
+	if reported == nil {
+		if u := usageSince(s.client.dshSpent, dshBefore); u != nil {
+			reported, partial = u, true
+		}
 	}
 	// The cost is the session's so far. One that no update of this turn
 	// brought is an earlier turn's: it does not cover this one, so the turn

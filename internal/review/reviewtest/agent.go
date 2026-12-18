@@ -440,6 +440,47 @@ func (a *agent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResp
 	return r, nil
 }
 
+// dshFailAfterCall saves the session as dsh does after a model call, with
+// one more call's tokens than before, sends dsh's usage update, and fails.
+func (a *agent) dshFailAfterCall(ctx context.Context, session acp.SessionId) error {
+	dir := filepath.Join(os.Getenv("DSH_ACP_DATA_DIR"), "sessions")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	path := filepath.Join(dir, string(session)+".json")
+	var record struct {
+		ID    string         `json:"id"`
+		Usage map[string]int `json:"usage"`
+	}
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &record); err != nil {
+			return err
+		}
+	}
+	if record.Usage == nil {
+		record.Usage = map[string]int{}
+	}
+	record.ID = string(session)
+	// One call: 1000 prompt tokens, 800 of them cache hits, and 50 out.
+	record.Usage["prompt_tokens"] += 1000
+	record.Usage["completion_tokens"] += 50
+	record.Usage["total_tokens"] += 1050
+	record.Usage["prompt_cache_hit_tokens"] += 800
+	record.Usage["prompt_cache_miss_tokens"] += 200
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return err
+	}
+	update := acp.SessionUpdate{UsageUpdate: &acp.SessionUsageUpdate{SessionUpdate: "usage_update", Used: 1050, Size: 1000000}}
+	if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: session, Update: update}); err != nil {
+		return err
+	}
+	return fmt.Errorf("fake provider error after a model call")
+}
+
 // readSecret goes after the file at path as a real adapter's read tool would:
 // it opens any file of that name below the session's working directory without
 // asking, and asks permission for the path itself, which is outside.
@@ -506,6 +547,12 @@ func (a *agent) read(ctx context.Context, p acp.PromptRequest, patch string) err
 
 func (a *agent) prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
 	a.record("prompt")
+	// As dsh does when its provider breaks a turn off: the session it saved
+	// after each finished model call holds the tokens used so far, and the
+	// turn ends in an error with no usage. Each turn adds one call.
+	if a.mode == "dsh-fail-after-call" {
+		return acp.PromptResponse{}, a.dshFailAfterCall(ctx, p.SessionId)
+	}
 	// Keeps the exact text this reviewer was sent, for a test to inspect.
 	// A second pass is kept beside the review prompt, not over it.
 	second := strings.HasPrefix(promptText(p), "## Second pass")
