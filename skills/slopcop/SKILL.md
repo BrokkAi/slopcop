@@ -70,8 +70,10 @@ merging upstream; the message says so). In `static` mode nothing checked the cha
 `0` with `"status": "skipped"` and `"approved": false`.
 
 Carry on with the review's result, and tell the user once, in your summary,
-that the static check was skipped because the workspace's plan has run out (or
-is paused), when the next month's changes arrive, and the link. Do not
+that the static check was skipped because the workspace's plan has run out,
+when the next month's changes arrive, and the link. For a paused plan
+(`changes.status` is `paused`), say instead that it starts again once a
+workspace owner picks a plan: a paused plan does not renew. Do not
 describe the change as statically checked, and do not retry the check to get a
 static result: only a workspace owner buys change credits or changes the
 plan, and you never do either.
@@ -99,8 +101,8 @@ plan, and you never do either.
   plan and a `Changes:` line with what is left this month.
 - When less than a fifth of the plan's changes is left, a check says
   `slopcop: <n> changes left on this workspace's plan this period (until
-  <date>)...; a workspace owner can change the plan, or add change credits or
-  raise the spend cap, whichever the Credits page shows is short, at <url>` on stderr, and when none is left, `slopcop: this workspace has no
+  <date>)...; a workspace owner can change the plan, or add change credits,
+  raise the spend cap, or both, as the Credits page shows, at <url>` on stderr, and when none is left, `slopcop: this workspace has no
   changes left on its plan this period: ...`. In `json` the `changes` block
   has `low: true` or `runOut: true` with the same figures. The Stop hook says
   it once a session. Tell the user once in a session, with the link, and keep
@@ -565,7 +567,7 @@ the usual codes mean:
 | `payload_too_large` | The change is over the service's limit; check a smaller change. |
 | `repository_too_large` | The repository is over the service's size limit (50,000 files or 512 MiB, on every plan), so nothing was checked, and retrying as is will not help. The lines after the remedy (and `sizeBreakdown` in `--format json`) name the base tree's largest paths, measured locally, and a ready `[check] exclude` snippet. Act on it as for `repositorySize.nearLimit`. |
 | `finding_not_found` | `slopcop ignore`, `unignore` or `dictionary add` got an id that is not from a check run with this login; use one a check printed. |
-| `insufficient_credits` | The workspace's plan has used its changes this month and has no change credits it may spend, or is paused, so no new static check runs. `slopcop audit` and the automatic check fail with this code. `slopcop check` does not fail: it skips the static half (see "When the workspace has no checks left"). Tell the user; a workspace owner changes the plan, or buys change credits or raises the spend cap, whichever the Credits page shows is short, at the printed link (on Free, moves to a paid plan). |
+| `insufficient_credits` | The workspace's plan has used its changes this month and has no change credits it may spend, or is paused, so no new static check runs. `slopcop audit` and the automatic check fail with this code. `slopcop check` does not fail: it skips the static half (see "When the workspace has no checks left"). Tell the user; a workspace owner changes the plan, or buys change credits, raises the spend cap, or both, as the Credits page shows, at the printed link (on Free, moves to a paid plan). |
 | `repository_disabled` | The workspace has the repository disabled, by a person or past its active limit. Do not re-enable or re-add it; run `slopcop whoami` to name that workspace, and tell the user that only a person can turn it back on. |
 | `workspace_not_found` | Pick a name from `slopcop workspace list`. |
 | `repository_add_unconfirmed` | An older slopcop reached a repository the workspace does not have without adding it. Update slopcop and check again. |

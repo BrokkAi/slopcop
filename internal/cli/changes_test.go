@@ -40,7 +40,7 @@ const (
 	trialChanges  = `"status": "trialing", "changesIncluded": 150, "changesUsed": 3, "changesLeft": 147, "credits": 0, "creditsSpendable": 0, "low": false, "runOut": false`
 )
 
-const lowChangesLine = "slopcop: 25 changes left on this workspace's plan this period (until 2027-01-01), and 4 change credits; a workspace owner can change the plan, or add change credits or raise the spend cap, whichever the Credits page shows is short, at https://slopcop.test/credits\n"
+const lowChangesLine = "slopcop: 25 changes left on this workspace's plan this period (until 2027-01-01), and 4 change credits; a workspace owner can change the plan, or add change credits, raise the spend cap, or both, as the Credits page shows, at https://slopcop.test/credits\n"
 
 // A check answer that carries changes says when they run low, once, after
 // the report, and JSON carries the block as the service sent it.
@@ -175,7 +175,7 @@ func TestNoChangesLeftSkipsTheStaticHalfInThePlansWords(t *testing.T) {
 	}
 	if !strings.Contains(doc.Message, "no changes left on its plan this period, so the static check of this change was skipped. The local review still ran") ||
 		doc.TopUpURL != "https://slopcop.test/credits" ||
-		doc.Remedy != "A workspace owner can change the plan, or add change credits or raise the spend cap, whichever the Credits page shows is short, at https://slopcop.test/credits, or the next period's changes arrive on 2027-01-01." {
+		doc.Remedy != "A workspace owner can change the plan, or add change credits, raise the spend cap, or both, as the Credits page shows, at https://slopcop.test/credits, or the next period's changes arrive on 2027-01-01." {
 		t.Errorf("message = %q, remedy = %q, topUpUrl = %q", doc.Message, doc.Remedy, doc.TopUpURL)
 	}
 	if strings.Contains(stderr, "insufficient_credits") || !strings.Contains(stderr, "may be pushed") {

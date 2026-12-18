@@ -1444,7 +1444,7 @@ func LowChangesLine(changes *service.Changes) string {
 		where = "at " + changes.PlanURL
 	}
 	end := changes.PeriodEnd()
-	act := "a workspace owner can change the plan, or add change credits or raise the spend cap, whichever the Credits page shows is short, "
+	act := "a workspace owner can change the plan, or add change credits, raise the spend cap, or both, as the Credits page shows, "
 	if changes.Plan == "free" {
 		// Free has no change credits.
 		act = "a workspace owner can move to a paid plan "
