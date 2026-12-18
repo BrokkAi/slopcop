@@ -1096,7 +1096,7 @@ func changesRemedy(changes *service.Changes, url string) string {
 	if changes.Paused() {
 		return "A workspace owner picks a plan " + where + "; for help, write to " + supportContact + "."
 	}
-	text := "A workspace owner can change the plan, or add change credits and raise the spend cap if it is reached, " + where
+	text := "A workspace owner can change the plan, or add change credits or raise the spend cap, whichever the Credits page shows is short, " + where
 	if changes.Plan == "free" {
 		// Free has no change credits: a paid plan, or the next period.
 		text = "A workspace owner can move to a paid plan " + where
