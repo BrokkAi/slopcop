@@ -271,7 +271,9 @@ check:
 - **About the run:** the CLI version, the mode, a label for where the intent came
   from (never the intent), where the check was started (`cli`, the command
   line), the base and reviewed tree ids, and whether the review was reused. For each reviewer: its position, family, adapter and version,
-  model, effort, status, duration, how well its reply followed the format, and
+  model, effort, status, why a failed reviewer failed (one word from a fixed
+  list, such as `timeout` or `provider_error`; never its error text), duration,
+  how well its reply followed the format, and
   how many findings it reported, including how many a standing finding override
   left out.
 - **What each reviewer used:** how many prompts it was sent and how many ended

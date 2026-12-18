@@ -69,6 +69,10 @@ func TestFailedDSHTurnReportsSavedUsage(t *testing.T) {
 	if len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusFailed {
 		t.Fatalf("%+v", v)
 	}
+	// The adapter's JSON-RPC error is the provider's.
+	if v.Reviewers[0].FailureKind != FailureProviderError {
+		t.Fatalf("kind %q", v.Reviewers[0].FailureKind)
+	}
 	u := v.Reviewers[0].Usage
 	if u == nil || u.Prompts == 0 {
 		t.Fatalf("usage %+v", u)
@@ -107,7 +111,7 @@ func TestProseBeforeCleanReplyIsNoFinding(t *testing.T) {
 		o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra, Flash}, Adapters: map[string][]string{"codex": fakeAdapter("clean", "gpt-6-terra", ""), "dsh": fakeAdapter("prose-clean-once", "deepseek-flash", "")}}}
 		v := Run(context.Background(), store, c, o)
 		r := v.Reviewers[1]
-		if v.Status != StatusClean || len(v.Findings()) != 0 || r.Status != StatusClean || !strings.Contains(r.FirstError, "not a verdict") {
+		if v.Status != StatusClean || len(v.Findings()) != 0 || r.Status != StatusClean || !strings.Contains(r.FirstError, "not a verdict") || r.FailureKind != "" {
 			t.Fatalf("%+v", v)
 		}
 	})
@@ -116,7 +120,7 @@ func TestProseBeforeCleanReplyIsNoFinding(t *testing.T) {
 		o := Options{Root: root, Settings: Settings{Reviewers: []Family{Terra, Flash}, Adapters: map[string][]string{"codex": fakeAdapter("clean", "gpt-6-terra", ""), "dsh": fakeAdapter("prose-clean", "deepseek-flash", "")}}}
 		v := Run(context.Background(), store, c, o)
 		r := v.Reviewers[1]
-		if v.Status != StatusFailed || !v.Incomplete || len(v.Findings()) != 0 || r.Status != StatusFailed || !strings.Contains(r.Error, "not a verdict") {
+		if v.Status != StatusFailed || !v.Incomplete || len(v.Findings()) != 0 || r.Status != StatusFailed || !strings.Contains(r.Error, "not a verdict") || r.FailureKind != FailureInvalidReply {
 			t.Fatalf("%+v", v)
 		}
 	})
@@ -144,7 +148,7 @@ func TestAuthFailureKeepsPartial(t *testing.T) {
 	v := Run(context.Background(), store, c, o)
 	// Findings stand even though the other reviewer failed; a missing login
 	// is not retried.
-	if v.Status != StatusFindings || len(v.Reviewers) != 2 || !strings.Contains(v.Reviewers[0].Text, "fake defect") || v.Reviewers[1].Status != StatusFailed || v.Reviewers[1].FirstError != "" {
+	if v.Status != StatusFindings || len(v.Reviewers) != 2 || !strings.Contains(v.Reviewers[0].Text, "fake defect") || v.Reviewers[1].Status != StatusFailed || v.Reviewers[1].FirstError != "" || v.Reviewers[1].FailureKind != FailureAuth {
 		t.Fatalf("%+v", v)
 	}
 	if err := store.Override("reason", c.Tree); err == nil {
@@ -316,7 +320,7 @@ func TestReviewerSessionsAreDeleted(t *testing.T) {
 // full timeout.
 func TestStartupTimeoutIsNotRetried(t *testing.T) {
 	v, data := runTimingOut(t, "hang-session", "new-session")
-	if v.Status != StatusFailed || v.Reviewers[0].FirstError != "" || !strings.Contains(v.Reviewers[0].Error, "deadline exceeded") || strings.Count(data, "new-session") != 1 {
+	if v.Status != StatusFailed || v.Reviewers[0].FirstError != "" || !strings.Contains(v.Reviewers[0].Error, "deadline exceeded") || v.Reviewers[0].FailureKind != FailureTimeout || strings.Count(data, "new-session") != 1 {
 		t.Fatalf("%+v\n%s", v, data)
 	}
 }
@@ -492,7 +496,7 @@ func TestConnectionErrorReplyFails(t *testing.T) {
 	trace := filepath.Join(t.TempDir(), "trace")
 	o := Options{Root: root, Intent: "request", Settings: Settings{Reviewers: []Family{Terra}, Adapters: map[string][]string{"codex": fakeAdapter("offline", "gpt-6.10-terra", trace)}}}
 	v := Run(context.Background(), s, c, o)
-	if v.Status != StatusFailed || len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusFailed || !strings.Contains(v.Reviewers[0].Error, "could not be reached") {
+	if v.Status != StatusFailed || len(v.Reviewers) != 1 || v.Reviewers[0].Status != StatusFailed || !strings.Contains(v.Reviewers[0].Error, "could not be reached") || v.Reviewers[0].FailureKind != FailureConnectionReply {
 		t.Fatalf("%+v", v)
 	}
 	data, _ := os.ReadFile(trace)
@@ -790,6 +794,9 @@ func TestTimeoutAndCancel(t *testing.T) {
 			v := Run(ctx, s, c, o)
 			if v.Status != StatusFailed || time.Since(start) > 3*time.Second {
 				t.Fatalf("%+v", v)
+			}
+			if want := map[string]FailureKind{"timeout": FailureTimeout, "hang": FailureCanceled}[mode]; v.Reviewers[0].FailureKind != want {
+				t.Fatalf("kind %q, want %q", v.Reviewers[0].FailureKind, want)
 			}
 			if mode == "timeout" {
 				traceData, _ := os.ReadFile(trace)

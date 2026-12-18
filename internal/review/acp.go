@@ -965,7 +965,7 @@ func (s *runner) turn(prompt string) (string, *Usage, error) {
 	s.client.mu.Unlock()
 	r, err := s.conn.Prompt(s.ctx, acp.PromptRequest{SessionId: s.session, Prompt: []acp.ContentBlock{acp.TextBlock(prompt)}})
 	if err == nil && r.StopReason != acp.StopReasonEndTurn {
-		err = fmt.Errorf("incomplete turn: %s", r.StopReason)
+		err = fmt.Errorf("%w: %s", errIncompleteTurn, r.StopReason)
 	}
 	if s.ollama != nil {
 		err = s.ollama.finish(err, r.Usage)
@@ -1000,10 +1000,10 @@ func (s *runner) turn(prompt string) (string, *Usage, error) {
 	// Some adapters end the turn normally with their own connection error
 	// as the reply. That is a failed reviewer, not a finding.
 	if err == nil && connectionReply(text) {
-		err = fmt.Errorf("the adapter could not reach its provider and replied with its error instead of a review: %s", text)
+		err = fmt.Errorf("%w: %s", errConnectionReply, text)
 	}
 	if err == nil && s.copilot && copilotErrorReply(text) {
-		err = fmt.Errorf("Copilot ended the turn with its own error instead of a review: %s", text)
+		err = fmt.Errorf("%w: %s", errCopilotErrorReply, text)
 	}
 	return text, usage, err
 }

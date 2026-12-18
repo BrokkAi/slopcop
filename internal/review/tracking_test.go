@@ -60,7 +60,8 @@ func TestBuildReportFromVerdicts(t *testing.T) {
 	if clean := report.Reviewers[2]; clean.ParseQuality != ParseParsed || clean.FindingCount != 0 {
 		t.Fatalf("clean = %+v", clean)
 	}
-	if failed := report.Reviewers[3]; failed.Position != 4 || failed.Status != StatusFailed || failed.ParseQuality != "" {
+	// A verdict saved before reviewers had a kind gets one from its text.
+	if failed := report.Reviewers[3]; failed.Position != 4 || failed.Status != StatusFailed || failed.ParseQuality != "" || failed.FailureKind != FailureOther {
 		t.Fatalf("fallback = %+v", failed)
 	}
 	// An alias goes with the version it stood for, which prices it later.
@@ -68,7 +69,7 @@ func TestBuildReportFromVerdicts(t *testing.T) {
 		t.Fatalf("haiku = %+v", haiku)
 	}
 	body, _ := json.Marshal(report)
-	if !strings.Contains(string(body), `"model":"haiku","modelVersion":"5.5"`) {
+	if !strings.Contains(string(body), `"model":"haiku","modelVersion":"5.5"`) || strings.Count(string(body), `"failureKind"`) != 1 {
 		t.Fatalf("body = %s", body)
 	}
 	for _, never := range []string{"looked around", "boom", "actual user messages"} {
@@ -321,5 +322,23 @@ func TestChangeKeyNamesABranchWithoutItsName(t *testing.T) {
 	}
 	if ChangeKey(workspace, "") != "" || ChangeKey("", "main") != "" {
 		t.Fatal("a detached HEAD, or no workspace, has no key")
+	}
+}
+
+// TestReportSendsTheFailureKindNotTheError checks that a failed reviewer's
+// row carries the kind it was given, and never the error text, which can
+// quote the repository.
+func TestReportSendsTheFailureKindNotTheError(t *testing.T) {
+	v := Verdict{Status: StatusFailed, Capture: Capture{BaseTree: strings.Repeat("a", 40), Tree: strings.Repeat("b", 40)}, Reviewers: []Reviewer{
+		{Name: "1-flash", Family: Flash, Adapter: "dsh", Status: StatusFailed, Error: "incomplete turn: secret_repo_text", FailureKind: FailureIncompleteTurn},
+		{Name: "2-terra", Family: Terra, Status: StatusFailed, Error: "the reviewer made no progress for 5m0s"},
+	}}
+	report := reportOf(t, v)
+	if report.Reviewers[0].FailureKind != FailureIncompleteTurn || report.Reviewers[1].FailureKind != FailureInactivity {
+		t.Fatalf("rows = %+v", report.Reviewers)
+	}
+	body, _ := json.Marshal(report)
+	if !strings.Contains(string(body), `"failureKind":"incomplete_turn"`) || strings.Contains(string(body), "secret_repo_text") {
+		t.Fatalf("body = %s", body)
 	}
 }
