@@ -392,7 +392,7 @@ with Bitbucket in place of GitHub.
 ## What it costs
 
 A pull request is one change of the workspace's [plan](/account/credits/),
-however many times it is pushed and checked: 8 checks are included, and each
+however many times it is pushed: 8 checks are included, and each
 further 8 count as one more. A `slopcop check` of its branch, before or after
 the pull request opened, counts toward the same change. The repository itself
 is free. See [Plans and what they cost](/account/credits/).

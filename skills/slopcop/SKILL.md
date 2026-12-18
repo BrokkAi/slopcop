@@ -94,7 +94,7 @@ plan, and you never do either.
   ask for that service, tell them before you go on.
 - Checks count toward the workspace's plan by **change**, not by check: a
   pull request, a branch, or one person's checks of the default branch in a
-  day is one change however many times it is checked, with 8 checks included
+  day is one change, with 8 checks included
   and each further 8 counting once more. Checking your branch again after a
   fix is what the plan is for, so do not skip a check to save changes; do not
   run checks of an unchanged tree in a loop either. `slopcop status` shows the

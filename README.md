@@ -52,7 +52,7 @@ signs in through the browser device flow instead (see [Sign in](#sign-in)).
 Then open your agent in any repository you want checked: its first check adds
 the repository to your workspace (repositories are free; checks count toward
 the workspace's [plan](https://docs.slopcop.com/account/credits/) by change:
-a pull request or branch is one change however many times it is checked, and
+a pull request or branch is one change, with 8 checks of it included, and
 Free has 20 a month). `slopcop enable` is optional; see [Account](#account).
 
 ### Other channels

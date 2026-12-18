@@ -1,13 +1,13 @@
 ---
 title: Plans and what they cost
-description: "Each workspace has a plan with a number of reviewed changes a month: Free has 20, for personal workspaces only. A change is a pull request, a branch or a day's pushes to the default branch, however often it is checked. Change credits pay for more, within a spend cap. Members and repositories are free."
+description: "Each workspace has a plan with a number of reviewed changes a month: Free has 20, for personal workspaces only. A change is a pull request, a branch or a day's pushes to the default branch, with 8 checks included. Change credits pay for more, within a spend cap. Members and repositories are free."
 sidebar:
   order: 5
 ---
 
 **SlopCop is priced by reviewed change.** Each workspace has a plan, and the
 plan includes a number of changes each month. A change is the work you check,
-not each time you check it: a pull request checked twenty times is one change.
+not each time you check it: a pull request checked eight times is one change.
 Members are unlimited on every plan, and repositories are free.
 
 | Plan | Price a month | Changes a month |
@@ -28,7 +28,7 @@ workspace is paused until they do.
 
 ## What a change is
 
-SlopCop counts a change once, however many times it is checked:
+SlopCop counts a change once, with its first 8 checks included:
 
 - **A pull request** (or a GitLab merge request) is one change: its pull
   request checks and every `slopcop check` of its branch.

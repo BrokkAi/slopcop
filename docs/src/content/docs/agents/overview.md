@@ -45,8 +45,8 @@ For the hosted static check, sign in once with `slopcop login` and run
 
 Then open your agent in any repository you want checked: its first check adds
 the repository to your workspace. Repositories are free; checks count toward
-the workspace's [plan](/account/credits/), by change, however many times the
-agent checks one. To add one ahead of its
+the workspace's [plan](/account/credits/), by change, with 8
+checks of each included. To add one ahead of its
 first check, or to pick its workspace:
 
 ```console
