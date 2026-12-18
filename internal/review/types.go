@@ -209,6 +209,10 @@ type Reviewer struct {
 	// reviewer that was retried; the fields above describe the retry.
 	FirstError string `json:"firstError,omitempty"`
 	FirstLog   string `json:"firstLog,omitempty"`
+	// FailureKind says why a failed reviewer did not finish, from a fixed
+	// list; empty for one that finished, and for a failure saved before the
+	// kind was.
+	FailureKind FailureKind `json:"failureKind,omitempty"`
 	// StandsInFor names the reviewer a fallback replaced.
 	StandsInFor string `json:"standsInFor,omitempty"`
 	// Warning says how the reviewer ran differently from what was asked,

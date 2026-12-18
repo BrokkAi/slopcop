@@ -171,6 +171,7 @@ func (p *panel) review(name string, f Family) Reviewer {
 		if r.Model == copilotAuto {
 			p.copilot.release(f)
 		}
+		r.FailureKind = failureKind(err, failureText(r))
 		r.Error = explainFailure(r, err)
 		// Codex starts a session on any model it is configured with, and
 		// answers in prose when it cannot run it.
@@ -194,7 +195,7 @@ func (p *panel) attempt(name string, f Family, note string) (Reviewer, error) {
 			r = s.result
 		}
 		r.Error = startErr.Error()
-		return r, startErr
+		return r, setupError{startErr}
 	}
 	s.changed = p.changedPaths()
 	second := ""

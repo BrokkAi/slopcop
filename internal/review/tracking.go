@@ -108,8 +108,11 @@ type ReportReviewer struct {
 	ModelVersion string `json:"modelVersion,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Status       Status `json:"status"`
-	DurationMs   *int64 `json:"durationMs,omitempty"`
-	ParseQuality string `json:"parseQuality,omitempty"`
+	// FailureKind says why a failed reviewer did not finish, from a fixed
+	// list. Its error text is never sent: it may quote the repository.
+	FailureKind  FailureKind `json:"failureKind,omitempty"`
+	DurationMs   *int64      `json:"durationMs,omitempty"`
+	ParseQuality string      `json:"parseQuality,omitempty"`
 	// FindingCount is how many findings the CLI read in the reply, those cut
 	// from Findings and those a standing override left out included.
 	FindingCount int             `json:"findingCount"`
@@ -197,6 +200,12 @@ func BuildReport(v Verdict, version string, command func(Family) []string) (repo
 		}
 		if row.Status == "" {
 			row.Status = parseVerdict(r)
+		}
+		if row.Status == StatusFailed {
+			row.FailureKind = r.FailureKind
+			if row.FailureKind == "" {
+				row.FailureKind = failureKind(nil, r.Error)
+			}
 		}
 		if command != nil {
 			row.AdapterVersion = adapterVersion(command(r.Family))
