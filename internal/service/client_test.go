@@ -139,6 +139,40 @@ func TestCheckDecodesRunFailures(t *testing.T) {
 	}
 }
 
+func TestCheckBoundsDeclaredReasons(t *testing.T) {
+	const detail = `"detail": "type=inconclusive reasons=declared_inconclusive"`
+	longest := strings.Repeat("a", maxDeclaredReasonBytes)
+	for name, tc := range map[string]struct {
+		field string
+		want  DeclaredReasons
+	}{
+		"absent":         {``, nil},
+		"sent":           {`, "declaredReasons": ["first", "second"]`, DeclaredReasons{"first", "second"}},
+		"null":           {`, "declaredReasons": null`, nil},
+		"malformed":      {`, "declaredReasons": {"a": 1}`, nil},
+		"not strings":    {`, "declaredReasons": ["a", 1]`, nil},
+		"too many":       {`, "declaredReasons": ["1", "2", "3", "4", "5"]`, DeclaredReasons{"1", "2", "3", "4"}},
+		"longest":        {`, "declaredReasons": ["` + longest + `"]`, DeclaredReasons{longest}},
+		"too long":       {`, "declaredReasons": ["` + longest + `b", "kept"]`, DeclaredReasons{"kept"}},
+		"too many bytes": {`, "declaredReasons": ["` + strings.Repeat("é", 257) + `"]`, nil},
+		"more lines":     {`, "declaredReasons": ["a\nb", "a\u2028b", "", " ", "kept"]`, DeclaredReasons{"kept"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			payload := `{"status": "clean", "summary": {"newFindings": 0, "inconclusive": 1}, "inconclusive": [{"policyId": "acme.a", "reason": "inconclusive", ` + detail + tc.field + `}]}`
+			response, _, err := checkAnswer(http.StatusOK, http.Header{}, []byte(payload))
+			if err != nil {
+				t.Fatalf("checkAnswer: %v", err)
+			}
+			if response.Status != StatusClean || len(response.Inconclusive) != 1 || response.Inconclusive[0].PolicyID != "acme.a" {
+				t.Fatalf("response = %+v", response)
+			}
+			if got := response.Inconclusive[0].DeclaredReasons; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("declaredReasons = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckFillsMissingLists(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

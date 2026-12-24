@@ -1102,6 +1102,9 @@ type inconclusiveCheck struct {
 	// Reasons are the analyzer's reason codes, read from Detail, when it
 	// names any.
 	Reasons []string `json:"reasons,omitempty"`
+	// DeclaredReasons is what the rule's author wrote about why the rule
+	// ends inconclusive here, when it does so on purpose.
+	DeclaredReasons []string `json:"declaredReasons,omitempty"`
 	// Files are the repository paths the verdict concerns, when the service
 	// named them all.
 	Files []string `json:"files,omitempty"`
@@ -1128,12 +1131,13 @@ func inconclusiveChecks(response service.Response) []inconclusiveCheck {
 			}
 			seen[policy.PolicyID] = true
 			checks = append(checks, inconclusiveCheck{
-				PolicyID:  policy.PolicyID,
-				Reason:    policy.Reason,
-				Detail:    policy.Detail,
-				Reasons:   reasonCodes(policy.Detail),
-				Files:     policy.Files,
-				Elsewhere: elsewhere[policy.PolicyID],
+				PolicyID:        policy.PolicyID,
+				Reason:          policy.Reason,
+				Detail:          policy.Detail,
+				Reasons:         reasonCodes(policy.Detail),
+				DeclaredReasons: policy.DeclaredReasons,
+				Files:           policy.Files,
+				Elsewhere:       elsewhere[policy.PolicyID],
 			})
 		}
 	}
@@ -1177,9 +1181,9 @@ func inconclusiveLine(response service.Response, options Options) string {
 	return line
 }
 
-// writeInconclusive names each inconclusive check, one per line, counts the
-// ones past the listed bound, explains their reason codes, and says what a
-// clean result is worth.
+// writeInconclusive names each inconclusive check, one per line, followed by
+// any reasons its rule's author gave, counts the ones past the listed bound,
+// explains their reason codes, and says what a clean result is worth.
 func writeInconclusive(out *strings.Builder, response service.Response, options Options) {
 	checks := inconclusiveChecks(response)
 	total, elsewhere := inconclusiveCounts(response, checks)
@@ -1200,6 +1204,9 @@ func writeInconclusive(out *strings.Builder, response service.Response, options 
 			detail = " (" + printable(check.Detail) + ")"
 		}
 		fmt.Fprintf(out, "  %s%s%s%s\n", printable(check.PolicyID), detail, inconclusiveFiles(check.Files), where)
+		for _, reason := range check.DeclaredReasons {
+			fmt.Fprintf(out, "    The rule says: %s\n", printable(reason))
+		}
 	}
 	if unnamed := inconclusiveUnlisted(response, checks); unnamed > 0 {
 		fmt.Fprintf(out, "  and %d more\n", unnamed)
@@ -2178,6 +2185,11 @@ func writeSARIF(w io.Writer, response service.Response, options Options) error {
 		if len(check.Reasons) > 0 {
 			checkProperties["slopcop.reasons"] = check.Reasons
 		}
+		text := fmt.Sprintf("%s could not prove there is nothing more to find (%s)", check.PolicyID, why(check.Reason, check.Detail))
+		if len(check.DeclaredReasons) > 0 {
+			checkProperties["slopcop.declaredReasons"] = check.DeclaredReasons
+			text += ". The rule says: " + strings.Join(check.DeclaredReasons, "; ")
+		}
 		var locations []sarifLocation
 		for _, file := range check.Files {
 			locations = append(locations, sarifLocation{PhysicalLocation: sarifPhysicalLocation{
@@ -2185,10 +2197,8 @@ func writeSARIF(w io.Writer, response service.Response, options Options) error {
 			}})
 		}
 		notifications = append(notifications, sarifNotification{
-			Level: "note",
-			Message: sarifMessage{Text: fmt.Sprintf(
-				"%s could not prove there is nothing more to find (%s)", check.PolicyID, why(check.Reason, check.Detail),
-			)},
+			Level:      "note",
+			Message:    sarifMessage{Text: text},
 			Locations:  locations,
 			Descriptor: &sarifDescriptor{ID: check.PolicyID},
 			Properties: checkProperties,
