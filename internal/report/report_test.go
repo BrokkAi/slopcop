@@ -1739,6 +1739,63 @@ func TestEveryFormatCarriesAnInconclusiveDetailAndTheCut(t *testing.T) {
 	}
 }
 
+// BrokkAi/bifrost-service#2259: a rule its author ends inconclusive says why
+// in every format, as data, and an entry without a reason has no field.
+func TestEveryFormatCarriesARulesDeclaredReasons(t *testing.T) {
+	declared := unproven()
+	declared.Inconclusive[0].Detail = "type=inconclusive reasons=declared_inconclusive"
+	declared.Inconclusive[0].DeclaredReasons = service.DeclaredReasons{"the build file sets it", "evil\x1b[2J"}
+
+	got := renderWith(t, declared, FormatHuman, Options{Verbose: true})
+	for _, want := range []string{
+		"  acme.a (type=inconclusive reasons=declared_inconclusive) (files not named, so it may concern the change)\n" +
+			"    The rule says: the build file sets it\n" +
+			"    The rule says: evil\uFFFD[2J\n" +
+			"  acme.b (only files the change does not write)\n",
+		"  declared_inconclusive (1 of the named checks): the rule's author made it stop without a verdict in this case\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("verbose human = %q, want %q", got, want)
+		}
+	}
+
+	var document map[string]any
+	if err := json.Unmarshal([]byte(render(t, declared, FormatJSON)), &document); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	reasons := []any{"the build file sets it", "evil\x1b[2J"}
+	checks := document["inconclusive"].([]any)
+	if first := checks[0].(map[string]any); !reflect.DeepEqual(first["declaredReasons"], reasons) {
+		t.Errorf("json declaredReasons = %v", first)
+	}
+	if _, ok := checks[1].(map[string]any)["declaredReasons"]; ok {
+		t.Errorf("a check without declared reasons has the key: %v", checks[1])
+	}
+	if document["status"] != "clean" {
+		t.Errorf("status = %v", document["status"])
+	}
+
+	var log map[string]any
+	if err := json.Unmarshal([]byte(render(t, declared, FormatSARIF)), &log); err != nil {
+		t.Fatalf("sarif: %v", err)
+	}
+	invocation := log["runs"].([]any)[0].(map[string]any)["invocations"].([]any)[0].(map[string]any)
+	notes := invocation["toolExecutionNotifications"].([]any)
+	first, second := notes[0].(map[string]any), notes[1].(map[string]any)
+	if first["level"] != "note" || !reflect.DeepEqual(first["properties"].(map[string]any)["slopcop.declaredReasons"], reasons) {
+		t.Errorf("sarif note = %v", first)
+	}
+	if text := first["message"].(map[string]any)["text"].(string); !strings.HasSuffix(text, ". The rule says: the build file sets it; evil\x1b[2J") {
+		t.Errorf("sarif text = %q", text)
+	}
+	if _, ok := second["properties"].(map[string]any)["slopcop.declaredReasons"]; ok {
+		t.Errorf("a check without declared reasons has the property: %v", second)
+	}
+	if invocation["executionSuccessful"] != true {
+		t.Errorf("invocation = %v", invocation)
+	}
+}
+
 // BrokkAi/slopcop#141: an inconclusive check that names its files says where
 // in every format, and the human report bounds the list.
 func TestEveryFormatNamesTheFilesAnInconclusiveCheckConcerns(t *testing.T) {

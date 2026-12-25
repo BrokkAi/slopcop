@@ -44,7 +44,7 @@ CLI prints them with control characters replaced.
 
 A static-only failed check prints nothing on stdout; stderr starts with
 `slopcop: <code>:` followed by the service's message and remedy, verbatim, and
-any install or top-up link. `--verbose` names each inconclusive rule and up to five files it concerns, explains each reason code once in plain words, and, when a rule may concern the change, says a clean result does not show those rules found nothing there.
+any install or top-up link. `--verbose` names each inconclusive rule and up to five files it concerns, prints the reason a rule's author gave for ending it there (`The rule says:`), explains each reason code once in plain words, and, when a rule may concern the change, says a clean result does not show those rules found nothing there.
 
 After the static report, human output includes a Review section with each
 reviewer's verdict, text, log path, and intent source. A reviewer whose adapter
@@ -143,7 +143,7 @@ slopcop check --format json
 | `runFailures` | present when an analyzer run as a whole failed: each cause once, with `reason`, `detail`, and `policies`, the number of rules it left incomplete |
 | `incompleteUnlisted` | present when the service cut `incomplete`: how many of `summary.incompletePolicies` it does not name |
 | `incompleteReasons` | present when a rule did not complete: the named rules grouped by `reason` and `detail`, each with a `policies` count, most common first |
-| `inconclusive` | rules that ran but could not prove completeness, each with `policyId`, `reason`, `detail` when sent, `reasons` (the analyzer's reason codes read from `detail`) when it names any, `files` (the repository paths the check concerns) when the analyzer named them all, `elsewhere` |
+| `inconclusive` | rules that ran but could not prove completeness, each with `policyId`, `reason`, `detail` when sent, `reasons` (the analyzer's reason codes read from `detail`) when it names any, `declaredReasons` (at most four single lines, what the rule's author wrote about why the rule stops without a verdict here) when `reasons` has `declared_inconclusive` and the service sent them, `files` (the repository paths the check concerns) when the analyzer named them all, `elsewhere` |
 | `inconclusiveReasons` | present when a named inconclusive rule gave a reason code: the codes, most common first, each with `reason`, `meaning` (plain words, when the CLI knows the code) and `checks` (how many named rules gave it) |
 | `inconclusiveUnlisted` | present when the service cut `inconclusive`: how many of `summary.inconclusive` it does not name |
 | `changeCovered` | `true` only when some rules were inconclusive, every one concerns only files the change does not write, every other rule completed in full, and no changed file was omitted or excluded: the inconclusive verdicts say nothing about the change itself. Absent otherwise |
@@ -233,7 +233,7 @@ the list, one more `warning` notification counts the rest in
 `slopcop.runFailure`, `slopcop.reason`, `slopcop.detail`, and
 `slopcop.policies`, and the run carries `slopcop.runFailures`. Inconclusive rules appear as `note`
 notifications with `slopcop.inconclusive`, `slopcop.elsewhere`, and, when sent,
-`slopcop.detail` and `slopcop.reasons` properties, and one location per file the check concerns
+`slopcop.detail`, `slopcop.reasons` and `slopcop.declaredReasons` properties (the message text repeats the declared reasons), and one location per file the check concerns
 when the service named them, and the run carries `slopcop.inconclusiveUnlisted`
 when that list was cut;
 a finding a `slopcop: ignore` comment ignored is a result with an `inSource`

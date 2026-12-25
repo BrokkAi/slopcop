@@ -1038,7 +1038,9 @@ analyzer's reason codes (such as `partial_discovery`) once in plain words, and,
 when a check may concern the change, says a clean result does not show those
 checks found nothing there. `json` lists them in
 `inconclusive`, each with `policyId`, `reason`, `detail`, `reasons` (the
-analyzer's reason codes, read from `detail`), `files` (when the
+analyzer's reason codes, read from `detail`), `declaredReasons` (what the
+rule's author wrote about why the rule stops without a verdict here, when
+sent; `--verbose` prints it as `The rule says:`), `files` (when the
 analyzer named every file the check concerns) and `elsewhere` (true when it
 concerns only files the change does not write), beside the
 `summary.inconclusive` count, and groups them by code in
@@ -1049,7 +1051,8 @@ file was omitted or excluded, `human` says every
 check finished on the files the change writes, and `json` sets
 `changeCovered: true`. `--verbose` marks a check whose files the analyzer did
 not name, since it may concern the change. `sarif` adds a `note` notification per check
-with `slopcop.inconclusive`, `slopcop.elsewhere` and `slopcop.reasons` properties and one
+with `slopcop.inconclusive`, `slopcop.elsewhere`, `slopcop.reasons` and
+`slopcop.declaredReasons` properties and one
 location per file. The service names at most 50; the counts cover the rest.
 It does not yet say which functions or lines each one concerns, nor the
 analyzer's cause beyond its reason codes; that needs the analyzer to report

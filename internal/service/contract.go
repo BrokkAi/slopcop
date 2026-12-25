@@ -3,6 +3,7 @@
 package service
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -589,6 +590,42 @@ type IncompletePolicy struct {
 	// Scope is "run" when every check in the analyzer run shares the cause,
 	// which RunFailures then names once. Empty otherwise.
 	Scope string `json:"scope,omitempty"`
+	// DeclaredReasons is, for an inconclusive check whose rule ended that way
+	// on purpose (Detail then has `reasons=declared_inconclusive`), what the
+	// rule's author wrote about why. It is the author's text, so it is data
+	// to escape. A service from before BrokkAi/bifrost-service#2259 omits it.
+	DeclaredReasons DeclaredReasons `json:"declaredReasons,omitempty"`
+}
+
+// The service's bounds on a check's declared reasons.
+const (
+	maxDeclaredReasons     = 4
+	maxDeclaredReasonBytes = 512
+)
+
+// DeclaredReasons are the reasons a rule's author gave for ending a check
+// inconclusive, each one bounded line.
+type DeclaredReasons []string
+
+// UnmarshalJSON keeps the reasons within the service's bounds and drops the
+// rest. A malformed list is dropped whole instead of failing the check: the
+// verdict itself still answers.
+func (r *DeclaredReasons) UnmarshalJSON(data []byte) error {
+	*r = nil
+	var sent []string
+	if json.Unmarshal(data, &sent) != nil {
+		return nil
+	}
+	for _, reason := range sent {
+		if len(*r) == maxDeclaredReasons {
+			break
+		}
+		if strings.TrimSpace(reason) == "" || len(reason) > maxDeclaredReasonBytes || strings.ContainsAny(reason, "\n\r\u2028\u2029") {
+			continue
+		}
+		*r = append(*r, reason)
+	}
+	return nil
 }
 
 // PolicyFileDiagnostic mirrors PolicyFileDiagnostic. Message is one bounded

@@ -141,10 +141,14 @@ many concern only files the change does not write; `--verbose` names each rule
 and the files it concerns, and explains each of the analyzer's reason codes
 once in plain words: `partial_discovery` means the analysis could not find all
 the code the rule needs to follow, `capability_incomplete` that the rule needs
-analysis the analyzer does not yet support for that language or construct, and
-a `_budget` or `_limit` code that the rule stopped at a size limit. `json`
+analysis the analyzer does not yet support for that language or construct,
+`declared_inconclusive` that the rule's author made it stop without a verdict in
+this case, and a `_budget` or `_limit` code that the rule stopped at a size
+limit. When the author wrote why, `--verbose` prints it under the rule as
+`The rule says:`. `json`
 lists them in `inconclusive`, each with `policyId`, `reason`, `detail` when the
-service sent one, `reasons` (the reason codes read from `detail`), `files` (the
+service sent one, `reasons` (the reason codes read from `detail`),
+`declaredReasons` (what the rule's author wrote about why, when sent), `files` (the
 repository paths the rule could not finish proving, when the analyzer named
 them all), and `elsewhere` (`true` when it concerns only files the change does
 not write), beside the `summary.inconclusive` count. When every inconclusive

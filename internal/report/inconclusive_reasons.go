@@ -45,6 +45,7 @@ var reasonMeanings = map[string]string{
 	"reference_candidate_budget": "the check reached its limit on how many references it follows and stopped before following them all",
 	"deadline_exceeded":          "the check ran out of time",
 	"cancelled":                  "the check was stopped before it finished",
+	"declared_inconclusive":      "the rule's author made it stop without a verdict in this case",
 	"no_analyzable_files":        "no file in the check's scope could be analyzed",
 }
 
