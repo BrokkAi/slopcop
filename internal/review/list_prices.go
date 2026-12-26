@@ -4,7 +4,7 @@ package review
 
 // ListPricesDate is the day the list prices below last changed. A daily job
 // reads them again, and writes this file only when one differs.
-const ListPricesDate = "2026-12-04"
+const ListPricesDate = "2026-12-22"
 
 // listPrices are the vendors' published API prices, in US dollars per million
 // tokens, of each generation of a family a reviewer may run on: the newest
@@ -24,10 +24,12 @@ var listPrices = []ListedPrice{
 	{"flash", "4.1", "2026-09-10", Price{Input: 0.3, CachedRead: dollars(0.006), Output: 1.2}},
 	{"haiku", "5.5", "2026-10-07", Price{Input: 0.1, CachedRead: dollars(0.01), CachedWrite: dollars(0.125), Output: 0.5}},
 	{"haiku", "4.5", "2025-10-15", Price{Input: 1, CachedRead: dollars(0.1), CachedWrite: dollars(1.25), Output: 5}},
+	{"sonnet", "5.6", "2026-12-21", Price{Input: 2, CachedRead: dollars(0.1), CachedWrite: dollars(2.5), Output: 10}},
 	{"sonnet", "5.5", "2026-09-28", Price{Input: 2, CachedRead: dollars(0.1), CachedWrite: dollars(2.5), Output: 10}},
 	{"sonnet", "5", "2026-06-30", Price{Input: 2, CachedRead: dollars(0.2), CachedWrite: dollars(2.5), Output: 10}},
 	{"sonnet", "4.6", "2026-02-17", Price{Input: 3, CachedRead: dollars(0.3), CachedWrite: dollars(3.75), Output: 15}},
 	{"sonnet", "4.5", "2025-09-29", Price{Input: 3, CachedRead: dollars(0.3), CachedWrite: dollars(3.75), Output: 15}},
+	{"opus", "5.6", "2026-12-21", Price{Input: 4, CachedRead: dollars(0.2), CachedWrite: dollars(5), Output: 20}},
 	{"opus", "5.5", "2026-09-22", Price{Input: 4, CachedRead: dollars(0.2), CachedWrite: dollars(5), Output: 20}},
 	{"opus", "5", "2026-07-24", Price{Input: 5, CachedRead: dollars(0.5), CachedWrite: dollars(6.25), Output: 25}},
 	{"opus", "4.8", "2026-05-27", Price{Input: 5, CachedRead: dollars(0.5), CachedWrite: dollars(6.25), Output: 25}},
