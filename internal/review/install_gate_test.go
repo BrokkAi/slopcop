@@ -70,7 +70,7 @@ func TestNpxPackage(t *testing.T) {
 		argv []string
 		want string
 	}{
-		{[]string{"npx", "--yes", "@agentclientprotocol/codex-acp@2.5.0"}, "@agentclientprotocol/codex-acp@2.5.0"},
+		{[]string{"npx", "--yes", "@agentclientprotocol/codex-acp@2.18.0"}, "@agentclientprotocol/codex-acp@2.18.0"},
 		{[]string{"/usr/local/bin/npx", "--yes", "opencode-ai@1.18.26", "acp", "--flag"}, "opencode-ai@1.18.26"},
 		{[]string{"NPX.CMD", "pkg@2"}, "pkg@2"},
 		{[]string{"npx", "--yes", "-p", "@google/gemini-cli@1", "-c", "cd /tmp && exec gemini"}, "@google/gemini-cli@1"},

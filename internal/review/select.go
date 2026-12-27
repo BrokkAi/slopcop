@@ -14,7 +14,7 @@ import (
 func DefaultCommand(f Family) []string {
 	switch f {
 	case Terra, Sol:
-		return []string{"npx", "--yes", "@agentclientprotocol/codex-acp@2.5.0"}
+		return []string{"npx", "--yes", "@agentclientprotocol/codex-acp@2.18.0"}
 	case Flash:
 		return []string{"npx", "--yes", "@brokkai/dsh-acp@0.6.0"}
 	case Haiku, Sonnet, Opus:

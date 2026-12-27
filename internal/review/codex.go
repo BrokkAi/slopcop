@@ -225,10 +225,18 @@ func CodexReadNotice() string {
 // permission profile, on top of any CODEX_CONFIG the user set. A pinned model
 // is set there with its effort, so the session starts on it: Codex runs a
 // model it no longer lists only when the session starts configured with it.
+//
+// It also starts the session in the read-only mode that prepare selects.
+// Since codex-acp 2.16.1 a session whose permission profile the adapter does
+// not list as a mode, as slopcop's, is refused unless a mode is named. The
+// profile's denied reads hold in that mode: see TestSnapshotLive.
 func codexEnvironment(env []string, denied []string, pin, effort string) []string {
 	config := map[string]any{}
 	env = slices.DeleteFunc(slices.Clone(env), func(v string) bool {
 		k, value, _ := strings.Cut(v, "=")
+		if k == "INITIAL_AGENT_MODE" {
+			return true
+		}
 		if k != "CODEX_CONFIG" {
 			return false
 		}
@@ -257,7 +265,7 @@ func codexEnvironment(env []string, denied []string, pin, effort string) []strin
 		config["model_reasoning_effort"] = effort
 	}
 	data, _ := json.Marshal(config)
-	return append(env, "CODEX_CONFIG="+string(data))
+	return append(env, "CODEX_CONFIG="+string(data), "INITIAL_AGENT_MODE=read-only")
 }
 
 // UsesCodex reports whether a reviewer or fallback in settings runs on Codex.

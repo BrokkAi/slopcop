@@ -88,7 +88,7 @@ func TestCodexDeniedReadsWithTempInsideHome(t *testing.T) {
 }
 
 func TestCodexEnvironment(t *testing.T) {
-	env := codexEnvironment([]string{"PATH=/bin", `CODEX_CONFIG={"model_reasoning_summary":"none","sandbox_mode":"danger-full-access","permissions":{"mine":{}}}`}, []string{"/home/me", "/repo"}, "", "high")
+	env := codexEnvironment([]string{"PATH=/bin", "INITIAL_AGENT_MODE=agent-full-access", `CODEX_CONFIG={"model_reasoning_summary":"none","sandbox_mode":"danger-full-access","permissions":{"mine":{}}}`}, []string{"/home/me", "/repo"}, "", "high")
 	var raw string
 	for _, v := range env {
 		if value, ok := strings.CutPrefix(v, "CODEX_CONFIG="); ok {
@@ -100,6 +100,11 @@ func TestCodexEnvironment(t *testing.T) {
 	}
 	if !slices.Contains(env, "PATH=/bin") {
 		t.Fatalf("env %v", env)
+	}
+	// The adapter refuses the profile unless a mode is named, and the user's
+	// own choice of a wider one must not reach a reviewer.
+	if !slices.Contains(env, "INITIAL_AGENT_MODE=read-only") || slices.Contains(env, "INITIAL_AGENT_MODE=agent-full-access") {
+		t.Fatalf("the session does not start read-only: %v", env)
 	}
 	var config map[string]any
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
